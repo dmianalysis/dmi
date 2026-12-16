@@ -1,8 +1,8 @@
 {
   "schema_version": "0.1.8",
-  "run_id": "92128e7f-727e-4a8d-a7a7-fe13b2b8c80e",
-  "reference_period": "2026-09",
-  "created_at": "2026-10-15T15:05:52.215619Z",
+  "run_id": "66e76015-0be6-487e-98b3-9beaae94e28e",
+  "reference_period": "2026-11",
+  "created_at": "2026-12-16T04:46:22.586384Z",
   "status": "PASS_WITH_WARNING",
   "hard_checks": [
     {
@@ -13,25 +13,25 @@
     {
       "check_id": "DMI_VALUES_REASONABLE_RANGE",
       "status": "PASS",
-      "message": "All DMI values in [0, 100]: range 11.03 to 11.36",
+      "message": "All DMI values in [0, 100]: range 11.06 to 11.24",
       "metrics": {
-        "min": 11.026129838737823,
-        "max": 11.358948294211505
+        "min": 11.061448022029223,
+        "max": 11.240593664506942
       }
     },
     {
       "check_id": "INFLATION_VALUES_PRESENT",
       "status": "PASS",
-      "message": "Inflation computed for all quintiles: range 3.43% to 3.76%",
+      "message": "Inflation computed for all quintiles: range 3.56% to 3.74%",
       "metrics": {
-        "min": 3.4261298387378236,
-        "max": 3.758948294211506
+        "min": 3.5614480220292233,
+        "max": 3.7405936645069415
       }
     },
     {
       "check_id": "CPI_CATEGORY_COVERAGE_COMPLETE",
       "status": "PASS",
-      "message": "All 8 CPI categories present at t=2026-09",
+      "message": "All 8 CPI categories present at t=2026-11",
       "metrics": {
         "categories_count": 8
       }
@@ -46,10 +46,10 @@
     {
       "check_id": "DMI_DISTRIBUTIONAL_GRADIENT",
       "status": "WARN",
-      "message": "Unusual pattern: Q5 (11.36) > Q1 (11.03) - verify data",
+      "message": "Unusual pattern: Q5 (11.24) > Q1 (11.06) - verify data",
       "metrics": {
-        "q1_dmi": 11.026129838737823,
-        "q5_dmi": 11.358948294211505
+        "q1_dmi": 11.061448022029223,
+        "q5_dmi": 11.240593664506942
       }
     },
     {
@@ -77,7 +77,7 @@
     }
   ],
   "warnings": [
-    "Unusual pattern: Q5 (11.36) > Q1 (11.03) - verify data",
+    "Unusual pattern: Q5 (11.24) > Q1 (11.06) - verify data",
     "Weights vintage age: 3 years (>2 years old, consider updating)",
     "Using 2023 weights for 2026 data (outdated - review needed)"
   ],
@@ -89,8 +89,8 @@
   },
   "subject": {
     "specification": "slack_plus",
-    "reference_period": "2026-09",
-    "raw_artifact": "data/outputs/dmi_release_2026-09_slack_plus.json",
-    "raw_sha256": "c11eda019db7a9653617c9f5fad9e4b48aa57c5ed5e516eb3d7af6cb6758abca"
+    "reference_period": "2026-11",
+    "raw_artifact": "data/outputs/dmi_release_2026-11_slack_plus.json",
+    "raw_sha256": "7fc7936fe7f74c24411b3f6cd381617be8eac4f13b0d55dcd8f911018e8a5ec7"
   }
 }

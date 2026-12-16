@@ -1,22 +1,22 @@
 {
   "schema_version": "0.3.0",
-  "generated_at": "2026-10-15T15:05:52.610594Z",
-  "reference_period": "2026-09",
+  "generated_at": "2026-12-16T04:46:23.003340Z",
+  "reference_period": "2026-11",
   "headline_spec": "baseline",
   "specifications": [
     {
       "spec_id": "baseline",
       "label": "DMI Baseline",
       "summary": "Headline DMI using current inflation inputs and U-3 unemployment.",
-      "release_json": "/data/outputs/dmi_release_2026-09.json",
+      "release_json": "/data/outputs/dmi_release_2026-11.json",
       "metrics": {
-        "dmi_median": 7.861946038819308,
-        "dmi_stress": 7.958948294211506,
-        "income_pressure_spread": 0.3328184554736824,
-        "income_pressure_tilt": -0.3328184554736824,
+        "dmi_median": 7.676127297867526,
+        "dmi_stress": 7.7405936645069415,
+        "income_pressure_spread": 0.17914564247771825,
+        "income_pressure_tilt": -0.17914564247771825,
         "most_pressured_group": "Q5",
         "least_pressured_group": "Q1",
-        "slack": 4.2,
+        "slack": 4.0,
         "slack_measure": "u3"
       }
     },
@@ -24,15 +24,15 @@
       "spec_id": "slack_plus",
       "label": "DMI Slack+",
       "summary": "Companion DMI using broader labor-market slack.",
-      "release_json": "/data/outputs/dmi_release_2026-09_slack_plus.json",
+      "release_json": "/data/outputs/dmi_release_2026-11_slack_plus.json",
       "metrics": {
-        "dmi_median": 11.261946038819307,
-        "dmi_stress": 11.358948294211505,
-        "income_pressure_spread": 0.3328184554736815,
-        "income_pressure_tilt": -0.3328184554736815,
+        "dmi_median": 11.176127297867527,
+        "dmi_stress": 11.240593664506942,
+        "income_pressure_spread": 0.17914564247771914,
+        "income_pressure_tilt": -0.17914564247771914,
         "most_pressured_group": "Q5",
         "least_pressured_group": "Q1",
-        "slack": 7.6,
+        "slack": 7.5,
         "slack_measure": "u6"
       }
     }

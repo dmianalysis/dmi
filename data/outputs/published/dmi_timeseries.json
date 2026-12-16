@@ -1,10 +1,10 @@
 {
   "series_id": "DMI_NATIONAL_QUINTILE",
   "start_period": "2011-01",
-  "end_period": "2026-09",
+  "end_period": "2026-11",
   "geography": "US",
   "grouping": "quintile",
-  "observations_count": 935,
+  "observations_count": 940,
   "observations": [
     {
       "period": "2011-01",
@@ -7484,6 +7484,46 @@
       "dmi": 7.958948294211506,
       "inflation": 3.758948294211506,
       "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q1",
+      "dmi": 7.561448022029223,
+      "inflation": 3.5614480220292233,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q2",
+      "dmi": 7.616880756522978,
+      "inflation": 3.6168807565229777,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q3",
+      "dmi": 7.676127297867526,
+      "inflation": 3.6761272978675263,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q4",
+      "dmi": 7.708234930830145,
+      "inflation": 3.7082349308301454,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q5",
+      "dmi": 7.7405936645069415,
+      "inflation": 3.7405936645069415,
+      "slack": 4.0,
       "weights_vintage": 2023
     }
   ],

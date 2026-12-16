@@ -1,13 +1,59 @@
 {
-  "schema_version": "3.0.0",
-  "generated_at": "2026-10-15T15:05:52.636139Z",
-  "current_release_id": "2026-09",
+  "schema_version": "3.1.0",
+  "generated_at": "2026-12-16T04:46:23.019652Z",
+  "current_release_id": "2026-11",
   "releases": [
+    {
+      "release_id": "2026-11",
+      "data_through_label": "November 2026",
+      "published_at": "2026-12-16",
+      "status": "current",
+      "methodology_version": "v0.1.12",
+      "summary": "Compared with September 2026, the most recent earlier published release, the November 2026 DMI Median decreased by 0.19 points, to 7.68. Higher-income households faced more pressure than lower-income households in November 2026. Over the same comparison, the Income Pressure Spread narrowed by 0.15 points, to 0.18. Unemployment was 4.0%, compared with 4.2% in September 2026. October 2026 has no published DMI observation because the required official CPI comparison data are unavailable. These are differences over two months, not a monthly change.",
+      "summary_facts": {
+        "lower_income_more_pressure": false,
+        "higher_income_more_pressure": true,
+        "pressure_similar_across_bottom_top": false,
+        "most_pressured_group": "Q5",
+        "least_pressured_group": "Q1",
+        "overall_direction": "nonconsecutive",
+        "comparison_release_id": "2026-09",
+        "comparison_months_elapsed": 2,
+        "unavailable_release_ids": [
+          "2026-10"
+        ],
+        "median_delta_since_comparison": -0.18581874095178197,
+        "stress_delta_since_comparison": -0.21835462970456465,
+        "spread_delta_since_comparison": -0.15367281299596414,
+        "tilt_delta_since_comparison": 0.15367281299596414,
+        "unemployment_delta_since_comparison": -0.20000000000000018
+      },
+      "release_note": "/data/outputs/releases/2026-11.html",
+      "spec_urls": {
+        "baseline": {
+          "csv": "/data/outputs/dmi-2026-11-baseline.csv",
+          "parquet": "/data/outputs/dmi-2026-11-baseline.parquet"
+        },
+        "slack_plus": {
+          "csv": "/data/outputs/dmi-2026-11-slack_plus.csv",
+          "parquet": "/data/outputs/dmi-2026-11-slack_plus.parquet"
+        }
+      },
+      "metrics": {
+        "dmi_median": 7.676127297867526,
+        "dmi_stress": 7.7405936645069415,
+        "income_pressure_spread": 0.17914564247771825,
+        "income_pressure_tilt": -0.17914564247771825,
+        "most_pressured_group": "Q5",
+        "least_pressured_group": "Q1",
+        "unemployment": 4.0
+      }
+    },
     {
       "release_id": "2026-09",
       "data_through_label": "September 2026",
       "published_at": "2026-10-15",
-      "status": "current",
+      "status": "superseded",
       "methodology_version": "v0.1.12",
       "summary": "Economic pressure rose sharply in September 2026. Higher-income households faced more pressure than lower-income households, and the Income Pressure Spread widened materially from the prior month. The labor-market backdrop also softened slightly, with unemployment edging up to 4.2%.",
       "summary_facts": {
