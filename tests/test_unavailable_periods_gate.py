@@ -5,10 +5,18 @@ unless that month is a reviewed entry in registry/unavailable_periods.json
 with a substantive reason, sources and the approving pull request.
 Dry-run and live finalization run the same gate.
 
-The releases schema accepts 3.0.0 (every committed manifest) and 3.1.0
-(every manifest written from now on). Nonconsecutive comparisons exist
-only in 3.1.0, where their fields are required and month-over-month
+The releases schema accepts 3.0.0 and 3.1.0, and validates each document
+against the rules of the version it declares. Nonconsecutive comparisons
+exist only in 3.1.0, where their fields are required and month-over-month
 fields are forbidden.
+
+Schema-compatibility tests here read frozen v3.0.0 fixtures
+(tests/fixtures/, see its README), never the current published manifests,
+because those advance with every release: their schema version, their
+newest entry and whether that entry is a consecutive or a nonconsecutive
+comparison all change. The committed manifests are still checked, but only
+for what stays true across releases - that they declare a supported
+version and that they validate.
 
 BLS is mocked and every write lands in a scratch copy of the tree.
 """
@@ -41,6 +49,25 @@ ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / REGISTRY_RELATIVE_PATH
 SCHEMA = json.loads((ROOT / "schemas" / "releases.schema.json").read_text())
 OUTPUTS = ROOT / "data" / "outputs"
+FIXTURES = ROOT / "tests" / "fixtures"
+#: Genuine published manifests from just before the November 2026 release
+#: (commit 419f0ac), frozen. Every entry is a consecutive month-over-month
+#: comparison; the document declares 3.0.0.
+FROZEN_3_0_0_RELEASES = FIXTURES / "releases_v3_0_0_through_2026-09.json"
+FROZEN_3_0_0_LATEST = FIXTURES / "latest_v3_0_0_through_2026-09.json"
+#: A release in the frozen fixture whose preceding calendar month is
+#: published, so its facts are month-over-month. Named, never positional.
+CONSECUTIVE_RELEASE_ID = "2026-09"
+
+
+def frozen_3_0_0() -> dict:
+    """The frozen v3.0.0 releases manifest, as a fresh mutable copy."""
+    return json.loads(FROZEN_3_0_0_RELEASES.read_text())
+
+
+def entry_for(doc: dict, release_id: str) -> dict:
+    """A release entry looked up by id. Entry order carries no meaning."""
+    return next(r for r in doc["releases"] if r["release_id"] == release_id)
 
 
 class _Quiet(contextlib.ExitStack):
@@ -237,7 +264,15 @@ class TestGapRule(unittest.TestCase):
 
 
 class _November2026Tree:
-    """Scratch copy of the real tree with computed 2026-11 raw outputs."""
+    """Scratch copy of the real tree with computed 2026-11 raw outputs.
+
+    The copied manifests are replaced with the frozen v3.0.0 fixtures, so
+    the scratch tree is the state this gate exists for: 2026-09 published,
+    2026-10 unavailable, 2026-11 not yet published. The repository's own
+    manifests already contain 2026-11, so using them would turn these
+    tests into a re-finalization of an already published month and compare
+    freshly computed mock values against real published ones.
+    """
 
     def __enter__(self):
         from scripts import test_bls_api as fetch
@@ -251,6 +286,9 @@ class _November2026Tree:
         root = self.tree.root
         shutil.copytree(ROOT / "registry", root / "registry")
         shutil.copytree(ROOT / "data" / "curated", root / "data" / "curated")
+        for name, fixture in (("releases.json", FROZEN_3_0_0_RELEASES),
+                              ("latest.json", FROZEN_3_0_0_LATEST)):
+            (self.tree.outputs / name).write_text(fixture.read_text())
         bls = FakeBLS(last_published="2026-11")
         weights_year = json.loads(
             (root / "data/curated/weights_by_group_latest.json").read_text())["weights_year"]
@@ -283,11 +321,28 @@ class _November2026Tree:
 class TestFinalizationGate(unittest.TestCase):
 
     def test_november_2026_finalizes_with_october_documented(self):
+        """A valid manifest finalizes under the current schema contract.
+
+        The starting manifest is the frozen v3.0.0 fixture, so this also
+        exercises the 3.0.0 to 3.1.0 migration: the writer advances the
+        declared version while every historical entry is carried over
+        byte-for-byte. The expected result is the writer's current version,
+        read from the central constant rather than hardcoded, so a future
+        schema bump is a one-line change in one place.
+        """
+        from scripts.schema_versions import RELEASES_SCHEMA_VERSION
+
         with _November2026Tree() as t:
             before = json.loads((t.tree.outputs / "releases.json").read_text())
             self.assertEqual(before["schema_version"], "3.0.0")
+            self.assertNotIn("2026-11", {r["release_id"] for r in before["releases"]})
+
+            # A dry run reports success without touching public artifacts.
+            public_before = t.public()
             rc, problems, _ = t.finalize(dry_run=True)
             self.assertEqual((rc, problems), (0, []))
+            self.assertEqual(t.public(), public_before, "dry run changed public tree")
+
             rc, problems, _ = t.finalize()
             self.assertEqual((rc, problems), (0, []))
 
@@ -295,18 +350,28 @@ class TestFinalizationGate(unittest.TestCase):
             for name in ("releases.json", "latest.json"):
                 doc = json.loads((t.tree.outputs / name).read_text())
                 with self.subTest(manifest=name):
-                    self.assertEqual(doc["schema_version"], "3.1.0")
+                    self.assertEqual(doc["schema_version"], RELEASES_SCHEMA_VERSION)
                     validator.validate(doc)
-                    entry = next(r for r in doc["releases"] if r["release_id"] == "2026-11")
+                    for entry in doc["releases"]:
+                        with self.subTest(release=entry["release_id"]):
+                            self.assertEqual(list(validator.iter_errors(
+                                dict(doc, releases=[entry]))), [])
+                    entry = entry_for(doc, "2026-11")
                     facts = entry["summary_facts"]
                     self.assertEqual(facts["overall_direction"], "nonconsecutive")
+                    self.assertEqual(facts["comparison_release_id"], "2026-09")
+                    self.assertEqual(facts["comparison_months_elapsed"], 2)
                     self.assertEqual(facts["unavailable_release_ids"], ["2026-10"])
+                    self.assertIn("September 2026", entry["summary"])
                     self.assertIn("because the required official CPI comparison data "
                                   "are unavailable", entry["summary"])
 
             # Historical entries are carried over unchanged.
             after = json.loads((t.tree.outputs / "releases.json").read_text())
             old = {r["release_id"]: r for r in before["releases"]}
+            self.assertEqual(
+                {r["release_id"] for r in after["releases"]} - {"2026-11"}, set(old),
+                "finalization added or dropped a historical release")
             for entry in after["releases"]:
                 if entry["release_id"] in old:
                     with self.subTest(release=entry["release_id"]):
@@ -363,10 +428,30 @@ class TestFinalizationGate(unittest.TestCase):
 # -- Schema compatibility ----------------------------------------------------
 
 
+NONCONSECUTIVE_ONLY_FIELDS = {
+    "comparison_release_id": "2026-08",
+    "comparison_months_elapsed": 2,
+    "unavailable_release_ids": ["2026-10"],
+    "median_delta_since_comparison": 0.1,
+    "stress_delta_since_comparison": 0.1,
+    "spread_delta_since_comparison": 0.1,
+    "tilt_delta_since_comparison": 0.1,
+    "unemployment_delta_since_comparison": 0.1,
+}
+
+
 def _gap_entry():
+    """A valid nonconsecutive 2026-11 entry on the frozen v3.0.0 base.
+
+    Built by the production summary writer from the frozen September
+    entry, so the facts are the ones the pipeline actually emits rather
+    than a hand-written guess. The base is the frozen fixture, which has
+    no 2026-11 entry of its own, so inserting one cannot collide with a
+    published release.
+    """
     from scripts.compute_dmi import build_release_summary
-    base = json.loads((OUTPUTS / "releases.json").read_text())
-    september = next(r for r in base["releases"] if r["release_id"] == "2026-09")
+    base = frozen_3_0_0()
+    september = entry_for(base, CONSECUTIVE_RELEASE_ID)
     facts, text = build_release_summary(
         {"release_id": "2026-11", "data_through_label": "November 2026",
          "metrics": september["metrics"]}, september)
@@ -383,19 +468,76 @@ class TestSchemaVersions(unittest.TestCase):
     def test_schema_is_valid_draft_2020_12(self):
         Draft202012Validator.check_schema(SCHEMA)
 
-    def test_committed_3_0_0_manifests_still_validate(self):
+    # -- The frozen fixture itself -----------------------------------------
+
+    def test_frozen_fixture_is_a_genuine_v3_0_0_manifest(self):
+        """The fixture must stay a real 3.0.0 document of monthly entries.
+
+        Everything below rests on it, so a regenerated or hand-edited
+        fixture has to fail here rather than quietly weaken a later
+        assertion.
+        """
+        doc = frozen_3_0_0()
+        self.assertEqual(doc["schema_version"], "3.0.0")
+        self.validator.validate(doc)
+        ids = {r["release_id"] for r in doc["releases"]}
+        self.assertIn(CONSECUTIVE_RELEASE_ID, ids)
+        self.assertNotIn("2026-11", ids)
+        for entry in doc["releases"]:
+            facts = entry["summary_facts"]
+            with self.subTest(release=entry["release_id"]):
+                self.assertNotEqual(facts["overall_direction"], "nonconsecutive")
+                self.assertEqual(set(facts) & set(NONCONSECUTIVE_ONLY_FIELDS), set())
+        # The named consecutive release really is month-over-month.
+        september = entry_for(doc, CONSECUTIVE_RELEASE_ID)
+        self.assertIn("median_delta_mom", september["summary_facts"])
+
+    def test_frozen_3_0_0_manifests_still_validate(self):
+        """Backward compatibility: 3.0.0 stays accepted by the validator."""
+        for path in (FROZEN_3_0_0_RELEASES, FROZEN_3_0_0_LATEST):
+            doc = json.loads(path.read_text())
+            with self.subTest(fixture=path.name):
+                self.assertEqual(doc["schema_version"], "3.0.0")
+                self.validator.validate(doc)
+
+    # -- The current published manifests -----------------------------------
+
+    def test_committed_manifests_declare_a_supported_version_and_validate(self):
+        """What stays true of the published manifests across releases.
+
+        Deliberately not an equality check against RELEASES_SCHEMA_VERSION:
+        a committed manifest is allowed to lag the writer, exactly as every
+        manifest did between PR #40 (which introduced 3.1.0) and PR #43
+        (the first release to write it). The checks that do hold at all
+        times are that the declared version is one the validator accepts -
+        an unsupported version fails closed, see
+        test_unknown_versions_are_rejected - that the document validates,
+        and that the deployment copies agree with the sources they mirror.
+        """
+        from scripts.schema_versions import RELEASES_SCHEMA_VERSIONS_ACCEPTED
+
+        versions = {}
         for path in (OUTPUTS / "releases.json", OUTPUTS / "latest.json",
                      ROOT / "deploy/data/outputs/releases.json",
                      ROOT / "deploy/data/outputs/latest.json"):
             if not path.exists():
                 continue
             doc = json.loads(path.read_text())
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                self.assertEqual(doc["schema_version"], "3.0.0")
+            relative = path.relative_to(ROOT).as_posix()
+            with self.subTest(path=relative):
+                self.assertIn(doc["schema_version"], RELEASES_SCHEMA_VERSIONS_ACCEPTED)
                 self.validator.validate(doc)
+            versions[relative] = doc["schema_version"]
+
+        self.assertIn("data/outputs/releases.json", versions)
+        self.assertEqual(len(set(versions.values())), 1,
+                         f"published manifests disagree on schema_version: {versions}")
+
+    # -- Version-aware rules -----------------------------------------------
 
     def test_existing_entries_are_valid_under_3_1_0(self):
-        doc = json.loads((OUTPUTS / "releases.json").read_text())
+        """Every 3.0.0 entry is still valid when re-declared as 3.1.0."""
+        doc = frozen_3_0_0()
         doc["schema_version"] = "3.1.0"
         self.validator.validate(doc)
 
@@ -405,8 +547,16 @@ class TestSchemaVersions(unittest.TestCase):
         doc["schema_version"] = version
         if mutate:
             mutate(entry["summary_facts"])
-        doc["releases"].insert(0, entry)
+        doc["releases"].append(entry)
+        doc["current_release_id"] = "2026-11"
         return doc
+
+    def test_valid_monthly_and_nonconsecutive_entries_both_validate(self):
+        """Both comparison types are accepted under 3.1.0."""
+        monthly = frozen_3_0_0()
+        monthly["schema_version"] = "3.1.0"
+        self.validator.validate(monthly)
+        self.validator.validate(self._with_gap("3.1.0"))
 
     def test_nonconsecutive_entry_is_valid_only_in_3_1_0(self):
         self.validator.validate(self._with_gap("3.1.0"))
@@ -445,16 +595,29 @@ class TestSchemaVersions(unittest.TestCase):
                 self.assertFalse(self.validator.is_valid(self._with_gap("3.1.0", mutate)))
 
     def test_monthly_entry_may_not_carry_comparison_fields(self):
-        doc = json.loads((OUTPUTS / "releases.json").read_text())
+        """A consecutive-month entry rejects every nonconsecutive field.
+
+        The entry is looked up by release_id in the frozen fixture, not
+        taken from the front of the current manifest: the newest published
+        entry is November 2026, a legitimately nonconsecutive release, for
+        which these fields are required rather than forbidden. The
+        unmutated document is asserted valid first, so a rejection is
+        attributable to the injected field and not to some other defect.
+        """
         for version in ("3.0.0", "3.1.0"):
-            bad = copy.deepcopy(doc)
-            bad["schema_version"] = version
-            bad["releases"][0]["summary_facts"]["comparison_release_id"] = "2026-08"
-            with self.subTest(version=version):
-                self.assertFalse(self.validator.is_valid(bad))
+            clean = frozen_3_0_0()
+            clean["schema_version"] = version
+            with self.subTest(version=version, field=None):
+                self.validator.validate(clean)
+            for field, value in NONCONSECUTIVE_ONLY_FIELDS.items():
+                bad = frozen_3_0_0()
+                bad["schema_version"] = version
+                entry_for(bad, CONSECUTIVE_RELEASE_ID)["summary_facts"][field] = value
+                with self.subTest(version=version, field=field):
+                    self.assertFalse(self.validator.is_valid(bad))
 
     def test_unknown_versions_are_rejected(self):
-        doc = json.loads((OUTPUTS / "releases.json").read_text())
+        doc = frozen_3_0_0()
         for version in ("2.0.0", "3.0.1", "3.2.0", "4.0.0", ""):
             bad = dict(doc, schema_version=version)
             with self.subTest(version=version):
