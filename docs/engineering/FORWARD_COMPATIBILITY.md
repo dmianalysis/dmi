@@ -270,6 +270,25 @@ that relied on any of them would be relying on a placeholder:
   `test_published_values_reproduce.py`'s job, against real committed
   inputs.
 
+### The source must be a real checkout
+
+The runner copies `REPO_ROOT`. It is not built to run against a source
+that is *itself* a simulation's output, and three tests say so by
+failing: `test_the_committed_registry_carries_no_synthetic_entry`,
+`test_the_published_documents_carry_no_simulation_marker` and
+`test_the_entry_borrows_nothing_from_the_real_registry`. Those tests ask
+whether the **committed** registry carries a synthetic entry, and in a
+tree copied from a simulation's output it does.
+
+That is the tests working, not a gap. A checkout whose registry has
+genuinely grown — because a reviewer added a real entry in a real pull
+request — carries real entries, and they pass. It matters only when
+building an advanced base by hand to test the control itself: such a
+base must carry entries written the way a reviewer would write them, not
+`approve_unavailable`'s deliberately synthetic ones. Nesting a
+simulation inside a simulation is not a supported configuration, and
+the recursion guard exists so that it cannot happen by accident.
+
 ### Simulated evidence
 
 A reviewed unavailable-period entry needs a reason, a detail, at least

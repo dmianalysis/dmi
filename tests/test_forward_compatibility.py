@@ -987,6 +987,99 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         self.assertTrue(any(p.startswith("C:") for p in problems))
         self.assertTrue(any(p.startswith("D:") for p in problems))
 
+    def control(self, **kwargs) -> fc.NegativeControl:
+        kwargs.setdefault("kind", "mutation")
+        kwargs.setdefault("scenario", "B")
+        kwargs.setdefault("selection", ("tests",))
+        kwargs.setdefault("mutate", lambda root, built: None)
+        return fc.NegativeControl(key="probe", title="probe", **kwargs)
+
+    def suite(self, outcomes: dict, returncode: int, **extra):
+        counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+        for outcome in outcomes.values():
+            counts["passed" if outcome == "passed"
+                   else "failed" if outcome == "failure"
+                   else "errors" if outcome == "error"
+                   else "skipped"] += 1
+        return fc.SuiteResult(collected=len(outcomes), returncode=returncode,
+                              outcomes=dict(outcomes), **counts, **extra)
+
+    NODE = "tests.test_x.TestA::test_the_thing"
+
+    def test_a_break_that_changes_nothing_is_rejected(self):
+        """The case the whole mechanism rests on.
+
+        If the mutation has no effect, the suite is green both times and
+        the control must fail — otherwise a control that stopped
+        breaking anything would keep reporting CAUGHT for ever. Verified
+        end to end during review against a real tree; pinned here so it
+        costs nothing to keep verifying.
+        """
+        green = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
+        checks = fc.control_checks(
+            self.control(expect_failing=(self.NODE,)), green, green)
+        failed = [c.name for c in checks if not c.ok]
+        self.assertIn("pytest reports failing tests, not an error", failed)
+        self.assertIn("test_the_thing fails", failed)
+
+    def test_a_break_that_works_is_accepted(self):
+        before = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
+        after = self.suite({self.NODE: "failure"}, fc.PYTEST_TESTS_FAILED,
+                           failures=["the thing is wrong"])
+        checks = fc.control_checks(
+            self.control(expect_failing=(self.NODE,),
+                         expect_message=("the thing is wrong",)),
+            before, after)
+        self.assertEqual([c.name for c in checks if not c.ok], [])
+
+    def test_a_named_test_that_was_already_failing_is_rejected(self):
+        """Red before and red after is not a demonstration either."""
+        red = self.suite({self.NODE: "failure"}, fc.PYTEST_TESTS_FAILED)
+        checks = fc.control_checks(
+            self.control(expect_failing=(self.NODE,)), red, red)
+        self.assertIn("before the break, the assertion under test passes",
+                      [c.name for c in checks if not c.ok])
+
+    def test_a_crash_is_not_a_caught_failure(self):
+        before = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
+        for returncode in (2, 3, 4, 5):
+            with self.subTest(returncode=returncode):
+                after = self.suite({self.NODE: "failure"}, returncode)
+                self.assertIn(
+                    "pytest reports failing tests, not an error",
+                    [c.name for c in fc.control_checks(
+                        self.control(expect_failing=(self.NODE,)),
+                        before, after) if not c.ok])
+
+    def test_collateral_damage_is_rejected(self):
+        other = "tests.test_x.TestA::test_something_else"
+        before = self.suite({self.NODE: "passed", other: "passed"},
+                            fc.PYTEST_ALL_PASSED)
+        after = self.suite({self.NODE: "failure", other: "error"},
+                           fc.PYTEST_TESTS_FAILED)
+        self.assertIn("nothing else failed or errored",
+                      [c.name for c in fc.control_checks(
+                          self.control(expect_failing=(self.NODE,)),
+                          before, after) if not c.ok])
+
+    def test_a_named_test_that_vanished_is_rejected(self):
+        before = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
+        after = self.suite({"tests.test_x.TestA::test_other": "failure"},
+                           fc.PYTEST_TESTS_FAILED)
+        failed = [c.name for c in fc.control_checks(
+            self.control(expect_failing=(self.NODE,)), before, after)
+            if not c.ok]
+        self.assertIn("test_the_thing fails", failed)
+        self.assertIn("nothing else failed or errored", failed)
+
+    def test_a_skip_in_place_of_a_failure_is_rejected(self):
+        before = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
+        after = self.suite({self.NODE: "skipped"}, fc.PYTEST_ALL_PASSED)
+        failed = [c.name for c in fc.control_checks(
+            self.control(expect_failing=(self.NODE,)), before, after)
+            if not c.ok]
+        self.assertIn("nothing was skipped instead of failing", failed)
+
     def test_a_negative_control_needs_its_checks_not_just_a_red_suite(self):
         control = fc.ScenarioResult(key="x", title="x", expects_failure=True)
         control.suite = self.result(collected=3, passed=1, failed=2)

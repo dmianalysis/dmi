@@ -1494,49 +1494,9 @@ def run_negative_control(control: NegativeControl, workspace: Path, *,
         else:                                # pragma: no cover - defensive
             raise ValueError(f"unknown control kind {control.kind!r}")
 
-        result.checks.append(Check(
-            "before the break, the assertion under test passes",
-            before.ok and all(before.outcomes.get(node) == "passed"
-                              for node in control.expect_failing),
-            f"{before.status_text}; "
-            + ", ".join(f"{node.rsplit('::', 1)[-1]}="
-                        f"{before.outcomes.get(node, 'not collected')}"
-                        for node in control.expect_failing)))
-
         after = run_suite(root, control.selection, python=python)
         result.suite = after
-        result.checks.append(Check(
-            "pytest reports failing tests, not an error",
-            after.returncode == PYTEST_TESTS_FAILED, after.status_text))
-
-        for node in control.expect_failing:
-            outcome = after.outcomes.get(node, "not collected")
-            result.checks.append(Check(
-                f"{node.rsplit('::', 1)[-1]} fails",
-                outcome == "failure", outcome))
-
-        unexpected = sorted(
-            node for node, outcome in after.outcomes.items()
-            if outcome in ("failure", "error")
-            and node not in control.expect_failing)
-        result.checks.append(Check(
-            "nothing else failed or errored", not unexpected,
-            ", ".join(unexpected[:3]) or "none"))
-
-        text = "\n".join(after.failures)
-        for needle in control.expect_message:
-            result.checks.append(Check(
-                f"the failure says {needle!r}", needle in text,
-                (text[:160] + "...") if text else "no failure text"))
-
-        result.checks.append(Check(
-            "nothing was skipped instead of failing",
-            after.skipped == before.skipped,
-            f"{after.skipped} skipped, {before.skipped} before"))
-        result.checks.append(Check(
-            "the same tests ran before and after",
-            after.collected == before.collected and before.collected > 0,
-            f"{before.collected} then {after.collected}"))
+        result.checks.extend(control_checks(control, before, after))
     except Exception as exc:                 # noqa: BLE001
         result.error = f"{type(exc).__name__}: {exc}"
     finally:
@@ -1544,6 +1504,56 @@ def run_negative_control(control: NegativeControl, workspace: Path, *,
         if keep is False:
             _discard(root)
     return result
+
+
+def control_checks(control: NegativeControl, before: SuiteResult,
+                   after: SuiteResult) -> list:
+    """What a negative control's two runs must show, as checks.
+
+    A pure function of the two results, so the judgement can be tested
+    without starting a process — including the case that matters most, a
+    break that changes nothing, which must be rejected rather than
+    reported as caught.
+    """
+    checks = [Check(
+        "before the break, the assertion under test passes",
+        before.ok and all(before.outcomes.get(node) == "passed"
+                          for node in control.expect_failing),
+        f"{before.status_text}; "
+        + ", ".join(f"{node.rsplit('::', 1)[-1]}="
+                    f"{before.outcomes.get(node, 'not collected')}"
+                    for node in control.expect_failing))]
+
+    checks.append(Check(
+        "pytest reports failing tests, not an error",
+        after.returncode == PYTEST_TESTS_FAILED, after.status_text))
+
+    for node in control.expect_failing:
+        outcome = after.outcomes.get(node, "not collected")
+        checks.append(Check(f"{node.rsplit('::', 1)[-1]} fails",
+                            outcome == "failure", outcome))
+
+    unexpected = sorted(node for node, outcome in after.outcomes.items()
+                        if outcome in ("failure", "error")
+                        and node not in control.expect_failing)
+    checks.append(Check("nothing else failed or errored", not unexpected,
+                        ", ".join(unexpected[:3]) or "none"))
+
+    text = "\n".join(after.failures)
+    for needle in control.expect_message:
+        checks.append(Check(
+            f"the failure says {needle!r}", needle in text,
+            (text[:160] + "...") if text else "no failure text"))
+
+    checks.append(Check(
+        "nothing was skipped instead of failing",
+        after.skipped == before.skipped,
+        f"{after.skipped} skipped, {before.skipped} before"))
+    checks.append(Check(
+        "the same tests ran before and after",
+        after.collected == before.collected and before.collected > 0,
+        f"{before.collected} then {after.collected}"))
+    return checks
 
 
 def skip_baseline_problems(results: list) -> list:
