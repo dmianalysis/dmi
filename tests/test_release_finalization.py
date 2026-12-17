@@ -44,11 +44,10 @@ from scripts.finalize_release import (
     run_gates,
 )
 from scripts.release_policy import check_cross_spec, evaluate_qa_report
-from scripts.unavailable_periods import REGISTRY_RELATIVE_PATH
-# One derivation of "the next month that may be published", shared with
-# the reconciliation tests rather than written twice. It reads the
-# publication-eligibility contract in ``scripts.unavailable_periods``.
-from tests.test_timeseries_reconciliation import next_eligible_period
+from scripts.unavailable_periods import (
+    REGISTRY_RELATIVE_PATH,
+    next_eligible_period,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PERIOD = "2026-07"

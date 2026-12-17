@@ -176,3 +176,25 @@ def gap_problems(
                 "approving pull request (owner/repo#N) in a reviewed change. Do not "
                 "add an entry only because a monthly run failed.")
     return problems
+
+
+def next_eligible_period(latest_release_id: str, registry_path: Path) -> str:
+    """The next reference period eligible for publication after one.
+
+    The first month after ``latest_release_id`` that the reviewed
+    registry does not list, so consecutive reviewed months are stepped
+    over. This is the positive form of the rule ``gap_problems`` above
+    enforces negatively: a listed month cannot be finalized, and every
+    month between a release and the most recent earlier one must be
+    listed. Both follow from the same registry, so a caller that needs
+    to know *which* month comes next reads it here rather than taking
+    the next calendar month and hoping.
+
+    Reads only. It decides nothing about whether the data for that month
+    exist; publication remains a human decision made elsewhere.
+    """
+    reviewed, _ = load_registry(registry_path)
+    index = month_index(latest_release_id) + 1
+    while release_id_for(index) in reviewed:
+        index += 1
+    return release_id_for(index)

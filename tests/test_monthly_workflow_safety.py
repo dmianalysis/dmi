@@ -28,6 +28,8 @@ adding an auto-merge — is caught before it can ship.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -1356,6 +1358,12 @@ class TestPullRequestCiIsReadOnly(unittest.TestCase):
             "committed vs fresh": "build-fresh",
             "diff --check": "git diff --check",
             "link validation": "repo-relative link",
+            # The published state advances every month; the tests that
+            # depend on it must be exercised against states the
+            # repository has not reached yet. See
+            # docs/engineering/FORWARD_COMPATIBILITY.md.
+            "forward compatibility": "scripts.verify_forward_compatibility",
+            "current-state reconciliation": "scripts.reconcile_timeseries",
         }
         for label, needle in required.items():
             with self.subTest(check=label):
@@ -1381,3 +1389,178 @@ class TestPullRequestCiIsReadOnly(unittest.TestCase):
 
     def test_ci_is_not_counted_as_a_deployment_workflow(self):
         self.assertNotIn(PR_CI_PATH, DEPLOY_WORKFLOWS)
+
+
+@unittest.skipIf(yaml is None, "PyYAML not available")
+class TestForwardCompatibilityIsMandatoryInCi(unittest.TestCase):
+    """The forward-compatibility control is present, executable, mandatory.
+
+    Three consecutive repairs were needed because tests had quietly
+    become dependent on one particular published month. The control that
+    prevents a fourth is only worth anything if it cannot be removed,
+    disabled or skipped quietly — so these tests guard it the same way
+    the deployment-authority guards above guard deployment.
+
+    See docs/engineering/FORWARD_COMPATIBILITY.md.
+    """
+
+    #: The exact step name the requirement is stated under.
+    STEP_NAME = "Forward compatibility — simulated future releases"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = yaml.safe_load(PR_CI_PATH.read_text())
+        cls.raw = PR_CI_PATH.read_text()
+
+    def verify_job(self) -> dict:
+        job = self.doc["jobs"].get("verify")
+        self.assertIsNotNone(job, "pr_ci.yml has no 'verify' job")
+        return job
+
+    def step(self) -> dict:
+        matching = [s for s in (self.verify_job().get("steps") or [])
+                    if str(s.get("name", "")) == self.STEP_NAME]
+        self.assertEqual(
+            len(matching), 1,
+            f"the verify job must carry exactly one step named "
+            f"{self.STEP_NAME!r}; found {len(matching)}")
+        return matching[0]
+
+    def test_the_step_is_present_under_its_required_name(self):
+        """The name is part of the requirement, not decoration.
+
+        A reviewer looking for this control in a CI log looks for this
+        name. It is also what the runner itself reports under.
+        """
+        self.assertEqual(self.step()["name"], self.STEP_NAME)
+
+    def test_it_runs_the_documented_runner(self):
+        run = self.step()["run"]
+        self.assertIn("python -m scripts.verify_forward_compatibility", run,
+                      "CI must run the documented entry point, not a "
+                      "parallel implementation of it")
+        self.assertIn("--summary", run,
+                      "a scenario-by-scenario summary must reach the log")
+
+    def test_it_runs_the_negative_controls(self):
+        """A control nobody proved can fail is not a control."""
+        self.assertIn("--negative-controls", self.step()["run"])
+        self.assertNotIn("--no-negative-controls", self.step()["run"])
+
+    def test_it_cannot_be_bypassed(self):
+        """No condition, no soft failure, no swallowed exit status.
+
+        Comment lines are excluded: the step's own comment says what it
+        must not contain, and a comment is not a bypass.
+        """
+        step = self.step()
+        self.assertNotIn("continue-on-error", step,
+                         "the step must fail the job")
+        self.assertNotIn("if", step, "the step must run on every PR")
+        commands = "\n".join(line for line in str(step["run"]).splitlines()
+                              if not line.strip().startswith("#"))
+        for forbidden in ("|| true", "|| exit 0", "set +e", "|| echo",
+                          "exit 0", "continue-on-error"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, commands)
+
+    def test_the_job_itself_cannot_be_bypassed(self):
+        job = self.verify_job()
+        self.assertNotIn("continue-on-error", job)
+        self.assertNotIn("if", job)
+
+    def test_it_runs_on_every_pull_request_to_main(self):
+        on = _on_block(self.doc) or {}
+        pull_request = on.get("pull_request") or {}
+        branches = pull_request.get("branches")
+        if branches is not None:
+            self.assertIn("main", branches)
+
+    def test_it_runs_on_both_interpreters_in_the_matrix(self):
+        """Both required verify identities must carry it.
+
+        The step sits in the matrixed verify job, so it runs once per
+        Python version. test_python_runtime_policy.py ties that matrix
+        to the supported runtimes; this test ties the control to the
+        matrix.
+        """
+        matrix = (self.verify_job().get("strategy") or {}).get("matrix") or {}
+        versions = [str(v) for v in (matrix.get("python-version") or [])]
+        self.assertEqual(sorted(versions), ["3.12", "3.13"], matrix)
+
+    def test_it_introduces_no_fifth_required_check(self):
+        """The four branch-protection identities must be unchanged.
+
+        verify (3.12), verify (3.13), portability (macos-latest),
+        portability (windows-latest). A new job would create a check
+        name that branch protection does not require, so the control
+        would be advisory for anyone who did not notice.
+        """
+        identities = set()
+        for name, job in self.doc["jobs"].items():
+            matrix = (job.get("strategy") or {}).get("matrix") or {}
+            axes = [k for k, v in matrix.items() if isinstance(v, list)]
+            if not axes:
+                identities.add(name)
+                continue
+            self.assertEqual(len(axes), 1, f"{name}: {axes}")
+            for value in matrix[axes[0]]:
+                identities.add(f"{name} ({value})")
+        self.assertEqual(identities, {
+            "verify (3.12)", "verify (3.13)",
+            "portability (macos-latest)", "portability (windows-latest)",
+        }, "the four required check identities must not change")
+
+    def test_it_needs_no_secret_and_no_network(self):
+        step = self.step()
+        self.assertNotIn("secrets.", str(step.get("run", "")))
+        self.assertNotIn("env", step,
+                         "the step takes no environment of its own; the "
+                         "simulator builds a minimal offline one for each "
+                         "child process")
+        for fragment in ("curl ", "wget ", "pip install", "gh api"):
+            with self.subTest(fragment=fragment):
+                self.assertNotIn(fragment, str(step.get("run", "")))
+
+    def test_it_is_ordered_after_the_suite_it_depends_on(self):
+        """Run the plain suite first: a broken suite is the cheaper signal.
+
+        The simulation runs the suite nine times. If the suite is simply
+        broken, the ordinary run says so in under a minute, and the
+        simulation's output would only repeat it nine times over.
+        """
+        names = [str(s.get("name", "")).lower()
+                 for s in (self.verify_job().get("steps") or [])]
+        self.assertIn(self.STEP_NAME.lower(), names)
+        suite = next(i for i, n in enumerate(names) if "test suite" in n)
+        self.assertGreater(names.index(self.STEP_NAME.lower()), suite)
+
+    def test_the_runner_and_the_simulator_are_committed(self):
+        """A mandatory step whose script is absent fails obscurely."""
+        for relative in ("scripts/verify_forward_compatibility.py",
+                         "scripts/synthetic_release.py",
+                         "docs/engineering/FORWARD_COMPATIBILITY.md"):
+            with self.subTest(path=relative):
+                self.assertTrue((ROOT / relative).is_file(), relative)
+                result = subprocess.run(
+                    ["git", "ls-files", "--error-unmatch", relative],
+                    cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0,
+                                 f"{relative} is not tracked")
+
+    def test_the_runner_is_executable_as_documented(self):
+        """`python -m scripts.verify_forward_compatibility` must work.
+
+        Declaration only: --list builds nothing and touches no tree, so
+        this costs a process start. The scenarios themselves run in the
+        CI step, not here.
+        """
+        result = subprocess.run(
+            [sys.executable, "-m", "scripts.verify_forward_compatibility",
+             "--list"],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.STEP_NAME, result.stdout)
+        for key in "ABCDEFGHI":
+            with self.subTest(scenario=key):
+                self.assertRegex(result.stdout, rf"(?m)^\s+{key}\s")

@@ -47,6 +47,12 @@ data/raw/*.csv
 # Git
 *.orig
 
+# Forward-compatibility simulation. scripts/synthetic_release.py writes
+# this marker into the throwaway copies of the repository it builds; the
+# repository itself must never carry one.
+.dmi-synthetic-tree
+.pytest-report.xml
+
 # Spec packages (already in repo, no need to track duplicates)
 dmi_v0.1_spec_package_v0.1.7/
 dmi_v0.1_spec_package_v0.1.8/

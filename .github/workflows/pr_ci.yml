@@ -217,6 +217,28 @@ jobs:
           # Offline, deterministic, and it never writes.
           python -m scripts.reconcile_timeseries
 
+      - name: Forward compatibility — simulated future releases
+        run: |
+          # Reconciliation proves the published state agrees with itself
+          # *today*. This proves the suite still agrees with it after the
+          # calendar moves: the checkout is copied, synthetic future
+          # releases and reviewed unavailable periods are published into
+          # the copies, and the repository's own tests are run against
+          # each one. Three repairs (#44, #46, #47) were needed because
+          # tests had become dependent on one particular published month;
+          # each was discoverable this way before merge.
+          #
+          # Mandatory. No continue-on-error, no `|| true`, no condition:
+          # a failed scenario, an absent required test, a collection of
+          # nothing, or an unexpected skip fails this job. Offline, with
+          # no credentials and no network; it writes only inside
+          # $RUNNER_TEMP and leaves the checkout byte-identical, which it
+          # checks. See docs/engineering/FORWARD_COMPATIBILITY.md.
+          python -m scripts.verify_forward_compatibility \
+            --summary \
+            --negative-controls \
+            --json "$RUNNER_TEMP/forward-compatibility.json"
+
       - name: QA outcome policy for the current release
         run: |
           # §1: schema validity is not an outcome. Enforce the policy.

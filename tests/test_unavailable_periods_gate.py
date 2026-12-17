@@ -191,7 +191,33 @@ class TestRegistry(unittest.TestCase):
                                        # Reads the reviewed entries to check that
                                        # no listed month is also published or
                                        # carries observations. Reports only.
-                                       "scripts/reconcile_timeseries.py"})
+                                       "scripts/reconcile_timeseries.py",
+                                       # Adds a synthetic reviewed entry to a
+                                       # *copy* of the repository, to simulate
+                                       # registry growth before it happens. It
+                                       # cannot write a real checkout; the
+                                       # guard below is what makes that true.
+                                       "scripts/synthetic_release.py",
+                                       # Drives the simulator across throwaway
+                                       # copies. It never opens the reviewed
+                                       # file itself; the assertion below
+                                       # holds it to that.
+                                       "scripts/verify_forward_compatibility.py"})
+        runner = (ROOT / "scripts" / "verify_forward_compatibility.py").read_text()
+        # The runner drives the simulator across throwaway copies; it must
+        # not reach a registry itself. It re-implements no part of the
+        # contract, names no registry path, and the only registry write
+        # available to it is a guarded synthetic_release mutator.
+        for absent in ("REGISTRY_RELATIVE_PATH", "check_registry(",
+                       "sr.REGISTRY"):
+            with self.subTest(absent=absent):
+                self.assertNotIn(absent, runner)
+        for number, line in enumerate(runner.splitlines(), 1):
+            if "registry" in line.lower() and any(
+                    writer in line for writer in
+                    ("write_text", "write_bytes", "write_json", "json.dump")):
+                self.fail(f"line {number} writes a registry outside the "
+                          f"guarded mutators: {line.strip()}")
         # The reconciliation validator reads the registry; like the module
         # that owns it, it must not be able to write one.
         reconcile = ast.parse(
@@ -204,6 +230,61 @@ class TestRegistry(unittest.TestCase):
         for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
             with self.subTest(workflow=workflow.name):
                 self.assertNotIn("unavailable_periods", workflow.read_text())
+
+    def test_the_simulator_can_only_write_a_synthetic_tree(self):
+        """``synthetic_release`` writes registries, so prove where it can.
+
+        It is the one module allowed to add a reviewed entry, because it
+        adds it to a throwaway copy of the repository in order to test
+        what happens when a reviewer adds a real one. That licence is
+        worth exactly as much as the guard behind it, so: every mutator
+        must take ``require_synthetic`` as its first act, and
+        ``require_synthetic`` must refuse the repository.
+        """
+        from scripts import synthetic_release as sr
+
+        module = ast.parse((ROOT / "scripts" / "synthetic_release.py").read_text())
+        functions = {n.name: n for n in module.body
+                     if isinstance(n, ast.FunctionDef)}
+        mutators = ("approve_unavailable", "publish_release", "rebuild_deploy")
+        for name in mutators:
+            with self.subTest(mutator=name):
+                self.assertIn(name, functions)
+                first = functions[name].body[0]
+                if isinstance(first, ast.Expr) and isinstance(
+                        first.value, ast.Constant):      # the docstring
+                    first = functions[name].body[1]
+                self.assertIsInstance(first, ast.Assign)
+                self.assertIsInstance(first.value, ast.Call)
+                self.assertEqual(getattr(first.value.func, "id", ""),
+                                 "require_synthetic",
+                                 f"{name} must guard before it writes")
+
+        with self.assertRaises(sr.NotASyntheticTree):
+            sr.require_synthetic(ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(sr.NotASyntheticTree):
+                sr.require_synthetic(Path(tmp))
+            marked = Path(tmp) / "tree"
+            marked.mkdir()
+            (marked / sr.MARKER_NAME).write_text("{}")
+            self.assertEqual(sr.require_synthetic(marked), marked.resolve())
+
+    def test_the_committed_registry_carries_no_synthetic_entry(self):
+        """A simulation's entries never reach the reviewed file.
+
+        Read the committed tree. Inside a forward-compatibility scenario
+        this module runs from a throwaway copy whose registry *does*
+        carry a synthetic entry, which is the simulation working; the
+        assertion is about what is committed.
+        """
+        from scripts.synthetic_release import source_checkout
+
+        text = (source_checkout(ROOT)
+                / REGISTRY_RELATIVE_PATH).read_text().lower()
+        for marker in ("synthetic", "simulation", "dmianalysis/dmi#0"):
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, text)
 
     def test_the_publisher_only_reads_the_registry(self):
         """The deployment builder publishes a copy; it never writes the source.
