@@ -151,12 +151,58 @@ gap can no longer pass unnoticed or be silently smoothed over:
 
 - The chart axis is a continuous monthly calendar, so a missing month is
   visible as a break rather than being closed up.
+- An observation whose neighbouring months are both absent is drawn with a
+  point marker. A break on each side leaves no line segment to draw, so
+  without one the reading would be invisible — November 2026 is exactly
+  that case today. Continuous stretches keep no markers, and no marker ever
+  bridges a missing month.
 - Every missing month is named in text beneath the chart with its status.
 - A month that is absent with no approved reason is reported as exactly
   that, and an approved reason is never applied to a month it was not
   approved for.
 - The three-month trend refuses to compute across a gap instead of
   averaging over it.
+- The historical comparison cards identify Q1 by `group_id`. The order of
+  `dmi_by_group` is not a contract, and a reordered release would otherwise
+  have measured another quintile's level against Q1's history without
+  changing a number on the page.
+
+### 5.1 What the status of a gap may rest on
+
+A month's status comes from one of two authorities, each with its own
+validity:
+
+| Authority | Establishes |
+| --- | --- |
+| `registry/unavailable_periods.json` | that a month is a reviewed exception |
+| `data/outputs/releases.json` | that a release was, or was not, published |
+
+Neither is inferred from the other, and neither is inferred from the
+absence itself.
+
+**A month absent from the time series is not thereby a month for which no
+release was published.** January 2026 is the standing proof: its release is
+published and its observations are not in the series. A release manifest
+that is missing, unreachable or malformed is evidence of nothing — it must
+never be read as evidence that a release was never published. Where
+publication status cannot be established the dashboard says the month is
+absent from the series and that its status could not be verified, and
+asserts nothing further.
+
+A classification that one readable authority establishes on its own is
+preserved when the other fails: a reviewed exception still shows its reason
+and sources when the manifest is unreadable, and a published-but-absent
+month is still named a dataset gap when the registry is unreadable.
+
+The dashboard applies the full registry contract from
+`scripts/unavailable_periods.py` at display time — a valid period, a
+substantive reason and detail that do not read as placeholders, an
+approving pull request as `owner/repo#N`, at least one titled https source,
+exactly the expected fields, and no duplicate month. An entry that the
+finalization gate would reject cannot be shown as a reviewed exception, so
+a hand-edited or truncated published copy cannot excuse a month on the
+strength of two fields. `tests/test_dashboard_calendar.py` asserts the two
+implementations agree, so strengthening one without the other fails there.
 
 A standing test that every published release id appears in the time series
 belongs with the January repair in §2.3, where its failure would be
