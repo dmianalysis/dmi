@@ -1225,15 +1225,45 @@ class TestFreshness(_LogicTest):
         self.assertNotIn("delayed release", result["detail"].split("rather than")[0])
 
     def test_an_undocumented_gap_is_not_presented_as_approved(self):
-        """§5: no approved claim without a reviewed entry."""
+        """§5: no approved claim without a reviewed entry.
+
+        The registry is supplied here, like the latest period and the
+        calendar date: whether any particular month is a reviewed
+        exception is a reviewer's decision, and this is a statement
+        about months that are not. A registry that approves nothing and
+        one that approves unrelated months must both leave these two
+        undocumented.
+        """
+        for registry in ({"periods": []},
+                         registry_fixture(*HYPOTHETICAL_MONTHS)):
+            with self.subTest(reviewed=len(registry["periods"])):
+                result = self.freshness(latest="2026-11", today="2027-02",
+                                        registry=registry)
+                self.assertEqual(result["status"], "awaiting_publication")
+                self.assertTrue(result["stale"])
+                self.assertEqual(result["pendingPeriods"],
+                                 ["2026-12", "2027-01"])
+                self.assertEqual(result["undocumentedPending"],
+                                 ["2026-12", "2027-01"])
+                self.assertIn("not an approved exception", result["detail"])
+                # No claim that official source data exist for those months.
+                self.assertIn("no claim is made", result["detail"])
+
+    def test_no_pending_month_is_called_approved_without_a_live_entry(self):
+        """The same rule against the live registry, whatever it holds.
+
+        Derived, so a reviewed entry for a month that is pending here
+        moves it from one list to the other instead of failing.
+        """
+        reviewed = {p["release_id"] for p in self.registry()["periods"]}
         result = self.freshness(latest="2026-11", today="2027-02")
-        self.assertEqual(result["status"], "awaiting_publication")
-        self.assertTrue(result["stale"])
-        self.assertEqual(result["pendingPeriods"], ["2026-12", "2027-01"])
-        self.assertEqual(result["undocumentedPending"], ["2026-12", "2027-01"])
-        self.assertIn("not an approved exception", result["detail"])
-        # No claim that official source data exist for those months.
-        self.assertIn("no claim is made", result["detail"])
+        self.assertTrue(result["pendingPeriods"])
+        self.assertEqual(
+            result["undocumentedPending"],
+            [p for p in result["pendingPeriods"] if p not in reviewed])
+        self.assertEqual(
+            result["documentedPending"],
+            [p for p in result["pendingPeriods"] if p in reviewed])
 
     def test_a_partly_documented_gap_names_the_undocumented_months(self):
         # A complete entry: a half-written one is no longer read as

@@ -511,11 +511,20 @@ class TestClassification(unittest.TestCase):
         self.assertIn("registry is not valid", v.reason)
 
     def test_12_future_missing_month_with_no_approved_exception(self):
+        period = "2027-03"
         fake = FakeGitHub()
+        # The classification under test is the one for a month the
+        # registry does not cover, so the month is removed from the copy
+        # this run reads rather than assumed absent from it: whether
+        # reviewers ever approve this month is their decision, and the
+        # test must not depend on them never having made it.
+        fake.registry = {**REAL_REGISTRY,
+                         "periods": [e for e in REAL_REGISTRY["periods"]
+                                     if e["release_id"] != period]}
         fake.run(516, "2027-04-15T10:20:00Z", conclusion="failure", failed_step=wd.FETCH_STEP)
-        fake.logs[5160] = actions_log("2027-03", *fetch_output("2027-03", {"2026-03"}))
+        fake.logs[5160] = actions_log(period, *fetch_output(period, {"2026-03"}))
         ev, v = check(fake, "2027-04-17T16:37:00Z")
-        self.assertEqual(ev.period, "2027-03")
+        self.assertEqual(ev.period, period)
         self.assertEqual(v.classification, wd.SCHEDULED_RUN_FAILED)
         self.assertIn("no approved exception", v.reason)
         self.assertEqual(fake.log_requests, [])

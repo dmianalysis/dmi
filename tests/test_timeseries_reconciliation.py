@@ -40,8 +40,13 @@ artifact, that the declared and advertised counts agree, that
 pre-manifest history is present and unreported, and that every absent
 month the registry covers keeps its reviewed classification.
 
+Where a test grows a tree instead, the month it publishes next is
+derived from ``scripts.unavailable_periods``, the publication-eligibility
+contract, and not from the calendar: see ``next_release_id``.
+
 Every destructive test runs against an isolated copy of a tree. Neither
-the repository's published data nor the frozen fixture is ever written.
+the repository's published data nor the frozen fixture is ever written,
+and nothing here writes the registry or classifies a real month.
 Offline: no network, no clock, no environment.
 """
 
@@ -56,6 +61,8 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
+from scripts.compute_dmi import build_release_summary
+from scripts.compute_dmi_release import MONTH_NAMES
 from scripts.health_endpoints import sync_observation_count
 from scripts.reconcile_timeseries import (
     DEPLOY_HEALTH_RELATIVE,
@@ -68,6 +75,14 @@ from scripts.reconcile_timeseries import (
     reconcile_deploy_tree,
     reconcile_repository,
     release_artifact_name,
+)
+from scripts.unavailable_periods import (
+    gap_problems,
+    intervening_months,
+    load_registry,
+    month_index,
+    reasons,
+    release_id_for,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,6 +170,10 @@ class _IsolatedTree:
     def manifest_path(self) -> Path:
         return self.root / MANIFEST_RELATIVE
 
+    @property
+    def registry_path(self) -> Path:
+        return self.root / REGISTRY_RELATIVE
+
     def timeseries(self) -> dict:
         return load(self.timeseries_path)
 
@@ -167,6 +186,9 @@ class _IsolatedTree:
 
     def write_manifest(self, doc: dict) -> None:
         self.manifest_path.write_text(json.dumps(doc, indent=2))
+
+    def write_registry(self, doc: dict) -> None:
+        self.registry_path.write_text(json.dumps(doc, indent=2))
 
     def write_release(self, release_id: str, doc: dict) -> None:
         (self.root / "data/outputs" / release_artifact_name(release_id)
@@ -799,42 +821,139 @@ def next_period(period: str) -> str:
     return f"{year + month // 12}-{month % 12 + 1:02d}"
 
 
-def next_release_id(tree: "_IsolatedTree" = None) -> str:
-    """The month after the newest release a tree publishes.
+def data_through_label(release_id: str) -> str:
+    """The label the release pipeline itself would give this month."""
+    year, month = release_id.split("-")
+    return f"{MONTH_NAMES[int(month) - 1]} {year}"
 
-    Derived, never named: a tree that already publishes 2026-12 must
-    get 2027-01, or these tests would collide with the published data
-    the moment it grew.
+
+def add_reviewed_entry(tree: "_IsolatedTree", release_id: str,
+                       *, approved_in: str = None) -> dict:
+    """A valid reviewed entry, in an isolated tree, for one month.
+
+    Modelled on the registry's own first entry, so it is valid by the
+    registry's real contract rather than by a shape written here. A
+    valid entry is still only ever created by human review: nothing in
+    the pipeline writes this file, and nothing here writes the
+    repository's copy of it.
+    """
+    registry = load(tree.registry_path)
+    entry = deepcopy(registry["periods"][0])
+    entry["release_id"] = release_id
+    if approved_in is not None:
+        entry["approved_in"] = approved_in
+    registry["periods"].append(entry)
+    registry["periods"].sort(key=lambda e: e["release_id"])
+    tree.write_registry(registry)
+    return entry
+
+
+def reviewed_periods(tree: "_IsolatedTree" = None) -> set[str]:
+    """The months a tree's registry records as reviewed exceptions.
+
+    Read through the registry's own loader, so a month is treated as
+    reviewed here exactly when the publication gate treats it so.
+    """
+    path = tree.registry_path if tree else ROOT / REGISTRY_RELATIVE
+    entries, _ = load_registry(path)
+    return set(entries)
+
+
+def next_eligible_period(latest_release_id: str, registry_path: Path) -> str:
+    """The next reference period eligible for publication after one.
+
+    The first month after ``latest_release_id`` that the reviewed
+    registry at ``registry_path`` does not list. See ``next_release_id``
+    for why that, and not the next calendar month.
+
+    Path-based, so the finalization tests can derive the same month from
+    the same contract without a second copy of the rule.
+    """
+    reviewed, _ = load_registry(registry_path)
+    index = month_index(latest_release_id) + 1
+    while release_id_for(index) in reviewed:
+        index += 1
+    return release_id_for(index)
+
+
+def next_release_id(tree: "_IsolatedTree" = None) -> str:
+    """The next reference period a tree is *eligible* to publish.
+
+    Not simply the next calendar month. ``scripts.unavailable_periods``
+    is the publication-eligibility contract, and it says two things: a
+    month the reviewed registry lists cannot be finalized at all, and
+    every month between a release and the most recent earlier one must
+    be listed. So the next eligible period is the first month after the
+    newest release that the registry does **not** list, and the months
+    skipped on the way are precisely the reviewed ones that make
+    skipping them legitimate.
+
+    Derived, never named. A tree that already publishes 2026-12 must
+    get 2027-01; a tree whose reviewers have approved 2026-12 as
+    unavailable must also get 2027-01, by a different route. Naming the
+    next calendar month would make these tests fail the moment either
+    the published set or the registry grew — and a test that resists
+    legitimate growth tests the calendar, not the control.
+
+    This derives what the production gate already decides. It does not
+    restate the policy: ``test_the_derivation_agrees_with_the_gate``
+    holds the two together.
     """
     manifest = load(tree.manifest_path) if tree else repo_manifest()
-    newest = max(r["release_id"] for r in manifest["releases"])
-    return next_period(newest)
+    return next_eligible_period(
+        max(r["release_id"] for r in manifest["releases"]),
+        tree.registry_path if tree else ROOT / REGISTRY_RELATIVE)
 
 
 def publish_another_month(tree: "_IsolatedTree", release_id: str = None,
                           *, published_at: str = None) -> dict:
     """Add one more release to an isolated tree, correctly.
 
-    A plausible next month: its own baseline release artifact, its own
-    manifest entry with its own publication date, and five observations
-    copied from that artifact. The values are invented — the point is
-    the shape of a release, not its economics — and nothing outside the
-    isolated tree is touched.
+    A plausible next eligible month: its own baseline release artifact,
+    its own manifest entry with its own publication date and its own
+    comparison reference, and five observations copied from that
+    artifact. The values are invented — the point is the shape of a
+    release, not its economics — and nothing outside the isolated tree
+    is touched.
+
+    The comparison reference comes from the repository's own generator,
+    ``scripts.compute_dmi.build_release_summary``, against the most
+    recent earlier published release and the tree's own reviewed
+    reasons. So when reviewed unavailable months intervene, the entry
+    carries the nonconsecutive facts the manifest schema requires of it
+    — ``comparison_release_id``, ``comparison_months_elapsed`` and
+    every intervening month in ``unavailable_release_ids`` — and when
+    none intervene it carries the month-over-month facts instead. A
+    copied summary would keep naming whichever release the previous
+    entry was compared against, which is a claim about data this month
+    does not have.
     """
     release_id = release_id or next_release_id(tree)
     published_at = published_at or f"{next_period(release_id)}-15"
-    manifest_ids = [r["release_id"] for r in load(tree.manifest_path)["releases"]]
-    release = deepcopy(tree.release(max(manifest_ids)))
+    manifest = load(tree.manifest_path)
+    prior_id = max(r["release_id"] for r in manifest["releases"])
+    release = deepcopy(tree.release(prior_id))
     release["reference_period"] = release_id
     for index, row in enumerate(release["dmi_by_group"]):
         row["dmi"] = row["dmi"] + 0.05 + index * 0.001
         row["inflation"] = row["inflation"] + 0.05 + index * 0.001
     tree.write_release(release_id, release)
 
-    manifest = load(tree.manifest_path)
-    entry = deepcopy(manifest["releases"][0])
+    prior_entry = next(r for r in manifest["releases"]
+                       if r["release_id"] == prior_id)
+    entry = deepcopy(prior_entry)
     entry["release_id"] = release_id
     entry["published_at"] = published_at
+    entry["data_through_label"] = data_through_label(release_id)
+    entry["metrics"] = dict(entry["metrics"])
+    for key in ("dmi_median", "dmi_stress"):
+        entry["metrics"][key] = entry["metrics"][key] + 0.05
+    entry["summary_facts"], entry["summary"] = build_release_summary(
+        {key: entry[key]
+         for key in ("release_id", "data_through_label", "metrics")},
+        {key: prior_entry[key] for key in ("release_id", "metrics")},
+        unavailable_reasons=reasons(tree.registry_path),
+    )
     manifest["releases"].insert(0, entry)
     tree.write_manifest(manifest)
 
@@ -858,6 +977,306 @@ def publish_another_month(tree: "_IsolatedTree", release_id: str = None,
     health["last_updated"] = published_at
     tree.write_health(health)
     return release
+
+
+class TestTheNextEligibleReferencePeriod(_MutationTest):
+    """§1: which month a tree may publish next is derived, not named.
+
+    A tree whose reviewers had approved the very next calendar month as
+    an unavailable period used to be handed that month to publish. The
+    publication gate forbids exactly that, and reconciliation reports
+    the contradiction, so four tests failed. Nothing was wrong with
+    either control: the helper was reading the calendar where it should
+    have been reading ``scripts.unavailable_periods``.
+
+    Every month below is derived from the tree in front of it, and each
+    scenario is built on the tree rather than described in a constant.
+    So none of these tests can be invalidated by a real release or a
+    real reviewed entry, and none of them classifies a real month.
+    """
+
+    def latest(self) -> str:
+        return max(r["release_id"]
+                   for r in load(self.tree.manifest_path)["releases"])
+
+    def published(self) -> set:
+        return {r["release_id"]
+                for r in load(self.tree.manifest_path)["releases"]}
+
+    def newest_entry(self) -> dict:
+        manifest = load(self.tree.manifest_path)
+        return max(manifest["releases"], key=lambda r: r["release_id"])
+
+    def clear_entries_after_latest(self) -> None:
+        """Start from a tree with nothing reviewed ahead of it.
+
+        Reviewed entries for months at or before the latest release are
+        left exactly as they are — they are history, and the registry
+        must still be there and still validate. Only entries ahead of
+        the latest release are dropped, so each scenario below starts
+        from a known position whatever the real registry holds.
+        """
+        latest = self.latest()
+        registry = load(self.tree.registry_path)
+        registry["periods"] = [entry for entry in registry["periods"]
+                               if entry["release_id"] <= latest]
+        self.tree.write_registry(registry)
+        self.assertClean()
+
+    def assertGatePermits(self, release_id: str) -> None:
+        """The production gate agrees this month may be finalized."""
+        problems = gap_problems(release_id, self.published(),
+                                self.tree.registry_path)
+        self.assertEqual(problems, [],
+                         f"the gate refuses {release_id}: {problems}")
+
+    def assertGateRefuses(self, release_id: str, *fragments: str) -> None:
+        problems = gap_problems(release_id, self.published(),
+                                self.tree.registry_path)
+        self.assertTrue(problems, f"the gate permits {release_id}")
+        joined = "\n".join(problems)
+        for fragment in fragments:
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, joined)
+
+    def approve(self, count: int) -> list:
+        """Approve `count` consecutive months after the latest release."""
+        approved, month = [], next_period(self.latest())
+        for _ in range(count):
+            add_reviewed_entry(self.tree, month)
+            approved.append(month)
+            month = next_period(month)
+        return approved
+
+    # -- 1: nothing intervenes ------------------------------------------
+    def test_with_nothing_reviewed_ahead_it_is_the_next_calendar_month(self):
+        self.clear_entries_after_latest()
+        self.assertEqual(next_release_id(self.tree), next_period(self.latest()))
+        self.assertGatePermits(next_release_id(self.tree))
+
+    def test_with_nothing_reviewed_ahead_the_release_is_month_over_month(self):
+        """Scenario 1: no intervening months, so no comparison reference."""
+        self.clear_entries_after_latest()
+        prior = self.latest()
+        publish_another_month(self.tree)
+        self.assertEqual(self.tree.reconcile(), [])
+        facts = self.newest_entry()["summary_facts"]
+        self.assertNotEqual(facts["overall_direction"], "nonconsecutive")
+        self.assertNotIn("comparison_release_id", facts)
+        self.assertEqual(self.latest(), next_period(prior))
+
+    # -- 2: one reviewed month intervenes --------------------------------
+    def test_one_reviewed_month_is_stepped_over(self):
+        self.clear_entries_after_latest()
+        prior = self.latest()
+        [skipped] = self.approve(1)
+        self.assertEqual(self.tree.reconcile(), [])
+        eligible = next_release_id(self.tree)
+        self.assertEqual(eligible, next_period(skipped))
+        self.assertGateRefuses(skipped, "cannot be finalized")
+        self.assertGatePermits(eligible)
+        publish_another_month(self.tree)
+        self.assertEqual(self.latest(), eligible)
+        self.assertEqual(self.tree.reconcile(), [])
+        facts = self.newest_entry()["summary_facts"]
+        self.assertEqual(facts["overall_direction"], "nonconsecutive")
+        self.assertEqual(facts["comparison_release_id"], prior)
+        self.assertEqual(facts["comparison_months_elapsed"], 2)
+        self.assertEqual(facts["unavailable_release_ids"], [skipped])
+
+    # -- 3: several consecutive reviewed months --------------------------
+    def test_consecutive_reviewed_months_are_all_stepped_over(self):
+        self.clear_entries_after_latest()
+        prior = self.latest()
+        skipped = self.approve(3)
+        self.assertEqual(self.tree.reconcile(), [])
+        eligible = next_release_id(self.tree)
+        self.assertEqual(eligible, next_period(skipped[-1]))
+        self.assertEqual(intervening_months(prior, eligible), skipped)
+        for month in skipped:
+            with self.subTest(month=month):
+                self.assertGateRefuses(month, "cannot be finalized")
+        self.assertGatePermits(eligible)
+
+    def test_the_release_after_several_reviewed_months_names_each_of_them(self):
+        """§: every intervening month, not just the first."""
+        self.clear_entries_after_latest()
+        prior = self.latest()
+        skipped = self.approve(3)
+        publish_another_month(self.tree)
+        self.assertEqual(self.tree.reconcile(), [])
+        facts = self.newest_entry()["summary_facts"]
+        self.assertEqual(facts["comparison_release_id"], prior)
+        self.assertEqual(facts["comparison_months_elapsed"], len(skipped) + 1)
+        self.assertEqual(facts["unavailable_release_ids"], skipped)
+        for month in skipped:
+            with self.subTest(month=month):
+                self.assertNotIn(month, self.published())
+                self.assertEqual(
+                    [o for o in self.tree.timeseries()["observations"]
+                     if o["period"] == month], [])
+
+    # -- 4: across a calendar-year boundary ------------------------------
+    def test_the_step_crosses_a_calendar_year(self):
+        """Scenario 4: months, not month numbers.
+
+        The tree is advanced until the month after its latest release is
+        a December, whatever year that falls in; December is then
+        approved as unavailable. The next eligible period must be the
+        following January, in the following year.
+        """
+        self.clear_entries_after_latest()
+        while not next_period(self.latest()).endswith("-12"):
+            publish_another_month(self.tree)
+        december = next_period(self.latest())
+        prior = self.latest()
+        add_reviewed_entry(self.tree, december)
+        self.assertEqual(self.tree.reconcile(), [])
+        january = next_release_id(self.tree)
+        self.assertEqual(january, next_period(december))
+        self.assertTrue(january.endswith("-01"))
+        self.assertEqual(int(january[:4]), int(december[:4]) + 1)
+        self.assertGateRefuses(december, "cannot be finalized")
+        self.assertGatePermits(january)
+        publish_another_month(self.tree)
+        self.assertEqual(self.latest(), january)
+        self.assertEqual(self.tree.reconcile(), [])
+        facts = self.newest_entry()["summary_facts"]
+        self.assertEqual(facts["comparison_release_id"], prior)
+        self.assertEqual(facts["unavailable_release_ids"], [december])
+
+    def test_several_reviewed_months_cross_a_calendar_year(self):
+        """The same, with the gap straddling the boundary."""
+        self.clear_entries_after_latest()
+        while not next_period(self.latest()).endswith("-11"):
+            publish_another_month(self.tree)
+        skipped = self.approve(3)
+        self.assertEqual([month[-2:] for month in skipped],
+                         ["11", "12", "01"])
+        self.assertEqual(len({month[:4] for month in skipped}), 2)
+        eligible = next_release_id(self.tree)
+        self.assertEqual(eligible, next_period(skipped[-1]))
+        self.assertTrue(eligible.endswith("-02"))
+        self.assertGatePermits(eligible)
+
+    # -- 5: reviewed, and nothing published after it yet ------------------
+    def test_a_reviewed_month_right_after_the_latest_release(self):
+        """Scenario 5: the simulation that exposed this, on its own.
+
+        A valid reviewed entry for the month immediately after the
+        latest published release, with nothing published since. The tree
+        reconciles as it stands — the registry records an absence, and
+        an absence is not a defect — and the month these tests may
+        publish next is the one after it, not the reviewed one.
+        """
+        self.clear_entries_after_latest()
+        [pending] = self.approve(1)
+        self.assertEqual(self.tree.reconcile(), [])
+        self.assertEqual(reconcile_repository(self.tree.root), [])
+        self.assertNotIn(pending, self.published())
+        self.assertEqual(
+            [o for o in self.tree.timeseries()["observations"]
+             if o["period"] == pending], [])
+        self.assertEqual(next_release_id(self.tree), next_period(pending))
+        self.assertNotEqual(next_release_id(self.tree), pending)
+
+    def test_the_latest_release_is_unaffected_by_approving_the_month_after(self):
+        """Approving a future month restates no published release."""
+        self.clear_entries_after_latest()
+        before = load(self.tree.manifest_path)
+        before_health = load(self.tree.health_path)
+        self.approve(1)
+        self.assertEqual(load(self.tree.manifest_path), before)
+        self.assertEqual(load(self.tree.health_path), before_health)
+
+    # -- the derivation and the gate must not drift apart -----------------
+    def test_the_derivation_agrees_with_the_gate(self):
+        """The keystone: whatever is approved, the two agree.
+
+        For zero through four consecutive reviewed months, the month
+        this helper derives is the month the production gate permits,
+        and every month stepped over is one the gate refuses. If the
+        publication policy ever changes, this fails rather than the
+        helper quietly disagreeing with it.
+        """
+        self.clear_entries_after_latest()
+        prior = self.latest()
+        for count in range(5):
+            with self.subTest(reviewed_ahead=count):
+                eligible = next_release_id(self.tree)
+                self.assertGatePermits(eligible)
+                for month in intervening_months(prior, eligible):
+                    self.assertIn(month, reviewed_periods(self.tree))
+                    self.assertGateRefuses(month)
+                self.assertEqual(self.tree.reconcile(), [])
+            add_reviewed_entry(self.tree, next_period(
+                max([prior] + sorted(reviewed_periods(self.tree)))))
+
+    # -- the same derivation, on a frozen fixture --------------------------
+    def test_the_frozen_fixture_derives_its_own_next_month(self):
+        """Nothing live involved: a frozen manifest and a frozen registry.
+
+        The fixture's registry covers a month before its latest release,
+        so nothing intervenes and the next eligible period is the next
+        calendar month — derived from those two documents, not from
+        the repository's.
+        """
+        latest = max(r["release_id"] for r in
+                     load(PRE_REPAIR_TREE / MANIFEST_RELATIVE)["releases"])
+        registry = PRE_REPAIR_TREE / REGISTRY_RELATIVE
+        self.assertTrue(all(month <= latest for month in
+                            load_registry(registry)[0]))
+        self.assertEqual(next_eligible_period(latest, registry),
+                         next_period(latest))
+
+    def test_the_derivation_reads_the_registry_it_is_handed(self):
+        """The same frozen manifest, a registry that approves ahead of it.
+
+        The registry is written into an isolated tree, never the
+        fixture: the frozen documents are read and never modified.
+        """
+        tree = _IsolatedTree(PRE_REPAIR_TREE)
+        self.addCleanup(tree.close)
+        latest = max(r["release_id"] for r in
+                     load(tree.manifest_path)["releases"])
+        before = (PRE_REPAIR_TREE / REGISTRY_RELATIVE).read_bytes()
+        approved = [next_period(latest)]
+        approved.append(next_period(approved[0]))
+        for month in approved:
+            add_reviewed_entry(tree, month)
+        self.assertEqual(next_eligible_period(latest, tree.registry_path),
+                         next_period(approved[-1]))
+        self.assertEqual((PRE_REPAIR_TREE / REGISTRY_RELATIVE).read_bytes(),
+                         before)
+
+    # -- the negative case is preserved -----------------------------------
+    def test_deliberately_publishing_a_reviewed_month_is_still_caught(self):
+        """Stepping over a month must not become a way past the rule.
+
+        Naming the reviewed month instead of deriving one still
+        produces exactly the failures it should: the publication gate
+        refuses it, and reconciliation reports the manifest and the
+        registry contradicting each other.
+        """
+        self.clear_entries_after_latest()
+        [reviewed] = self.approve(1)
+        self.assertGateRefuses(reviewed, "cannot be finalized")
+        publish_another_month(self.tree, reviewed)
+        self.assertCaught(f"{reviewed}: listed in",
+                          "but the release manifest publishes it")
+
+    def test_publishing_past_an_unreviewed_month_is_still_refused(self):
+        """The other half of the rule: a gap needs a reviewed entry.
+
+        With nothing reviewed ahead, the month after next is not
+        eligible, because the month in between has neither a release nor
+        an entry.
+        """
+        self.clear_entries_after_latest()
+        skipped = next_period(self.latest())
+        self.assertGateRefuses(next_period(skipped), skipped,
+                               "no reviewed entry")
+        self.assertNotEqual(next_release_id(self.tree), next_period(skipped))
 
 
 class TestAnotherPublishedMonth(_MutationTest):
@@ -943,15 +1362,7 @@ class TestAnotherReviewedUnavailablePeriod(_MutationTest):
 
     def add_reviewed_entry(self, release_id: str = None) -> dict:
         """A valid reviewed entry for a month that has no observations."""
-        release_id = release_id or self.HYPOTHETICAL
-        path = self.tree.root / REGISTRY_RELATIVE
-        registry = load(path)
-        entry = deepcopy(registry["periods"][0])
-        entry["release_id"] = release_id
-        registry["periods"].append(entry)
-        registry["periods"].sort(key=lambda e: e["release_id"])
-        path.write_text(json.dumps(registry, indent=2))
-        return entry
+        return add_reviewed_entry(self.tree, release_id or self.HYPOTHETICAL)
 
     def clear_month(self, release_id: str) -> None:
         self.tree.mutate_timeseries(

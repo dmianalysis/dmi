@@ -110,3 +110,28 @@ and an uncovered absence at once, without depending on which months the
 published series happens to be missing today. The live registry and the
 live series are still checked directly, for the properties that stay true
 as reviewers add entries and releases are published.
+
+## Synthetic releases, built in the tests
+
+`tests/test_timeseries_reconciliation.py` grows an isolated copy of a
+tree with `publish_another_month()`. The month it publishes comes from
+`next_release_id()`, which derives the next *eligible* reference period
+from `scripts.unavailable_periods` — the first month after the newest
+release that the reviewed registry does not list — rather than taking
+the next calendar month. The months stepped over are exactly those a
+reviewer has approved as unavailable, which is what makes stepping over
+them legitimate; `test_the_derivation_agrees_with_the_gate` holds the
+derivation and `gap_problems()` together.
+
+Each synthetic release carries its own comparison reference, generated
+by `scripts.compute_dmi.build_release_summary` against the most recent
+earlier published release and the tree's own reviewed reasons, so an
+entry published across reviewed unavailable months names them in
+`unavailable_release_ids` as `schemas/releases.schema.json` requires.
+
+Reviewed entries are added with `add_reviewed_entry()`, modelled on the
+registry's own first entry so they are valid by the registry's real
+contract. Nothing here writes the repository's registry, and nothing
+here classifies a real month: `TestTheNextEligibleReferencePeriod`
+builds each scenario from the tree in front of it, and only ever
+approves months *after* that tree's latest published release.

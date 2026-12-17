@@ -44,6 +44,11 @@ from scripts.finalize_release import (
     run_gates,
 )
 from scripts.release_policy import check_cross_spec, evaluate_qa_report
+from scripts.unavailable_periods import REGISTRY_RELATIVE_PATH
+# One derivation of "the next month that may be published", shared with
+# the reconciliation tests rather than written twice. It reads the
+# publication-eligibility contract in ``scripts.unavailable_periods``.
+from tests.test_timeseries_reconciliation import next_eligible_period
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PERIOD = "2026-07"
@@ -478,9 +483,11 @@ class TestSuccessfulFinalizationPublishes(unittest.TestCase):
 
         with _RealTree() as tree:
             current = json.loads((tree.outputs / "latest.json").read_text())
-            year, month = map(int, current["current_release_id"].split("-"))
-            next_year, next_month = year + month // 12, month % 12 + 1
-            next_period = f"{next_year:04d}-{next_month:02d}"
+            next_period = next_eligible_period(
+                current["current_release_id"],
+                tree.root / REGISTRY_RELATIVE_PATH,
+            )
+            next_year, next_month = map(int, next_period.split("-"))
             base_period = f"{next_year - 1:04d}-{next_month:02d}"
             start_year, end_year = staging_window_for_period(next_period)
             staging = tree.root / "data" / "staging"
