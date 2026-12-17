@@ -1531,6 +1531,199 @@ class TestRenderedGapNotes(_PageTest):
         self.assertNotIn("appropriations", html)
 
 
+# -- The series cannot speak for the release manifest ------------------------
+
+
+def series_without(timeseries: dict, *periods: str) -> dict:
+    """The same series with those months' observations removed.
+
+    The declared span is left alone: the months stay on the calendar and
+    stay missing from the data, which is the condition under test.
+    """
+    dropped = set(periods)
+    return dict(timeseries, observations=[
+        o for o in timeseries["observations"] if o["period"] not in dropped])
+
+
+def manifest_with(*release_ids: str) -> dict:
+    return {"schema_version": "3.1.0",
+            "releases": [{"release_id": rid} for rid in release_ids]}
+
+
+class TestTrendRefusalSpeaksOnlyForTheSeries(_LogicTest):
+    """The trend's inputs are the time series, so its refusal says only that.
+
+    A month absent from the series is not thereby a month for which no
+    release was published — January 2026 is the standing counter-example,
+    a published release whose observations are not in the series. The
+    refusal names what the series carries and leaves publication to the
+    release manifest.
+    """
+
+    def trend(self, observations, reference="2026-11"):
+        return self.js.call("dmiThreeMonthTrend", observations, reference)
+
+    def q1(self, timeseries=None):
+        source = timeseries or self.timeseries()
+        return [o for o in source["observations"] if o["group_id"] == "Q1"]
+
+    def test_one_missing_month_is_described_as_absent_from_the_series(self):
+        reason = self.trend(self.q1())["reason"]
+        self.assertIn("The published time series carries no observation for "
+                      "October 2026", reason)
+        self.assertIn("Whether a DMI release was published for that month is "
+                      "not established here", reason)
+
+    def test_the_refusal_never_asserts_non_publication(self):
+        reason = self.trend(self.q1())["reason"]
+        for claim in ("No observation is published",
+                      "no published release",
+                      "was not published",
+                      "no DMI release was published"):
+            with self.subTest(claim=claim):
+                self.assertNotIn(claim, reason)
+
+    def test_two_missing_months_keep_the_plural_right(self):
+        observations = self.q1(series_without(self.timeseries(), "2026-09"))
+        trend = self.trend(observations)
+        self.assertEqual(trend["missingPeriods"], ["2026-09", "2026-10"])
+        self.assertIn("carries no observation for September 2026 and "
+                      "October 2026", trend["reason"])
+        self.assertIn("published for those months is not established here",
+                      trend["reason"])
+
+    def test_the_distinction_from_no_change_is_kept(self):
+        """The earlier requirement still holds alongside the new wording."""
+        reason = self.trend(self.q1())["reason"]
+        self.assertIn("four consecutive months", reason)
+        self.assertIn("not a reading of zero change", reason)
+        self.assertIn("not a stable trend", reason)
+
+
+class TestPublishedMonthMissingFromTheSeries(_PageTest):
+    """September 2026 published, its observations absent from the series.
+
+    The condition January 2026 is really in, moved inside the trend
+    window so both surfaces have to describe the same month at once. The
+    trend must not call it unpublished, and the gap notes must call it
+    published — from the release manifest, which is the only thing that
+    can say so.
+    """
+
+    def scenario(self, **kwargs):
+        """The live series minus September 2026, with 2026-09 published."""
+        timeseries = series_without(self.timeseries(LIVE_TIMESERIES), "2026-09")
+        return self.display(
+            timeseries=timeseries,
+            releases=manifest_with("2026-09", "2026-11"),
+            **kwargs)
+
+    def test_the_month_is_absent_from_the_series_under_test(self):
+        """The fixture is the condition, not a coincidence of the data."""
+        timeseries = series_without(self.timeseries(LIVE_TIMESERIES), "2026-09")
+        periods = {o["period"] for o in timeseries["observations"]}
+        self.assertNotIn("2026-09", periods)
+        self.assertIn("2026-08", periods)
+        self.assertIn("2026-11", periods)
+        self.assertIn("2026-09", manifest_with("2026-09")["releases"][0].values())
+
+    def test_the_trend_does_not_call_a_published_month_unpublished(self):
+        detail = self.scenario()["elements"]["trend-detail"]["textContent"]
+        self.assertIn("The published time series carries no observation for "
+                      "September 2026 and October 2026", detail)
+        self.assertIn("Whether a DMI release was published for those months "
+                      "is not established here", detail)
+        for claim in ("No observation is published",
+                      "no published release",
+                      "was not published"):
+            with self.subTest(claim=claim):
+                self.assertNotIn(claim, detail)
+
+    def test_the_gap_notes_call_it_published_from_the_manifest(self):
+        html = self.scenario()["elements"]["timeseries-gaps-list"]["innerHTML"]
+        self.assertIn("September 2026", html)
+        self.assertIn("Release published, but absent from this series", html)
+        self.assertIn("gap in the historical dataset", html)
+
+    def test_the_two_surfaces_stay_consistent(self):
+        """Neither contradicts the other about the same month."""
+        run = self.scenario()
+        detail = run["elements"]["trend-detail"]["textContent"]
+        html = run["elements"]["timeseries-gaps-list"]["innerHTML"]
+        # The trend names the month and withholds publication status.
+        self.assertIn("September 2026", detail)
+        self.assertIn("is not established here", detail)
+        # The notes supply it, and nothing in the trend denies it.
+        self.assertIn("A DMI release was published for this month", html)
+        self.assertNotIn("A DMI release was published", detail)
+        # October 2026 keeps its reviewed exception alongside.
+        self.assertIn("No DMI published — reviewed exception", html)
+        self.assertIn("October 2026", detail)
+
+    def test_the_chart_still_shows_the_month_as_a_gap(self):
+        """The series is what the chart draws, whatever the manifest says."""
+        run = self.scenario()
+        config = next(c["config"] for c in run["charts"]
+                      if c["canvas"] == "dmi-timeseries")
+        labels = config["data"]["labels"]
+        september = labels.index("2026-09")
+        for dataset in config["data"]["datasets"]:
+            with self.subTest(quintile=dataset["label"]):
+                self.assertIsNone(dataset["data"][september])
+                self.assertEqual(dataset["pointRadius"][september], 0)
+                # August 2026 still has July before it, so it keeps its
+                # line and no marker. November 2026 is still isolated.
+                self.assertIsNotNone(dataset["data"][labels.index("2026-08")])
+                self.assertEqual(
+                    dataset["pointRadius"][labels.index("2026-08")], 0)
+                self.assertGreater(
+                    dataset["pointRadius"][labels.index("2026-11")], 0)
+
+    def test_an_unreadable_manifest_leaves_both_surfaces_neutral(self):
+        """With no manifest, neither surface claims publication either way."""
+        run = self.display(
+            timeseries=series_without(self.timeseries(LIVE_TIMESERIES), "2026-09"),
+            releases=None, releases_status="unavailable")
+        detail = run["elements"]["trend-detail"]["textContent"]
+        html = run["elements"]["timeseries-gaps-list"]["innerHTML"]
+        self.assertIn("is not established here", detail)
+        self.assertIn("status could not be verified", html)
+        self.assertNotIn("No DMI release was published", html)
+
+
+class TestChartTooltipSpeaksOnlyForTheSeries(_PageTest):
+    """The tooltip reads the series, so it reports the series."""
+
+    def tooltip(self):
+        return self.page.run(
+            f"const p = {json.dumps({'release': self.release(), 'timeseries': self.timeseries(), 'availability': {'registry': {'status': 'ok', 'doc': self.registry()}, 'releases': {'status': 'ok', 'doc': self.releases_doc()}}})};\n"
+            "__page.displayData(p.release, p.timeseries, p.availability);\n"
+            "const chart = __charts.find(c => c.canvas === 'dmi-timeseries');\n"
+            "const label = chart.config.options.plugins.tooltip.callbacks.label;\n"
+            "return {\n"
+            "  missing: label({ parsed: { y: null }, dataset: { label: 'Q1' } }),\n"
+            "  undefinedValue: label({ parsed: {}, dataset: { label: 'Q3' } }),\n"
+            "  present: label({ parsed: { y: 7.5 }, dataset: { label: 'Q1' } })\n"
+            "};"
+        )["result"]
+
+    def test_a_missing_month_reads_as_absent_from_the_series(self):
+        """Invoked: the real callback, not a search of the source."""
+        result = self.tooltip()
+        self.assertEqual(result["missing"], "Q1: no observation in this series")
+        self.assertEqual(result["undefinedValue"],
+                         "Q3: no observation in this series")
+
+    def test_the_tooltip_never_asserts_non_publication(self):
+        result = self.tooltip()
+        for claim in ("no published DMI", "not published", "no release"):
+            with self.subTest(claim=claim):
+                self.assertNotIn(claim, result["missing"])
+
+    def test_an_observed_month_is_unchanged(self):
+        self.assertEqual(self.tooltip()["present"], "Q1: 7.50")
+
+
 # -- 3: runtime registry validation matches the reviewed contract ------------
 
 

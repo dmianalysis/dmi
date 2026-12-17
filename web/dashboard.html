@@ -1165,12 +1165,22 @@
                 return {
                     available: false,
                     label: DMI_TREND_UNAVAILABLE,
+                    // The inputs are the published time series and nothing
+                    // else, so the refusal says only what the series shows:
+                    // the required observation is not in it. Whether a DMI
+                    // release was published for that month is a separate
+                    // question, settled by the release manifest, and the
+                    // series alone cannot answer it — January 2026 is a
+                    // published release whose observations are absent here.
                     reason: 'A three-month trend needs DMI for four consecutive '
                         + 'months ending ' + dmiFormatPeriod(referencePeriod)
-                        + '. No observation is published for '
+                        + '. The published time series carries no observation for '
                         + dmiFormatPeriodList(missing)
-                        + ', so no trend is shown. This is not a reading of zero '
-                        + 'change and not a stable trend.',
+                        + ', so no trend is shown. Whether a DMI release was '
+                        + 'published for '
+                        + (missing.length > 1 ? 'those months' : 'that month')
+                        + ' is not established here. This is not a reading of '
+                        + 'zero change and not a stable trend.',
                     requiredPeriods: required,
                     missingPeriods: missing
                 };
@@ -2083,7 +2093,13 @@
                                 label: function (context) {
                                     const value = context.parsed.y;
                                     if (value === null || value === undefined) {
-                                        return context.dataset.label + ': no published DMI';
+                                        // What the chart can state: the month
+                                        // has no observation in this series.
+                                        // Whether a release was published for
+                                        // it is in the notes beneath, which
+                                        // read the release manifest.
+                                        return context.dataset.label
+                                            + ': no observation in this series';
                                     }
                                     return context.dataset.label + ': ' + value.toFixed(2);
                                 }
