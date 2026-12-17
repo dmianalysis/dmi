@@ -66,6 +66,21 @@ jobs:
               sys.exit(f"FAIL: interpreter is Python {have}; this workflow requires {want}")
           PY
 
+      - name: Set up Node
+        # tests/test_dashboard_calendar.py executes the dashboard's own
+        # calendar/trend/freshness logic as JavaScript, so the runner needs
+        # a pinned Node. Pinned explicitly rather than relying on whatever
+        # the runner image preinstalls: those tests skip without it, and a
+        # silent skip would hide the dashboard regression suite.
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify Node runtime
+        run: |
+          node --version
+          node -e "console.log('node ready for dashboard logic tests')"
+
       - name: Install dependencies
         run: |
           # Install the hash-pinned lock for this interpreter, wheels only.

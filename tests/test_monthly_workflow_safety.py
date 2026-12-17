@@ -1307,6 +1307,28 @@ class TestPullRequestCiIsReadOnly(unittest.TestCase):
                             f"§7: CI invokes {tool.strip()!r}: {stripped}",
                         )
 
+    def test_node_is_pinned_for_the_dashboard_logic_tests(self):
+        """The JS regression suite must not silently skip in CI.
+
+        tests/test_dashboard_calendar.py runs the dashboard's own logic
+        under Node and skips when no interpreter is present. CI therefore
+        pins Node explicitly; without this step the whole dashboard
+        regression suite would skip and the run would still be green.
+        """
+        actions = [str(step.get("uses", "")) for step in self.steps]
+        self.assertTrue(
+            any(a.startswith("actions/setup-node@") for a in actions),
+            f"pr_ci.yml must set up Node; steps use: {actions}",
+        )
+        node_versions = [
+            step.get("with", {}).get("node-version")
+            for step in self.steps
+            if str(step.get("uses", "")).startswith("actions/setup-node@")
+        ]
+        for version in node_versions:
+            with self.subTest(version=version):
+                self.assertIsNotNone(version, "node-version must be pinned")
+
     def test_no_push_or_schedule_trigger(self):
         on = _on_block(self.doc) or {}
         self.assertNotIn("push", on)
