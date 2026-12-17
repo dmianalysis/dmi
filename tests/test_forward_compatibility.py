@@ -645,7 +645,13 @@ def _publish_until(root: Path, reached, description: str) -> None:
     hold where it starts — which is exactly what happens on a checkout
     whose latest release is already a December. The month published is
     always the next eligible one, so reviewed months are stepped over
-    rather than overwritten, and the bound comes from the tree.
+    rather than overwritten.
+
+    For a condition about *this* month or the last few, the distance is
+    short and bounded by the tree. A condition about a particular month
+    of the year is not: use `fc.publish_to` with a derived target, since
+    each reviewed December costs an entire additional year and no bound
+    counted in months can say that.
     """
     bound = len(sr.reviewed_ids(root)) + 18
     for _ in range(bound):
@@ -657,10 +663,19 @@ def _publish_until(root: Path, reached, description: str) -> None:
 
 
 def advance_to_a_december(root: Path) -> str:
-    """Publish forward to a December, publishing at least one release."""
-    _publish_until(root, lambda tree: sr.latest_release_id(tree).endswith("-12"),
-                   "a December latest release")
-    assert sr.latest_release_id(root).endswith("-12")
+    """Publish forward to the next publishable December.
+
+    The target is derived and then published to. Walking forward until
+    the latest release happened to end in -12 stalled whenever a
+    December was reviewed unavailable: from December 2026 with December
+    2027 reviewed, the next publishable December is December 2028, and
+    a bound of eighteen releases gave up in the September before it.
+    """
+    target = fc.eligible_december(root)
+    assert target not in sr.reviewed_ids(root), target
+    fc.publish_to(root, target)
+    assert sr.latest_release_id(root) == target
+    assert target.endswith("-12")
     return f"latest release is {sr.latest_release_id(root)}"
 
 
@@ -752,6 +767,48 @@ def review_an_unclassified_historical_month(root: Path) -> str:
             f"{', '.join(created)} ({how})")
 
 
+def review_a_month_beyond_an_eligible_one(root: Path) -> str:
+    """Review a future month that an *eligible* month separates from the
+    latest release.
+
+    The shape that made scenario G wrong a second time: with November
+    latest and January reviewed, December is still publishable, so the
+    pending run is empty. A scenario that then approves December finds
+    January joined on, and a run of three where it approved two.
+
+    Derived, so it holds whatever the registry contains: the month after
+    the first eligible one, stepping forward until a pair is found that
+    leaves the first eligible month genuinely publishable and the second
+    free to review.
+    """
+    from scripts.unavailable_periods import month_index, release_id_for
+
+    latest = sr.latest_release_id(root)
+    eligible = sr.next_period(root)
+    reviewed = sr.reviewed_ids(root)
+    index = month_index(eligible) + 1
+    for _ in range(len(reviewed) + 14):
+        separated = release_id_for(index)
+        if separated not in reviewed:
+            break
+        index += 1
+    else:                                    # pragma: no cover - bound
+        raise AssertionError("no month free to review beyond an eligible one")
+
+    sr.approve_unavailable(root, separated)
+    assert sr.latest_release_id(root) == latest, "nothing may be published"
+    assert sr.next_period(root) == eligible, (
+        f"{eligible} must still be the next eligible month")
+    assert separated in sr.reviewed_ids(root)
+    assert eligible not in sr.reviewed_ids(root), (
+        f"{eligible} must separate {latest} from {separated}")
+    assert fc.pending_run(root) == [], (
+        "the pending run must be empty, which is what made G wrong")
+    assert reconcile_repository(root) == []
+    return (f"{separated} reviewed, with {eligible} eligible between it and "
+            f"{latest}")
+
+
 #: Each derives a valid published state from whatever the tree holds. No
 #: date is named: pinning 2026-12 here would be the same mistake one
 #: level up.
@@ -761,6 +818,7 @@ ADVANCED_BASES = {
     "one reviewed month pending": review_the_month_after_the_latest,
     "two reviewed months pending": review_the_two_months_after_the_latest,
     "a classified historical gap": review_an_unclassified_historical_month,
+    "a review beyond an eligible month": review_a_month_beyond_an_eligible_one,
 }
 
 
@@ -827,6 +885,99 @@ def _attach_scenario_cases() -> None:
 
 
 _attach_scenario_cases()
+
+
+@NOT_INSIDE_A_SCENARIO
+class TestScenarioGCoversASeparatedReview(_AdvancedBases):
+    """G across a gap it did not approve in full.
+
+    The builder's own checks run in the grid above; this states the
+    outcome independently, from the tree G leaves behind, so the
+    evidence does not rest on G agreeing with itself. The base is
+    derived, so this runs in ordinary CI whatever the registry holds
+    today.
+    """
+
+    BASE = "a review beyond an eligible month"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tree = None
+
+    def built(self) -> Path:
+        root = self.clone(self.BASE)
+        self.latest_before = sr.latest_release_id(root)
+        self.reviewed_before = sr.reviewed_ids(root)
+        failures = []
+        fc.SCENARIOS["G"].build(
+            root, lambda name, ok, detail="":
+            failures.append(f"{name} — {detail}") if not ok else None)
+        self.assertEqual(failures, [], "scenario G does not hold here")
+        return root
+
+    def test_the_gap_is_the_complete_ordered_calendar_range(self):
+        from scripts.unavailable_periods import intervening_months
+
+        root = self.built()
+        released = sr.latest_release_id(root)
+        expected = fc.calendar_months_between(self.latest_before, released)
+
+        self.assertGreaterEqual(
+            len(expected), 3,
+            "a separated review should give a gap wider than the two months "
+            "the scenario approves")
+        self.assertEqual(intervening_months(self.latest_before, released),
+                         expected, "the production helper disagrees")
+        self.assertEqual(expected, sorted(expected), "the gap is not ordered")
+
+        # Every month of it reviewed, including the one the base held
+        # that the scenario never approved.
+        reviewed = sr.reviewed_ids(root)
+        self.assertTrue(set(expected) <= reviewed,
+                        sorted(set(expected) - reviewed))
+        inherited = set(expected) & self.reviewed_before
+        self.assertTrue(
+            inherited,
+            "the point of this base is a reviewed month G did not approve")
+
+    def test_the_comparison_metadata_describes_that_gap(self):
+        root = self.built()
+        released = sr.latest_release_id(root)
+        expected = fc.calendar_months_between(self.latest_before, released)
+        facts = fc._facts(root, released)
+
+        self.assertEqual(facts.get("overall_direction"), "nonconsecutive")
+        self.assertEqual(facts.get("comparison_release_id"),
+                         self.latest_before)
+        self.assertEqual(sorted(facts.get("unavailable_release_ids", [])),
+                         expected)
+        self.assertEqual(facts.get("comparison_months_elapsed"),
+                         len(expected) + 1)
+
+        # The required comparison fields come from the contract, not
+        # from a list written here: the schema is what the pipeline has
+        # to satisfy, and naming them again would be one more thing to
+        # be wrong about.
+        schema = load(SCHEMAS / "releases.schema.json")
+        branch = schema["$defs"]["summary_facts_nonconsecutive"]
+        required = [name for name in branch["required"]
+                    if name.endswith("_delta_since_comparison")]
+        self.assertTrue(required, "the contract names no comparison deltas")
+        for name in required:
+            self.assertIn(name, facts)
+
+    def test_no_reviewed_month_has_an_observation(self):
+        root = self.built()
+        released = sr.latest_release_id(root)
+        present = _series_periods(root)
+        for month in sr.reviewed_ids(root):
+            self.assertNotIn(month, present,
+                             f"{month} is reviewed but has an observation")
+        self.assertIn(released, present, "the release itself must be present")
+
+    def test_the_result_reconciles(self):
+        self.assertEqual(reconcile_repository(self.built()), [])
 
 
 @NOT_INSIDE_A_SCENARIO
@@ -931,6 +1082,90 @@ class TestADerivationAdvancesEvenWhereItsPropertyHolds(unittest.TestCase):
         (latest, _, _), _ = self.advanced(root, advance_to_a_december)
         self.assertTrue(latest.endswith("-12"), latest)
         self.assertNotEqual(latest, first, "it stayed on the same December")
+
+    def reviewed_decembers(self, root: Path, how_many: int) -> list:
+        """Mark the next `how_many` Decembers after the latest reviewed.
+
+        Derived from the tree: each is the next publishable December
+        after the one before it, so no year is named and the months
+        exist whatever the checkout holds.
+        """
+        marked = []
+        for _ in range(how_many):
+            december = fc.eligible_december(
+                root, after=marked[-1] if marked else None)
+            sr.approve_unavailable(root, december)
+            marked.append(december)
+        return marked
+
+    def test_a_reviewed_december_costs_a_whole_year(self):
+        """One unavailable December, stepped over rather than stalled on.
+
+        The bound used to be counted in months, which cannot express
+        this: stepping over a reviewed December puts the next one twelve
+        further months away, and the walk gave up in the September
+        before it. Published history and approvals are preserved
+        throughout.
+        """
+        root = self.tree()
+        advance_to_a_december(root)
+        start = sr.latest_release_id(root)
+        [skipped] = self.reviewed_decembers(root, 1)
+        self.assertEqual(int(skipped[:4]), int(start[:4]) + 1, skipped)
+
+        reviewed_before = sr.reviewed_ids(root)
+        observations_before = _series_periods(root)
+        (latest, _, _), _ = self.advanced(root, advance_to_a_december)
+
+        self.assertEqual(latest, release_id_for(month_index(skipped) + 12),
+                         f"{latest} is not the December after {skipped}")
+        self.assertNotIn(skipped, sr.published_ids(root),
+                         "a reviewed month must never be published")
+        self.assertEqual(sr.reviewed_ids(root), reviewed_before,
+                         "no approval may be added or removed")
+        self.assertTrue(observations_before < _series_periods(root))
+        self.assertEqual(reconcile_repository(root), [])
+
+    def test_several_reviewed_decembers_each_cost_a_year(self):
+        """Three in a row: the target is derived, so the count is free."""
+        root = self.tree()
+        advance_to_a_december(root)
+        skipped = self.reviewed_decembers(root, 3)
+        self.assertEqual(len(set(skipped)), 3, skipped)
+        self.assertEqual([int(month[:4]) for month in skipped],
+                         [int(skipped[0][:4]) + n for n in range(3)],
+                         "the three must be consecutive Decembers")
+
+        (latest, _, _), _ = self.advanced(root, advance_to_a_december)
+
+        self.assertEqual(latest, release_id_for(month_index(skipped[-1]) + 12),
+                         f"{latest} is not the December after {skipped[-1]}")
+        published = set(sr.published_ids(root))
+        self.assertEqual(sorted(set(skipped) & published), [],
+                         "no reviewed December may be published")
+        self.assertEqual(reconcile_repository(root), [])
+
+    def test_the_rollover_pair_is_derived_past_reviewed_years(self):
+        """Scenario E's analogue of the same bound.
+
+        A reviewed December or January moves the publishable pair a
+        whole year as well, so E derives the pair rather than publishing
+        blindly towards one.
+        """
+        root = self.tree()
+        skipped = self.reviewed_decembers(root, 2)
+        december, january = fc.eligible_year_boundary(root)
+        self.assertNotIn(december, sr.reviewed_ids(root))
+        self.assertNotIn(january, sr.reviewed_ids(root))
+        self.assertTrue(december.endswith("-12"), december)
+        self.assertEqual(january, release_id_for(month_index(december) + 1))
+        self.assertGreater(december, skipped[-1],
+                           "the pair must lie past every reviewed December")
+
+        # And a reviewed January moves it on again.
+        sr.approve_unavailable(root, january)
+        later, _ = fc.eligible_year_boundary(root)
+        self.assertEqual(int(later[:4]), int(december[:4]) + 1, later)
 
     def test_a_trend_window_base_advances_from_a_complete_window(self):
         root = self.tree()
@@ -1286,15 +1521,25 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         kwargs.setdefault("mutate", lambda root, built: None)
         return fc.NegativeControl(key="probe", title="probe", **kwargs)
 
-    def suite(self, outcomes: dict, returncode: int, **extra):
+    def suite(self, outcomes: dict, returncode: int, *,
+              occurrences: dict = None, **extra):
+        """A result as read_report would build it.
+
+        `occurrences` says how many times each node id appeared, which
+        is how a report that ran a test twice differs from one that ran
+        it once; the counts follow from it, as they do in the real
+        parser.
+        """
+        occurrences = dict(occurrences or {node: 1 for node in outcomes})
         counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
-        for outcome in outcomes.values():
-            counts["passed" if outcome == "passed"
+        for node, outcome in outcomes.items():
+            key = ("passed" if outcome == "passed"
                    else "failed" if outcome == "failure"
-                   else "errors" if outcome == "error"
-                   else "skipped"] += 1
-        return fc.SuiteResult(collected=len(outcomes), returncode=returncode,
-                              outcomes=dict(outcomes), **counts, **extra)
+                   else "errors" if outcome == "error" else "skipped")
+            counts[key] += occurrences.get(node, 1)
+        return fc.SuiteResult(collected=sum(occurrences.values()),
+                              returncode=returncode, outcomes=dict(outcomes),
+                              occurrences=occurrences, **counts, **extra)
 
     NODE = "tests.test_x.TestA::test_the_thing"
 
@@ -1427,6 +1672,63 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
                       [c.name for c in fc.control_checks(
                           self.HISTORICAL, before, substituted)
                        if not c.ok])
+
+    def test_the_same_node_ids_with_different_counts_are_rejected(self):
+        """Identity alone is not enough either.
+
+        Two reports can name exactly the same tests while one of them
+        collected twelve and the other ten, because a node id that
+        appears twice collapses in a dict of outcomes. Comparing only
+        the sets accepted that, which is how a test that quietly started
+        running twice — or stopped — would have gone unseen.
+        """
+        node, other = self.NODE, "tests.test_x.TestA::test_other"
+        outcomes = {node: "passed", other: "passed"}
+        ten = self.suite(outcomes, fc.PYTEST_ALL_PASSED,
+                         occurrences={node: 9, other: 1})
+        twelve = self.suite(outcomes, fc.PYTEST_ALL_PASSED,
+                            occurrences={node: 11, other: 1})
+        self.assertEqual(set(ten.outcomes), set(twelve.outcomes),
+                         "the premise is identical node ids")
+        self.assertEqual((ten.collected, twelve.collected), (10, 12))
+
+        problems = fc.suite_identity_problems(ten, twelve)
+        self.assertTrue(problems, "a count difference must be reported")
+        self.assertTrue(any("12 collected" in problem for problem in problems))
+        self.assertTrue(any("ran 11 times, not 9" in problem
+                            for problem in problems),
+                        f"multiplicity must be named: {problems}")
+        self.assertEqual(fc.suite_identity_problems(ten, ten), [])
+
+    def test_a_duplicated_skip_is_rejected(self):
+        """The same, for skips rather than collection."""
+        node, other = self.NODE, "tests.test_x.TestA::test_other"
+        outcomes = {node: "skipped", other: "passed"}
+        once = self.suite(outcomes, fc.PYTEST_ALL_PASSED,
+                          occurrences={node: 1, other: 4})
+        twice = self.suite(outcomes, fc.PYTEST_ALL_PASSED,
+                           occurrences={node: 2, other: 3})
+        self.assertEqual(once.collected, twice.collected,
+                         "the premise is an unchanged collection count")
+        self.assertNotEqual(once.skipped, twice.skipped)
+        problems = fc.suite_identity_problems(once, twice)
+        self.assertTrue(any("skipped" in problem for problem in problems),
+                        problems)
+
+    def test_a_duplicate_is_rejected_in_a_control_too(self):
+        """Both phases of a control, not only across scenarios."""
+        node = self.HISTORICAL.expect_failing[0]
+        before, after = self.two_runs({node: "failure"},
+                                      fc.PYTEST_TESTS_FAILED)
+        doubled = self.suite(
+            dict(after.outcomes), fc.PYTEST_TESTS_FAILED,
+            occurrences={name: (2 if name == node else 1)
+                         for name in after.outcomes})
+        self.assertEqual(set(doubled.outcomes), set(after.outcomes))
+        self.assertIn("the same tests ran, and the same ones skipped, "
+                      "before and after",
+                      [c.name for c in fc.control_checks(
+                          self.HISTORICAL, before, doubled) if not c.ok])
 
     def test_scenarios_are_calibrated_by_identity_too(self):
         """The same rule, applied across scenarios rather than phases."""
@@ -1878,7 +2180,7 @@ class TestForwardCoverageIsComplete(unittest.TestCase):
         # earlier in this branch.
         decorated = [line for line in source.splitlines()
                      if line.strip() == "@NOT_INSIDE_A_SCENARIO"]
-        self.assertEqual(len(decorated), 3,
+        self.assertEqual(len(decorated), 4,
                          "only the advanced-base classes and the derivation "
                          "entry tests may skip inside a scenario tree")
 

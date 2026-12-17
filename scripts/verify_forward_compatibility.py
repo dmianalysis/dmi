@@ -175,6 +175,11 @@ class SuiteResult:
     duration: float = 0.0
     failures: list[str] = field(default_factory=list)
     outcomes: dict[str, str] = field(default_factory=dict)
+    #: How many times each node id appeared in the report. `outcomes` is
+    #: a dict, so two runs of the same test collapse into one entry
+    #: there; multiplicity has to be kept separately or a report that
+    #: ran a test twice looks exactly like one that ran it once.
+    occurrences: dict[str, int] = field(default_factory=dict)
     #: pytest's exit status. ``None`` means the process never ran.
     returncode: Optional[int] = None
 
@@ -297,6 +302,7 @@ def read_report(tree, result: SuiteResult, stdout: str = "",
             elif child.tag == "skipped":
                 outcome = "skipped"
         result.outcomes[node] = outcome
+        result.occurrences[node] = result.occurrences.get(node, 0) + 1
         result.collected += 1
         if outcome == "passed":
             result.passed += 1
@@ -479,6 +485,75 @@ def _five_each(root: Path, periods: list) -> bool:
         if groups != sorted(QUINTILES):
             return False
     return True
+
+
+def eligible_december(root: Path, *, after: Optional[str] = None) -> str:
+    """The first December after `after` that is not reviewed unavailable.
+
+    Derived, not walked to. A bound expressed in months is wrong the
+    moment a December is reviewed, because stepping over one costs an
+    entire additional year: with December 2027 reviewed, the next
+    publishable December is a further twelve months out, and a bound of
+    eighteen stalls in the September before it. So the target is
+    computed from the calendar and the registry, and `publish_to` is
+    told where to stop.
+    """
+    from scripts.unavailable_periods import month_index, release_id_for
+
+    reviewed = reviewed_ids(root)
+    index = month_index(after or latest_release_id(root)) + 1
+    # One year per reviewed entry is the worst case — every one of them
+    # a December — plus a year to land in.
+    for _ in range(12 * (len(reviewed) + 2)):
+        candidate = release_id_for(index)
+        if candidate.endswith("-12") and candidate not in reviewed:
+            return candidate
+        index += 1
+    raise RuntimeError(                      # pragma: no cover - bound
+        f"no publishable December after {after or latest_release_id(root)}")
+
+
+def eligible_year_boundary(root: Path) -> tuple[str, str]:
+    """The first December-and-January pair where both are publishable.
+
+    The same correction as `eligible_december`, for the rollover: a
+    reviewed December *or* a reviewed January pushes the pair a whole
+    year out, so the pair is derived rather than reached by publishing
+    blindly for three years and hoping.
+    """
+    from scripts.unavailable_periods import month_index, release_id_for
+
+    reviewed = reviewed_ids(root)
+    index = month_index(latest_release_id(root)) + 1
+    for _ in range(12 * (len(reviewed) + 3)):
+        december = release_id_for(index)
+        january = release_id_for(index + 1)
+        if (december.endswith("-12") and december not in reviewed
+                and january not in reviewed):
+            return december, january
+        index += 1
+    raise RuntimeError(                      # pragma: no cover - bound
+        "no publishable December-January pair")
+
+
+def publish_to(root: Path, target: str) -> list[str]:
+    """Publish eligible months until `target` is the latest release.
+
+    The bound is the distance to the target, so it cannot be wrong about
+    how many reviewed months lie in the way: those are stepped over by
+    `next_eligible_period`, which only ever makes the walk shorter.
+    """
+    published = []
+    bound = len(calendar_months_between(latest_release_id(root), target)) + 2
+    for _ in range(bound):
+        published.append(publish_release(root))
+        if published[-1] == target:
+            return published
+        if published[-1] > target:
+            raise RuntimeError(                  # pragma: no cover - guard
+                f"published {published[-1]}, past the target {target}")
+    raise RuntimeError(                          # pragma: no cover - bound
+        f"{target} not reached within {bound} releases")
 
 
 def _extend_pending_run(root: Path, note: Recorder, *,
@@ -792,22 +867,18 @@ def build_year_rollover(root: Path, note: Recorder) -> dict:
     """
     base = _snapshot(root)
     _reconciles(root, note, "before")
-    published = []
-    pair = None
-    limit = 36 + len(reviewed_ids(root)) + 2
-    for _ in range(limit):
-        ids = sorted(published_ids(root))
-        pair = next(((a, b) for a, b in zip(ids, ids[1:])
-                     if a.endswith("-12") and b.endswith("-01")
-                     and calendar_months_between(a, b) == []
-                     and (a in published or b in published)), None)
-        if pair:
-            break
-        published.append(publish_release(root))
-    else:                                   # pragma: no cover - bound
-        raise RuntimeError(
-            f"no publishable December-January pair within {limit} months")
-    december, january = pair
+
+    # Derived, not walked to: see eligible_year_boundary. A reviewed
+    # December or January moves the pair a whole year, which a bound
+    # counted in months cannot express.
+    december, january = eligible_year_boundary(root)
+    note("the derived pair is publishable, with neither month reviewed",
+         not ({december, january} & set(reviewed_ids(root))),
+         f"{december} then {january}")
+    published = publish_to(root, january)
+    note("this scenario published its way to the pair",
+         {december, january} <= set(published),
+         ", ".join(published[-4:]))
     note("a December and the January after it are both published",
          december in published_ids(root) and january in published_ids(root),
          f"{december} then {january}")
@@ -1634,26 +1705,44 @@ def skip_baseline_problems(results: list) -> list:
 
 def suite_identity_problems(baseline: SuiteResult,
                             other: SuiteResult) -> list:
-    """Which tests ran and which skipped, by name rather than by count.
+    """Which tests ran and which skipped — by count *and* by name.
 
     Counts alone accept a substitution: one test starts skipping while
-    another stops, and the total is unchanged. The names close that, and
-    there is no legitimate variation to allow for — every scenario runs
-    the same selection over the same tree layout, with no parametrised
-    identifiers, so the two sets must be equal. The one conditional skip
-    in the suite is the advanced-base sweep, which every scenario skips
-    alike because the recursion guard is set in all of them.
+    another stops, and the total is unchanged. Names alone accept the
+    opposite: two reports can hold the same node ids while one of them
+    ran twelve tests and the other ten, because a dict of outcomes
+    collapses a node id that appears more than once. Both are checked,
+    and multiplicity with them, so a test that silently started running
+    twice — or stopped — is a difference rather than a coincidence.
+
+    There is no legitimate variation to allow for. Every scenario runs
+    the same selection over the same tree layout with no parametrised
+    identifiers, so the counts must be equal and the multisets must be
+    equal. The suite's one guard-conditional skip is the advanced-base
+    sweep, which every scenario skips alike.
     """
     problems = []
-    for label, pick in (("collected", lambda r: set(r.outcomes)),
-                        ("skipped", lambda r: {node for node, outcome
-                                               in r.outcomes.items()
-                                               if outcome == "skipped"})):
-        expected, actual = pick(baseline), pick(other)
+    for label, count in (("collected", lambda r: r.collected),
+                         ("skipped", lambda r: r.skipped)):
+        if count(baseline) != count(other):
+            problems.append(
+                f"{count(other)} {label} against the untouched state's "
+                f"{count(baseline)}")
+
+    def multiset(result: SuiteResult, skipped_only: bool) -> dict:
+        return {node: times for node, times in result.occurrences.items()
+                if not skipped_only
+                or result.outcomes.get(node) == "skipped"}
+
+    for label, skipped_only in (("collected", False), ("skipped", True)):
+        expected, actual = (multiset(baseline, skipped_only),
+                            multiset(other, skipped_only))
         if expected == actual:
             continue
-        gained = sorted(actual - expected)
-        lost = sorted(expected - actual)
+        gained = sorted(set(actual) - set(expected))
+        lost = sorted(set(expected) - set(actual))
+        repeated = sorted(node for node in set(actual) & set(expected)
+                          if actual[node] != expected[node])
         detail = []
         if gained:
             detail.append(f"newly {label}: {', '.join(gained[:3])}"
@@ -1663,9 +1752,11 @@ def suite_identity_problems(baseline: SuiteResult,
             detail.append(f"no longer {label}: {', '.join(lost[:3])}"
                           + (f" (+{len(lost) - 3} more)"
                              if len(lost) > 3 else ""))
-        problems.append(
-            f"{len(actual)} {label} against the untouched state's "
-            f"{len(expected)} — " + "; ".join(detail))
+        for node in repeated[:3]:
+            detail.append(f"{node} ran {actual[node]} times, "
+                          f"not {expected[node]}")
+        problems.append(f"the {label} tests are not the same — "
+                        + "; ".join(detail))
     return problems
 
 

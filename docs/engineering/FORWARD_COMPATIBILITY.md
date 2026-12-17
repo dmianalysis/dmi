@@ -158,10 +158,11 @@ the complete registry restricted to the actual calendar gap, and
 contiguity is asserted against the calendar.
 
 `TestEveryScenarioHoldsOnAnAdvancedBase` closes it: every builder
-against every one of five derived bases — a December latest release,
+against every one of six derived bases — a December latest release,
 four consecutive months, one reviewed month pending, two reviewed months
-pending, and a classified historical gap. Forty-five cases, about twenty
-seconds, no date named anywhere (`test_no_base_names_a_date` enforces
+pending, a classified historical gap, and a reviewed month that an
+eligible month separates from the latest release. Fifty-four cases,
+about twenty-five seconds, no date named anywhere (`test_no_base_names_a_date` enforces
 that), and no recursion: they exercise the *builders*, never the runner.
 
 They run in the ordinary suite and are skipped inside a scenario tree,
@@ -205,8 +206,37 @@ observation is removed: a derivation that deleted published history
 would be testing a state the repository must never reach.
 
 `test_every_base_was_derived` and `test_the_whole_grid_is_present`
-require all five bases and all forty-five combinations to exist in the
+require all six bases and all fifty-four combinations to exist in the
 ordinary suite, so coverage cannot quietly shrink to a green subset.
+
+The separated-review base also carries its own class,
+`TestScenarioGCoversASeparatedReview`, which states the outcome from the
+tree G leaves behind rather than from G's own checks: the complete
+ordered gap, agreement with `intervening_months`, the presence in it of
+a month G never approved, the comparison metadata (the required delta
+fields read from the schema, not listed again here), no observation for
+any reviewed month, and reconciliation.
+
+#### A bound counted in months cannot step over a year
+
+Reaching a particular month of the year by publishing until the latest
+release happens to match is a bound that is wrong as soon as that month
+is reviewed unavailable: stepping over one December puts the next a
+further twelve months out. With December 2027 reviewed, a bound of
+eighteen releases gave up in the September before December 2028 — which
+is legitimately reachable and reconciles three releases later.
+
+So `eligible_december` and `eligible_year_boundary` **derive the
+target** from the calendar and the registry, and `publish_to` walks to
+it with a bound that is the distance itself. Scenario E uses the same
+correction for the rollover pair, where a reviewed December *or* a
+reviewed January moves it a whole year.
+`test_a_reviewed_december_costs_a_whole_year`,
+`test_several_reviewed_decembers_each_cost_a_year` and
+`test_the_rollover_pair_is_derived_past_reviewed_years` hold it, each
+deriving its Decembers from the tree and naming no year. A bound
+expressed in months stays only where the distance is a month or two and
+comes from the tree.
 
 ### Negative controls
 
@@ -253,18 +283,24 @@ status, so an internal error with a green report counted as a pass. And
 four controls named their test with a file path where JUnit uses a
 dotted module path, matching nothing at all.
 
-#### Why identity, and not counts
+#### Why identity *and* counts
 
 Comparing how many tests ran and how many skipped accepts a
 substitution: one test starts skipping while another stops, and every
-total is unchanged. `suite_identity_problems` compares the two **sets of
-node ids** instead — collected and skipped — and is applied in both
-places the question arises: across scenarios against the baseline, and
-across a control's two phases. There is no legitimate variation to allow
-for, because every scenario runs the same selection over the same tree
-layout with no parametrised identifiers; the suite's one
-guard-conditional skip is the advanced-base sweep, which every scenario
-skips alike.
+total is unchanged. Comparing only the **sets of node ids** accepts the
+opposite: two reports can name exactly the same tests while one
+collected twelve and the other ten, because a node id that appears more
+than once collapses in a dict of outcomes.
+
+`suite_identity_problems` therefore compares the counts, the two sets,
+and the **multiplicity** of each node id — `SuiteResult.occurrences`
+records how many times each appeared — for collected and skipped alike.
+It is applied in both places the question arises: across scenarios
+against the baseline, and across a control's two phases. There is no
+legitimate variation to allow for, because every scenario runs the same
+selection over the same tree layout with no parametrised identifiers;
+the suite's one guard-conditional skip is the advanced-base sweep, which
+every scenario skips alike.
 
 #### The verdict is a pure function
 
