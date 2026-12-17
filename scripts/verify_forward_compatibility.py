@@ -104,6 +104,17 @@ from scripts.synthetic_release import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+#: pytest's exit statuses. Only 0 and 1 are verdicts about the code
+#: under test; 2 (interrupted), 3 (internal error), 4 (usage error) and
+#: 5 (nothing collected) mean the run itself did not happen properly and
+#: must never be read as either a pass or a caught failure.
+PYTEST_ALL_PASSED = 0
+PYTEST_TESTS_FAILED = 1
+PYTEST_EXIT_MEANING = {
+    0: "all tests passed", 1: "tests failed", 2: "interrupted",
+    3: "internal error", 4: "usage error", 5: "no tests collected",
+}
+
 #: Set in every child process this runner starts. A second invocation
 #: inside one of its own trees would fork for ever; it refuses instead.
 RECURSION_GUARD_VARIABLE = "DMI_FORWARD_COMPATIBILITY"
@@ -136,9 +147,12 @@ MUTABLE_STATE_MARKERS = (
 
 QUINTILES = ("Q1", "Q2", "Q3", "Q4", "Q5")
 
-#: Guards against a scenario that walks for ever if the registry or the
-#: calendar is not what it expects.
-MAX_STEPS = 18
+# Every scenario that walks the calendar derives its own bound from the
+# tree — the months it could need, plus the reviewed entries that might
+# be in the way. A single MAX_STEPS lived here and was too small for a
+# pending run that has to cross a year from February, and far too large
+# for anything else; a bound that does not come from the state it bounds
+# is one more thing to be wrong about the state.
 
 
 # -- results -----------------------------------------------------------
@@ -161,10 +175,31 @@ class SuiteResult:
     duration: float = 0.0
     failures: list[str] = field(default_factory=list)
     outcomes: dict[str, str] = field(default_factory=dict)
+    #: pytest's exit status. ``None`` means the process never ran.
+    returncode: Optional[int] = None
 
     @property
     def ok(self) -> bool:
-        return self.failed == 0 and self.errors == 0 and self.collected > 0
+        """A pass means pytest said so, not merely that the XML looked fine.
+
+        The report records the tests pytest got to, so reading it alone
+        cannot distinguish "everything passed" from "pytest died after
+        writing what it had". An internal error (exit 3) or an
+        interruption (exit 2) can leave a report whose every testcase
+        element is green, and the earlier version of this property
+        returned True for exactly that. The exit status is the
+        authority; the report says which tests the verdict covered.
+        """
+        return (self.returncode == PYTEST_ALL_PASSED
+                and self.failed == 0 and self.errors == 0
+                and self.collected > 0)
+
+    @property
+    def status_text(self) -> str:
+        if self.returncode is None:
+            return "pytest never ran"
+        return (f"exit {self.returncode} "
+                f"({PYTEST_EXIT_MEANING.get(self.returncode, 'unknown')})")
 
 
 @dataclass
@@ -198,28 +233,51 @@ def run_suite(root: Path, selection: tuple[str, ...] = SUITE_SELECTION,
 
     The report, not the console text: an outcome per test is what the
     required-test check needs, and parsing prose would be one more thing
-    to get wrong.
+    to get wrong. The exit status decides pass or fail; the report says
+    which tests that verdict covered.
+
+    The report goes to a fresh directory outside the tree, created for
+    this invocation and removed afterwards. A fixed path inside the tree
+    could be read back from an earlier invocation if pytest died before
+    rewriting it, reporting that run's outcomes as this one's.
     """
+    import shutil
     import subprocess
+    import tempfile
 
     root = require_synthetic(root)
-    report = root / ".pytest-report.xml"
+    report_dir = Path(tempfile.mkdtemp(prefix="dmi-fc-junit-"))
+    report = report_dir / "report.xml"
     environment = sr._child_env(root)
     environment[RECURSION_GUARD_VARIABLE] = "1"
     started = time.perf_counter()
-    process = subprocess.run(
-        [python or sys.executable, "-m", "pytest", "-q", "-rs",
-         "-p", "no:cacheprovider", f"--junitxml={report}", *selection],
-        cwd=root, capture_output=True, text=True, env=environment,
-    )
-    result = SuiteResult(duration=time.perf_counter() - started)
-    if not report.is_file():
-        result.failures.append(
-            "pytest produced no report:\n"
-            + process.stdout[-4000:] + "\n" + process.stderr[-4000:])
-        return result
+    try:
+        process = subprocess.run(
+            [python or sys.executable, "-m", "pytest", "-q", "-rs",
+             "-p", "no:cacheprovider", f"--junitxml={report}", *selection],
+            cwd=root, capture_output=True, text=True, env=environment,
+        )
+        result = SuiteResult(duration=time.perf_counter() - started,
+                             returncode=process.returncode)
+        if not report.is_file():
+            result.failures.append(
+                f"pytest produced no report ({result.status_text}):\n"
+                + (process.stdout or "")[-4000:] + "\n"
+                + (process.stderr or "")[-4000:])
+            return result
+        return read_report(ElementTree.parse(report).getroot(), result,
+                           process.stdout, process.stderr)
+    finally:
+        shutil.rmtree(report_dir, ignore_errors=True)
 
-    tree = ElementTree.parse(report).getroot()
+
+def read_report(tree, result: SuiteResult, stdout: str = "",
+                stderr: str = "") -> SuiteResult:
+    """Fold a parsed JUnit report into `result`, then cross-check it.
+
+    Separate from `run_suite` so the disagreement rules below can be
+    tested without starting a process.
+    """
     for case in tree.iter("testcase"):
         node = f"{case.get('classname')}::{case.get('name')}"
         outcome = "passed"
@@ -242,7 +300,20 @@ def run_suite(root: Path, selection: tuple[str, ...] = SUITE_SELECTION,
         else:
             result.skipped += 1
     if result.collected == 0:
-        result.failures.append("pytest collected nothing")
+        result.failures.append(
+            f"pytest collected nothing ({result.status_text})")
+    if result.returncode not in (PYTEST_ALL_PASSED, PYTEST_TESTS_FAILED):
+        result.failures.append(
+            f"pytest did not run to completion: {result.status_text}\n"
+            + (stdout or "")[-2000:] + "\n" + (stderr or "")[-2000:])
+    elif result.returncode == PYTEST_TESTS_FAILED and not result.failures:
+        result.failures.append(
+            f"pytest reported failures ({result.status_text}) but the report "
+            f"records none; the run and the report disagree")
+    elif result.returncode == PYTEST_ALL_PASSED and result.failures:
+        result.failures.append(
+            f"pytest reported success ({result.status_text}) but the report "
+            f"records failures; the run and the report disagree")
     return result
 
 
@@ -306,12 +377,60 @@ class Scenario:
 
 
 def _snapshot(root: Path) -> dict:
+    reviewed = sorted(reviewed_ids(root))
     return {
         "latest_release_id": latest_release_id(root),
         "observations": observation_count(root),
-        "reviewed": sorted(reviewed_ids(root)),
+        "reviewed": reviewed,
+        "reviewed_count": len(reviewed),
         "published": published_ids(root),
+        "pending_run": pending_run(root),
     }
+
+
+def pending_run(root: Path) -> list:
+    """The consecutive reviewed months immediately after the latest release.
+
+    Derived by calendar arithmetic from the tree, so it includes months
+    a scenario found as well as months it added. A scenario that assumed
+    the run held only its own additions is what made G wrong on a base
+    with a pre-existing pending month.
+    """
+    from scripts.unavailable_periods import month_index, release_id_for
+
+    reviewed = reviewed_ids(root)
+    index = month_index(latest_release_id(root)) + 1
+    run = []
+    while release_id_for(index) in reviewed:
+        run.append(release_id_for(index))
+        index += 1
+    return run
+
+
+def calendar_months_between(first: str, second: str) -> list:
+    """Every month strictly between two periods, in order.
+
+    Plain date arithmetic, deliberately not reusing
+    ``unavailable_periods.intervening_months``: where a scenario checks
+    the production helper's answer, the expectation it is checked
+    against must come from somewhere else.
+    """
+    from datetime import date
+
+    def parse(period: str) -> date:
+        year, month = period.split("-")
+        return date(int(year), int(month), 1)
+
+    start, stop = parse(first), parse(second)
+    months = []
+    year, month = start.year, start.month
+    while True:
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+        if date(year, month, 1) >= stop:
+            return months
+        months.append(f"{year:04d}-{month:02d}")
 
 
 def _record_marker(root: Path, **fields) -> None:
@@ -328,11 +447,12 @@ def _reconciles(root: Path, note: Recorder, label: str) -> None:
 
 
 def _finish(root: Path, note: Recorder, base: dict, *, approved: list,
-            published: list) -> dict:
+            published: list, pending_run: Optional[list] = None) -> dict:
     """Rebuild deploy/, reconcile, and record what the scenario did."""
     rebuild_deploy(root)
     _reconciles(root, note, "after")
     built = {"baseline": base, "approved": approved, "published": published,
+             "pending_run": pending_run if pending_run is not None else [],
              "latest_release_id": latest_release_id(root),
              "observations": observation_count(root),
              "reviewed": sorted(reviewed_ids(root))}
@@ -354,29 +474,95 @@ def _five_each(root: Path, periods: list) -> bool:
     return True
 
 
-def _approve_until_year_turns(root: Path, note: Recorder) -> list[str]:
-    """Approve consecutive months until the next eligible one is next year.
+def _extend_pending_run(root: Path, note: Recorder, *,
+                        minimum: int = 2) -> tuple[list[str], list[str]]:
+    """Grow the pending run until it is long enough and turns the year.
 
-    Derived from the tree: whatever month it starts in, the run stops as
-    soon as stepping over the approved months has carried the next
-    eligible period into a later calendar year, so the rollover is
-    exercised without naming December.
+    Returns ``(whole run, months this added)``. The run is the
+    consecutive reviewed months immediately after the latest release,
+    pre-existing ones included; this approves further consecutive months
+    until it holds at least `minimum` of them **and** spans a calendar
+    year boundary, so the rollover is a property of the run itself
+    rather than of where the base happened to sit.
+
+    The earlier version stopped as soon as the next eligible period was
+    in a later year than the latest release, which on a base whose
+    latest release is a December — or whose next month is already
+    reviewed — was true before it approved anything. It then reported a
+    rollover it had not caused and a run of zero months, and the check
+    that was meant to catch that compared ``len(approved) >= 1``.
+
+    Bound: at worst the run starts in February and must reach the
+    following January, so twelve months, plus whatever is already
+    reviewed beyond the run.
     """
-    start_year = int(latest_release_id(root)[:4])
-    approved: list[str] = []
-    for _ in range(MAX_STEPS):
-        pending = next_period(root)
-        if int(pending[:4]) > start_year:
+    added: list[str] = []
+    limit = 12 + len(reviewed_ids(root)) + 2
+    for _ in range(limit):
+        run = pending_run(root)
+        if len(run) >= minimum and int(run[-1][:4]) > int(run[0][:4]):
             break
-        approve_unavailable(root, pending)
-        approved.append(pending)
-    else:                                   # pragma: no cover - MAX_STEPS
-        raise RuntimeError("the calendar did not turn within MAX_STEPS")
-    note("the next eligible period crossed into the next year",
-         int(next_period(root)[:4]) > start_year,
-         f"{latest_release_id(root)} + approved {approved} "
-         f"-> {next_period(root)}")
-    return approved
+        added.append(approve_unavailable(root, next_period(root))["release_id"])
+    else:                                   # pragma: no cover - bound
+        raise RuntimeError(
+            f"the pending run did not reach {minimum} months and a year "
+            f"boundary within {limit} steps")
+    run = pending_run(root)
+    note(f"the pending run holds at least {minimum} consecutive "
+         f"reviewed months", len(run) >= minimum,
+         f"{len(run)}: {', '.join(run)}")
+    note("the pending run crosses a calendar year boundary",
+         int(run[-1][:4]) > int(run[0][:4]),
+         f"{run[0]} .. {run[-1]}")
+    note("the run begins in the month after the latest release",
+         bool(run) and calendar_months_between(
+             latest_release_id(root), run[0]) == [],
+         f"latest {latest_release_id(root)}, run starts {run[0] if run else '-'}")
+    note("no month was approved twice",
+         len(set(run)) == len(run) and len(set(added)) == len(added),
+         f"added {', '.join(added) or 'none'}")
+    return run, added
+
+
+def _check_eligibility_agrees(root: Path, note: Recorder) -> str:
+    """Derive the first eligible period independently, then cross-check it.
+
+    Three answers must agree: plain calendar arithmetic over the
+    registry's membership, the production helper
+    ``unavailable_periods.next_eligible_period``, and the publication
+    gate ``gap_problems`` — which must accept that month and reject
+    every reviewed month before it.
+    """
+    from scripts.unavailable_periods import gap_problems
+
+    latest = latest_release_id(root)
+    reviewed = reviewed_ids(root)
+    registry = sr.registry_path(root)
+    published = set(published_ids(root))
+
+    independent = None
+    for candidate in calendar_months_between(
+            latest, f"{int(latest[:4]) + 4:04d}-01"):
+        if candidate not in reviewed:
+            independent = candidate
+            break
+    if independent is None:                  # pragma: no cover - defensive
+        raise RuntimeError(f"no eligible month within four years of {latest}")
+
+    helper = next_period(root)
+    note("calendar arithmetic and the production helper agree on the "
+         "first eligible period", independent == helper,
+         f"derived {independent}, helper {helper}")
+
+    note("the publication gate accepts it",
+         not gap_problems(independent, published, registry),
+         f"{independent}: "
+         + (gap_problems(independent, published, registry) or ["no problems"])[0][:80])
+    for month in pending_run(root):
+        note(f"the publication gate refuses the reviewed month {month}",
+             bool(gap_problems(month, published, registry)),
+             (gap_problems(month, published, registry) or ["accepted!"])[0][:70])
+    return independent
 
 
 def _q1_window_complete(root: Path, reference: str) -> bool:
@@ -402,99 +588,237 @@ def build_current(root: Path, note: Recorder) -> dict:
 
 
 def build_pending_unavailability(root: Path, note: Recorder) -> dict:
-    """A — reviewed months pending, with nothing published after them."""
+    """A — a real pending run, then the first month eligible after it."""
     base = _snapshot(root)
     _reconciles(root, note, "before")
-    approved = _approve_until_year_turns(root, note)
-    note("more than one consecutive month was approved", len(approved) >= 1,
-         ", ".join(approved))
+    run, added = _extend_pending_run(root, note, minimum=2)
 
-    # Nothing has been published since, and nothing should have been.
+    # The pending state itself, before anything is published.
+    eligible = _check_eligibility_agrees(root, note)
     _reconciles(root, note, "pending")
+    note("the latest release did not move while months were pending",
+         latest_release_id(root) == base["latest_release_id"],
+         f"{base['latest_release_id']}")
     note("the published set did not move",
-         published_ids(root) == base["published"], "")
-    note("no observation exists for any approved month",
-         _no_observations(root, approved), ", ".join(approved))
-    note("the next eligible period steps over every approved month",
-         next_period(root) not in approved,
-         f"next eligible {next_period(root)}")
+         published_ids(root) == base["published"],
+         f"{len(base['published'])} release(s)")
+    note("no observation exists for any month of the run",
+         _no_observations(root, run), ", ".join(run))
+    note("the observation count did not move",
+         observation_count(root) == base["observations"],
+         str(base["observations"]))
+    note("the first eligible period is after the whole run",
+         eligible not in run
+         and calendar_months_between(run[-1], eligible) == [],
+         f"run ends {run[-1]}, eligible {eligible}")
 
-    # Then the next eligible release is published, and must reconcile.
+    # Then publish it, and check the comparison it must carry in full.
     published = [publish_release(root)]
-    note("the next eligible release published and is not an approved month",
-         published[0] not in approved
-         and published[0] == sorted(published_ids(root))[-1],
-         f"published {published[0]} after {base['latest_release_id']}, "
-         f"stepping over {', '.join(approved)}")
-    return _finish(root, note, base, approved=approved, published=published)
+    note("the month published is the one derived as eligible",
+         published[0] == eligible, f"{published[0]} vs {eligible}")
+    _check_comparison(root, note, published[0], base["latest_release_id"])
+    return _finish(root, note, base, approved=added, published=published,
+                   pending_run=run)
+
+
+def _check_comparison(root: Path, note: Recorder, released: str,
+                      previous: str) -> None:
+    """Every comparison field a release across a gap must carry.
+
+    The expected gap is the complete ordered calendar range between the
+    two releases, derived here rather than taken from whatever the
+    scenario itself approved — which is what made G wrong on a base with
+    a month already pending.
+    """
+    expected = calendar_months_between(previous, released)
+    facts = _facts(root, released)
+    if not expected:
+        # releases.schema.json selects summary_facts_monthly here, which
+        # has no comparison fields: the comparison is the month before,
+        # implicitly. Requiring comparison_release_id of a consecutive
+        # release asks for a field the contract forbids.
+        note("a consecutive release is not reported as nonconsecutive",
+             facts.get("overall_direction") != "nonconsecutive",
+             str(facts.get("overall_direction")))
+        note("a consecutive release carries no comparison fields",
+             not any(key in facts for key in
+                     ("comparison_release_id", "comparison_months_elapsed",
+                      "unavailable_release_ids")),
+             ", ".join(k for k in facts if k.startswith("comparison")
+                       or k == "unavailable_release_ids") or "none")
+        return
+    note("its comparison names the most recent earlier published release",
+         facts.get("comparison_release_id") == previous,
+         f"{facts.get('comparison_release_id')} (expected {previous})")
+    note("it is reported as nonconsecutive, not month over month",
+         facts.get("overall_direction") == "nonconsecutive",
+         str(facts.get("overall_direction")))
+    note("its comparison names every intervening calendar month",
+         facts.get("unavailable_release_ids") == expected,
+         f"{facts.get('unavailable_release_ids')} (expected {expected})")
+    note("its elapsed-month count matches the calendar",
+         facts.get("comparison_months_elapsed") == len(expected) + 1,
+         f"{facts.get('comparison_months_elapsed')} "
+         f"(expected {len(expected) + 1})")
+    reviewed = reviewed_ids(root)
+    note("every intervening month is a reviewed entry",
+         all(month in reviewed for month in expected),
+         ", ".join(m for m in expected if m not in reviewed) or "all reviewed")
+    note("no intervening month carries an observation or a release",
+         _no_observations(root, expected)
+         and all(m not in published_ids(root) for m in expected),
+         ", ".join(expected))
 
 
 def build_next_release(root: Path, note: Recorder) -> dict:
-    """C — one legitimate monthly publication."""
+    """C — one legitimate publication, and a consecutive pair.
+
+    Publishing once is not necessarily a consecutive release: if the
+    month after the latest is already reviewed, the next eligible period
+    is further out and the result is a release across a gap. So this
+    publishes until the two most recent releases are calendar-
+    consecutive, which is the case the monthly contract is written for.
+    """
     base = _snapshot(root)
     _reconciles(root, note, "before")
-    released = publish_release(root)
+    before_count = base["observations"]
+    published = [publish_release(root)]
     note("exactly five observations were added",
-         observation_count(root) == base["observations"] + len(QUINTILES),
-         f"{base['observations']} -> {observation_count(root)}")
-    note("the manifest advanced", latest_release_id(root) == released,
-         f"{base['latest_release_id']} -> {released}")
+         observation_count(root) == before_count + len(QUINTILES),
+         f"{before_count} -> {observation_count(root)}")
+    note("the manifest advanced", latest_release_id(root) == published[0],
+         f"{base['latest_release_id']} -> {published[0]}")
+    _check_comparison(root, note, published[0], base["latest_release_id"])
+
+    limit = len(reviewed_ids(root)) + 4
+    for _ in range(limit):
+        ids = sorted(published_ids(root))
+        if calendar_months_between(ids[-2], ids[-1]) == []:
+            break
+        published.append(publish_release(root))
+    else:                                   # pragma: no cover - bound
+        raise RuntimeError("no consecutive pair within the bound")
+    ids = sorted(published_ids(root))
+    note("the two most recent releases are calendar-consecutive",
+         calendar_months_between(ids[-2], ids[-1]) == [],
+         f"{ids[-2]} then {ids[-1]}")
+    _check_comparison(root, note, ids[-1], ids[-2])
+
     health = sr.load(Path(root) / sr.HEALTH)
     note("health metadata followed the release",
-         health["latest_period"] == released
+         health["latest_period"] == ids[-1]
          and health["observations_count"] == observation_count(root),
          f"latest_period {health['latest_period']}, "
          f"observations_count {health['observations_count']}")
-    return _finish(root, note, base, approved=[], published=[released])
-
-
-def build_four_consecutive(root: Path, note: Recorder) -> dict:
-    """D — enough consecutive months for the trend to become available."""
-    base = _snapshot(root)
-    _reconciles(root, note, "before")
-    note("the trend window is incomplete to begin with",
-         not _q1_window_complete(root, base["latest_release_id"]),
-         f"window ending {base['latest_release_id']}")
-    published = []
-    for _ in range(MAX_STEPS):
-        if _q1_window_complete(root, latest_release_id(root)) and \
-                len(published) >= 1:
-            break
-        published.append(publish_release(root))
-    note("four consecutive observations now end the series",
-         _q1_window_complete(root, latest_release_id(root)),
-         f"published {published}")
-    note("at least four consecutive months follow the latest gap",
-         len(_consecutive_tail(root)) >= 4,
-         f"tail {_consecutive_tail(root)}")
     return _finish(root, note, base, approved=[], published=published)
 
 
-def build_year_rollover(root: Path, note: Recorder) -> dict:
-    """E — December to January, by publishing up to and across it."""
-    from scripts.unavailable_periods import month_index
+def build_four_consecutive(root: Path, note: Recorder) -> dict:
+    """D — the trend becomes unavailable, then available again.
 
+    Both halves, from any base. The earlier version asserted that the
+    window was *already* incomplete, which is a statement about the base
+    rather than about the behaviour, and it failed outright on a base
+    whose latest four months were consecutive. Here the break is made
+    deliberately when the base does not supply one, so the scenario
+    exercises the same two transitions either way:
+
+    1. a release across a reviewed gap leaves the trend unavailable,
+       because four consecutive calendar months no longer end the
+       series;
+    2. publishing until four consecutive observations do end it makes
+       the trend available again.
+
+    Whether the base arrived with a complete window is recorded, not
+    asserted.
+    """
+    base = _snapshot(root)
+    _reconciles(root, note, "before")
+    started_complete = _q1_window_complete(root, base["latest_release_id"])
+    note("the starting condition is recorded, not assumed", True,
+         f"window ending {base['latest_release_id']} was "
+         + ("complete" if started_complete else "incomplete"))
+
+    # 1. A controlled break, so the unavailable case is always exercised.
+    approved = [approve_unavailable(root, next_period(root))["release_id"]]
+    across = publish_release(root)
+    note("a release across a reviewed gap breaks the trend window",
+         not _q1_window_complete(root, across),
+         f"window ending {across}, gap {approved}")
+    note("the gap month carries no observation",
+         _no_observations(root, approved), ", ".join(approved))
+    published = [across]
+
+    # 2. Recovery: publish until four consecutive observations end it.
+    limit = 4 + len(reviewed_ids(root)) + 2
+    for _ in range(limit):
+        if _q1_window_complete(root, latest_release_id(root)):
+            break
+        published.append(publish_release(root))
+    else:                                   # pragma: no cover - bound
+        raise RuntimeError("the trend window did not recover within the bound")
+    note("four consecutive observations now end the series",
+         _q1_window_complete(root, latest_release_id(root)),
+         f"published {published}")
+    tail = _consecutive_tail(root)
+    note("at least four consecutive months follow the latest gap",
+         len(tail) >= 4, f"tail {tail}")
+    note("the recovery took exactly the months the calendar requires",
+         len(published) >= 4, f"{len(published)} release(s): {published}")
+    return _finish(root, note, base, approved=approved, published=published)
+
+
+def build_year_rollover(root: Path, note: Recorder) -> dict:
+    """E — a genuinely eligible December and the January after it.
+
+    The pair has to be *publishable*: if the next December or January is
+    already reviewed, publishing stops at a January with no December
+    before it, and asserting a month-over-month comparison there is
+    simply wrong — such a January is legitimately nonconsecutive. The
+    earlier version did exactly that and failed on a base with December
+    reviewed.
+
+    So this keeps publishing until some published December is
+    immediately followed by a published January, stepping over reviewed
+    years entirely. Bound: at most three Decembers' worth of months plus
+    the reviewed entries that might be in the way.
+    """
     base = _snapshot(root)
     _reconciles(root, note, "before")
     published = []
-    for _ in range(MAX_STEPS):
-        published.append(publish_release(root))
-        if published[-1].endswith("-01"):
+    pair = None
+    limit = 36 + len(reviewed_ids(root)) + 2
+    for _ in range(limit):
+        ids = sorted(published_ids(root))
+        pair = next(((a, b) for a, b in zip(ids, ids[1:])
+                     if a.endswith("-12") and b.endswith("-01")
+                     and calendar_months_between(a, b) == []
+                     and (a in published or b in published)), None)
+        if pair:
             break
-    else:                                   # pragma: no cover - MAX_STEPS
-        raise RuntimeError("no January within MAX_STEPS")
-    january = published[-1]
-    december = [p for p in published_ids(root)
-                if month_index(p) == month_index(january) - 1]
+        published.append(publish_release(root))
+    else:                                   # pragma: no cover - bound
+        raise RuntimeError(
+            f"no publishable December-January pair within {limit} months")
+    december, january = pair
     note("a December and the January after it are both published",
-         bool(december) and december[0].endswith("-12"),
+         december in published_ids(root) and january in published_ids(root),
          f"{december} then {january}")
-    note("the year advanced by exactly one",
-         int(january[:4]) == int(december[0][:4]) + 1 if december else False,
+    note("they are calendar-consecutive across the year boundary",
+         calendar_months_between(december, january) == []
+         and int(january[:4]) == int(december[:4]) + 1,
          f"{december} -> {january}")
+    note("this scenario published at least one of them",
+         december in published or january in published,
+         f"published {published}")
     note("January's comparison is month over month, not nonconsecutive",
          _facts(root, january).get("overall_direction") != "nonconsecutive",
          _facts(root, january).get("overall_direction", "<absent>"))
+    _check_comparison(root, note, january, december)
+    note("no reviewed month sits between them",
+         not (set(reviewed_ids(root))
+              & set(calendar_months_between(december, january))),
+         "none")
     return _finish(root, note, base, approved=[], published=published)
 
 
@@ -532,50 +856,79 @@ def build_nonconsecutive(root: Path, note: Recorder) -> dict:
 
     base = _snapshot(root)
     _reconciles(root, note, "before")
-    approved = [approve_unavailable(root, next_period(root))["release_id"]]
-    approved.append(approve_unavailable(root, next_period(root))["release_id"])
-    released = publish_release(root)
-    gap = intervening_months(base["latest_release_id"], released)
-    note("the release was published across the approved months",
-         gap == approved, f"gap {gap}, approved {approved}")
+    existing = pending_run(root)
+    note("months already pending on this base are part of the gap",
+         True, ", ".join(existing) or "none")
 
-    facts = _facts(root, released)
-    note("its comparison names the most recent earlier published release",
-         facts.get("comparison_release_id") == base["latest_release_id"],
-         f"{facts.get('comparison_release_id')} "
-         f"(expected {base['latest_release_id']})")
-    note("its comparison names every intervening month",
-         facts.get("unavailable_release_ids") == approved,
-         str(facts.get("unavailable_release_ids")))
-    note("it is reported as nonconsecutive, not month over month",
-         facts.get("overall_direction") == "nonconsecutive",
-         str(facts.get("overall_direction")))
-    note("the absent months keep their calendar positions",
-         _no_observations(root, approved)
-         and all(month not in published_ids(root) for month in approved),
-         ", ".join(approved))
+    added = [approve_unavailable(root, next_period(root))["release_id"]]
+    added.append(approve_unavailable(root, next_period(root))["release_id"])
+    run = pending_run(root)
+    note("the pending run holds every month, found and added",
+         run == existing + added, f"{run} vs {existing} + {added}")
+
+    released = publish_release(root)
+
+    # The expectation comes from the calendar, not from what this
+    # scenario approved. Taking it from `added` was wrong on any base
+    # that already had a month pending: the release legitimately spans
+    # those too, and the scenario called the correct answer a failure.
+    expected_gap = calendar_months_between(base["latest_release_id"], released)
+    note("the gap is the complete ordered calendar range",
+         expected_gap == run, f"calendar {expected_gap}, pending run {run}")
+    note("the production helper agrees with the calendar",
+         intervening_months(base["latest_release_id"], released)
+         == expected_gap,
+         str(intervening_months(base["latest_release_id"], released)))
+    note("every month of the gap is reviewed, and only those",
+         set(expected_gap) <= set(reviewed_ids(root)),
+         ", ".join(expected_gap))
+
+    _check_comparison(root, note, released, base["latest_release_id"])
     note("the trend is unavailable across the gap",
          not _q1_window_complete(root, released),
          f"window ending {released}")
-    return _finish(root, note, base, approved=approved, published=[released])
+    return _finish(root, note, base, approved=added, published=[released],
+                   pending_run=run)
 
 
 def build_combined(root: Path, note: Recorder) -> dict:
     """H — a release, registry growth and a calendar transition together."""
     base = _snapshot(root)
     _reconciles(root, note, "before")
+
+    # A publication, then a documented absence, then a publication across
+    # it, then a pending run that turns the year, then a publication
+    # after that. Each step's comparison is checked against the calendar
+    # at the point it happens.
     published = [publish_release(root)]
+    _check_comparison(root, note, published[0], base["latest_release_id"])
+
     approved = [approve_unavailable(root, next_period(root))["release_id"]]
+    previous = latest_release_id(root)
     published.append(publish_release(root))
-    approved += _approve_until_year_turns(root, note)
+    _check_comparison(root, note, published[-1], previous)
+
+    run, added = _extend_pending_run(root, note, minimum=2)
+    approved += added
+    previous = latest_release_id(root)
+    eligible = _check_eligibility_agrees(root, note)
     published.append(publish_release(root))
+    note("the release after the pending run is the derived eligible month",
+         published[-1] == eligible, f"{published[-1]} vs {eligible}")
+    _check_comparison(root, note, published[-1], previous)
+
     note("the final release is in a later calendar year than the first",
          int(published[-1][:4]) > int(base["latest_release_id"][:4]),
          f"{base['latest_release_id']} -> {published[-1]}")
-    note("releases and reviewed absences alternate without overlapping",
-         not (set(published) & set(approved)),
+    note("releases and reviewed absences never overlap",
+         not (set(published_ids(root)) & set(reviewed_ids(root))),
          f"published {published}, approved {approved}")
-    return _finish(root, note, base, approved=approved, published=published)
+    note("registry growth, a publication and a year transition all happened",
+         len(approved) >= 2 and len(published) >= 3
+         and int(published[-1][:4]) > int(published[0][:4]),
+         f"{len(approved)} reviewed, {len(published)} published")
+    return _finish(root, note, base, approved=approved, published=published,
+                   pending_run=run)
 
 
 def build_schema_compatibility(root: Path, note: Recorder) -> dict:
@@ -644,6 +997,13 @@ def _frozen_fixtures_unchanged(root: Path) -> bool:
 _DASHBOARD = "tests/test_dashboard_calendar.py"
 _RECONCILE = "tests/test_timeseries_reconciliation.py"
 _FORWARD = "tests/test_forward_compatibility.py"
+
+#: The same modules as JUnit names them: a dotted module path, which is
+#: what ``classname`` holds and therefore what a node id must use. A
+#: control that named a test with the file path silently matched
+#: nothing, and "not collected" is not evidence of anything.
+_M_FORWARD = "tests.test_forward_compatibility"
+_M_RECONCILE = "tests.test_timeseries_reconciliation"
 
 SCENARIOS: dict[str, Scenario] = {
     "A": Scenario(
@@ -746,12 +1106,41 @@ SCENARIOS: dict[str, Scenario] = {
 
 @dataclass(frozen=True)
 class NegativeControl:
+    """A deliberate break, with a demonstration that it was not there before.
+
+    A control that only shows a red suite proves nothing: the suite might
+    have been red already, or red for some unrelated reason. So every
+    control runs its selection **twice** — once on a state where the
+    assertion under test must pass, and once after the break, where that
+    exact test must fail and nothing else may.
+
+    Which step establishes the "before" state depends on the kind:
+
+    ``brittle``
+        The break is a release-dependent test. `prepare` injects it into
+        the tree at its *base* state, where it passes; building the
+        scenario then advances the published state and it must fail.
+        This is the real failure mode — a test written against today.
+
+    ``mutation``
+        The break is corrupt data. Building the scenario establishes a
+        valid state where the assertion passes; `mutate` then corrupts
+        it and the same assertion must fail.
+    """
+
     key: str
     title: str
+    kind: str
     scenario: str
-    mutate: Callable[[Path, dict], None]
-    expect: tuple[str, ...]
     selection: tuple[str, ...]
+    #: JUnit ``classname::name`` ids. Every one must pass before the
+    #: break and fail after it, and no other test may fail after it.
+    expect_failing: tuple[str, ...]
+    #: Substrings required somewhere in the failure text, so a control
+    #: cannot be satisfied by the right test failing the wrong way.
+    expect_message: tuple[str, ...] = ()
+    prepare: Optional[Callable[[Path], None]] = None
+    mutate: Optional[Callable[[Path, dict], None]] = None
 
 
 _BRITTLE_HEADER = '''"""Injected by scripts.verify_forward_compatibility.
@@ -765,22 +1154,38 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MARKER = json.loads((ROOT / ".dmi-synthetic-tree").read_text())
-BASE = MARKER["baseline"]
 
 
 def load(relative):
     return json.loads((ROOT / relative).read_text())
 
+
+#: The published state as it stood when this file was injected, captured
+#: then rather than read from the marker, so the test says what a person
+#: writing it today would have written and nothing later can move it.
+BASE = json.loads(r"""%s""")
+
 '''
 
 
-def _inject(root: Path, body: str) -> None:
-    (require_synthetic(root) / "tests" / "test_zz_brittle.py").write_text(
-        _BRITTLE_HEADER + body)
+def _inject(root: Path, body: str, base: Optional[dict] = None) -> None:
+    """Write a deliberately release-dependent test into a throwaway tree.
+
+    `base` is frozen into the file as a literal: the point of a brittle
+    test is that it names the state its author saw, so reading the state
+    back at run time would defeat the control.
+    """
+    root = require_synthetic(root)
+    if base is None:
+        base = _snapshot(root)
+    (root / "tests" / "test_zz_brittle.py").write_text(
+        (_BRITTLE_HEADER % json.dumps(base, indent=0)) + body)
 
 
-def _mutate_assumes_latest(root: Path, built: dict) -> None:
+_BRITTLE = "tests.test_zz_brittle"
+
+
+def _prepare_assumes_latest(root: Path) -> None:
     _inject(root, '''
 class TestAssumesTheOriginalLatestRelease(unittest.TestCase):
     def test_the_latest_release_is_the_one_i_remember(self):
@@ -790,7 +1195,7 @@ class TestAssumesTheOriginalLatestRelease(unittest.TestCase):
 ''')
 
 
-def _mutate_assumes_count(root: Path, built: dict) -> None:
+def _prepare_assumes_count(root: Path) -> None:
     _inject(root, '''
 class TestAssumesTheOriginalObservationCount(unittest.TestCase):
     def test_the_series_holds_the_count_i_remember(self):
@@ -799,44 +1204,72 @@ class TestAssumesTheOriginalObservationCount(unittest.TestCase):
 ''')
 
 
-def _mutate_requires_one_entry(root: Path, built: dict) -> None:
+def _prepare_requires_the_baseline_registry_size(root: Path) -> None:
+    """A test pinned to however many entries the registry held that day.
+
+    Pinned to the *baseline* count, not to one. Hardcoding ``1`` made
+    the control depend on the live registry holding a single entry: on a
+    base with two it failed before the scenario added anything, so it
+    proved nothing about registry growth. Against the baseline it passes
+    on any base and fails only because the registry grew.
+    """
     _inject(root, '''
-class TestRequiresExactlyOneRegistryEntry(unittest.TestCase):
-    def test_the_registry_holds_exactly_one_entry(self):
+class TestRequiresTheRegistrySizeIRemember(unittest.TestCase):
+    def test_the_registry_holds_the_number_of_entries_i_remember(self):
         registry = load("registry/unavailable_periods.json")
-        self.assertEqual(len(registry["periods"]), 1)
+        self.assertEqual(len(registry["periods"]), BASE["reviewed_count"])
 ''')
 
 
-def _mutate_requires_still_isolated(root: Path, built: dict) -> None:
+def _prepare_requires_still_isolated(root: Path) -> None:
+    """Create an isolated observation on purpose, then pin it.
+
+    Earlier this relied on the base happening to have an isolated latest
+    release — true of the live checkout because October 2026 is
+    reviewed, but false of most advanced bases, where the test failed
+    because there was no isolated point to begin with rather than
+    because one had been connected.
+
+    So the isolation is established here: a month is marked reviewed,
+    the next eligible month is published after that gap, and it is
+    therefore isolated — one observation with no neighbour on either
+    side. The scenario then publishes its successor and connects it,
+    which is the PR #47 failure exactly.
+    """
+    require_synthetic(root)
+    approve_unavailable(root, next_period(root))
+    isolated = publish_release(root)
+    base = _snapshot(root)
+    base["isolated_period"] = isolated
     _inject(root, '''
 import shutil
+
 
 @unittest.skipIf(shutil.which("node") is None, "node is required")
 class TestRequiresAFormerlyIsolatedPointToStayIsolated(unittest.TestCase):
     """The PR #47 failure, reproduced on purpose."""
 
-    def test_the_old_latest_month_is_still_an_isolated_point(self):
+    def test_the_isolated_month_is_still_an_isolated_point(self):
         from tests.test_dashboard_calendar import _Runtime
 
         js = _Runtime()
         try:
             series = load("data/outputs/published/dmi_timeseries.json")
-            built = js.call("dmiBuildChartSeries", series, ["Q1"])
+            chart = js.call("dmiBuildChartSeries", series, ["Q1"])
             radii = js.call("dmiIsolatedPointRadii",
-                            built["datasets"][0]["data"], 7)
-            marked = [p for p, r in zip(built["labels"], radii) if r]
-            self.assertEqual(marked, [BASE["latest_release_id"]])
+                            chart["datasets"][0]["data"], 7)
+            marked = [p for p, r in zip(chart["labels"], radii) if r]
+            self.assertIn(BASE["isolated_period"], marked)
         finally:
             js.close()
-''')
+''', base=base)
 
 
 def _mutate_missing_month(root: Path, built: dict) -> None:
     require_synthetic(root)
     path = Path(root) / sr.TIMESERIES
     series = sr.load(path)
-    victim = built["latest_release_id"]
+    victim = latest_release_id(root)
     series["observations"] = [o for o in series["observations"]
                               if o["period"] != victim]
     series["observations_count"] = len(series["observations"])
@@ -855,21 +1288,40 @@ def _mutate_altered_history(root: Path, built: dict) -> None:
     for observation in series["observations"]:
         if observation["period"] == oldest and observation["group_id"] == "Q3":
             observation["dmi"] += 0.5
-            break
-    sr.write_json(path, series)
+            return sr.write_json(path, series)
+    raise RuntimeError(f"no Q3 observation for {oldest} to alter")
 
 
 def _mutate_wrong_comparison(root: Path, built: dict) -> None:
+    """Change only the comparison reference of a valid nonconsecutive release.
+
+    The scenario this runs on (G) publishes a genuine nonconsecutive
+    release whose comparison fields are all correct, and the before-run
+    proves the assertion passes on it. Exactly one field moves here, to
+    a published release that is real but is *not* the most recent
+    earlier one, so the only thing that can fail is the comparison
+    assertion itself.
+
+    The earlier version also set ``overall_direction`` and the other
+    comparison fields on whichever release happened to be newest, which
+    could make a prose test fail instead — and the control accepted
+    that, because it only required the failure to name the test class.
+    """
     require_synthetic(root)
     path = Path(root) / sr.MANIFEST
     manifest = sr.load(path)
     newest = max(manifest["releases"], key=lambda r: r["release_id"])
-    facts = newest.setdefault("summary_facts", {})
-    facts["overall_direction"] = "nonconsecutive"
-    facts["comparison_release_id"] = built["baseline"]["published"][0]
-    facts.setdefault("comparison_months_elapsed", 2)
-    facts.setdefault("unavailable_release_ids",
-                     built["baseline"]["reviewed"][:1] or ["1999-01"])
+    facts = newest.get("summary_facts") or {}
+    if facts.get("overall_direction") != "nonconsecutive":
+        raise RuntimeError(
+            f"{newest['release_id']} is not a nonconsecutive release; this "
+            f"control must start from one")
+    correct = facts["comparison_release_id"]
+    others = sorted(r["release_id"] for r in manifest["releases"]
+                    if r["release_id"] < correct)
+    if not others:
+        raise RuntimeError("no earlier release to name wrongly")
+    facts["comparison_release_id"] = others[-1]
     sr.write_json(path, manifest)
 
 
@@ -882,60 +1334,81 @@ def _mutate_undocumented_gap(root: Path, built: dict) -> None:
     publish_release(root, release_id_for(month_index(skipped) + 1))
 
 
+_FORWARD_TREE = f"{_FORWARD}::TestTheTreeAgreesWithItself"
+
 NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
     NegativeControl(
         "assumes-latest-release",
-        "A test assuming the original latest release", "C",
-        _mutate_assumes_latest,
-        ("TestAssumesTheOriginalLatestRelease",),
-        ("tests/test_zz_brittle.py",)),
+        "A test assuming the original latest release", "brittle", "C",
+        ("tests/test_zz_brittle.py",),
+        (f"{_BRITTLE}.TestAssumesTheOriginalLatestRelease"
+         "::test_the_latest_release_is_the_one_i_remember",),
+        prepare=_prepare_assumes_latest),
     NegativeControl(
         "assumes-observation-count",
-        "A test assuming the original observation count", "C",
-        _mutate_assumes_count,
-        ("TestAssumesTheOriginalObservationCount",),
-        ("tests/test_zz_brittle.py",)),
+        "A test assuming the original observation count", "brittle", "C",
+        ("tests/test_zz_brittle.py",),
+        (f"{_BRITTLE}.TestAssumesTheOriginalObservationCount"
+         "::test_the_series_holds_the_count_i_remember",),
+        prepare=_prepare_assumes_count),
     NegativeControl(
-        "requires-one-registry-entry",
-        "A test requiring exactly one registry entry", "F",
-        _mutate_requires_one_entry,
-        ("TestRequiresExactlyOneRegistryEntry",),
-        ("tests/test_zz_brittle.py",)),
+        "requires-the-baseline-registry-size",
+        "A test requiring the registry to keep the size it had",
+        "brittle", "F",
+        ("tests/test_zz_brittle.py",),
+        (f"{_BRITTLE}.TestRequiresTheRegistrySizeIRemember"
+         "::test_the_registry_holds_the_number_of_entries_i_remember",),
+        prepare=_prepare_requires_the_baseline_registry_size),
     NegativeControl(
         "requires-still-isolated",
-        "A chart assertion requiring a formerly isolated observation to "
-        "stay isolated after its successor is published", "C",
-        _mutate_requires_still_isolated,
-        ("TestRequiresAFormerlyIsolatedPointToStayIsolated",),
-        ("tests/test_zz_brittle.py",)),
+        "A chart assertion requiring a deliberately isolated observation "
+        "to stay isolated after its successor is published", "brittle", "C",
+        ("tests/test_zz_brittle.py",),
+        (f"{_BRITTLE}.TestRequiresAFormerlyIsolatedPointToStayIsolated"
+         "::test_the_isolated_month_is_still_an_isolated_point",),
+        prepare=_prepare_requires_still_isolated),
     NegativeControl(
         "missing-published-month",
-        "A published month absent from the series", "C",
-        _mutate_missing_month,
-        ("TestTheTreeAgreesWithItself", "holds no observation for it"),
-        (f"{_FORWARD}::TestTheTreeAgreesWithItself",
-         f"{_RECONCILE}::TestRepositoryReconciles")),
+        "A published month absent from the series", "mutation", "C",
+        (f"{_FORWARD_TREE}", f"{_RECONCILE}::TestRepositoryReconciles"),
+        # Removing a published month's observations is a corruption with
+        # several correct consequences, so the control names all of them:
+        # exactly these fail, and nothing else does. Listing the full
+        # blast radius is a stronger statement than "something failed".
+        (f"{_M_FORWARD}.TestTheTreeAgreesWithItself"
+         "::test_every_published_release_carries_exactly_five_observations",
+         f"{_M_FORWARD}.TestTheTreeAgreesWithItself::test_the_tree_reconciles",
+         f"{_M_RECONCILE}.TestRepositoryReconciles"
+         "::test_every_published_release_is_in_the_series",
+         f"{_M_RECONCILE}.TestRepositoryReconciles"
+         "::test_the_repository_reconciles_cleanly"),
+        expect_message=("holds no observation for it",),
+        mutate=_mutate_missing_month),
     NegativeControl(
         "altered-historical-observation",
-        "A historical observation altered after publication", "C",
-        _mutate_altered_history,
-        ("TestPublishedHistoryIsImmutable",
-         "published observation(s) changed"),
+        "A historical observation altered after publication", "mutation", "C",
         (f"{_FORWARD}::TestPublishedHistoryIsImmutable",
-         f"{_RECONCILE}::TestRepositoryReconciles",
-         f"{_FORWARD}::TestTheTreeAgreesWithItself")),
+         f"{_RECONCILE}::TestRepositoryReconciles", _FORWARD_TREE),
+        (f"{_M_FORWARD}.TestPublishedHistoryIsImmutable"
+         "::test_every_frozen_observation_is_still_published_unchanged",),
+        expect_message=("published observation(s) changed",),
+        mutate=_mutate_altered_history),
     NegativeControl(
         "incorrect-comparison-reference",
-        "A release naming the wrong comparison reference", "C",
-        _mutate_wrong_comparison,
-        ("TestComparisonReferencesAreCorrect",),
-        (f"{_FORWARD}::TestComparisonReferencesAreCorrect",)),
+        "A release naming the wrong comparison reference", "mutation", "G",
+        (f"{_FORWARD}::TestComparisonReferencesAreCorrect",),
+        (f"{_M_FORWARD}.TestComparisonReferencesAreCorrect"
+         "::test_each_entry_uses_the_comparison_its_calendar_requires",),
+        mutate=_mutate_wrong_comparison),
     NegativeControl(
         "undocumented-intervening-gap",
-        "A release published over an absence nobody reviewed", "C",
-        _mutate_undocumented_gap,
-        ("test_every_published_release_was_eligible_when_it_was_published",),
-        (f"{_FORWARD}::TestTheTreeAgreesWithItself",)),
+        "A release published over an absence nobody reviewed",
+        "mutation", "C",
+        (_FORWARD_TREE,),
+        (f"{_M_FORWARD}.TestTheTreeAgreesWithItself"
+         "::test_every_published_release_was_eligible_when_it_was_published",),
+        expect_message=("no reviewed entry",),
+        mutate=_mutate_undocumented_gap),
 )
 
 
@@ -943,13 +1416,22 @@ NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
 
 
 def _discard(root: Path) -> None:
-    """Remove a finished tree. Only ever a tree this module marked."""
+    """Remove a finished tree — only one this invocation created.
+
+    The marker makes a directory writable; ``created_by`` makes it
+    *this run's*. Together they mean cleanup can never remove a
+    directory the run merely found, including one left by an earlier
+    run in a workspace someone pointed at a real location.
+    """
     import shutil
 
     try:
-        shutil.rmtree(require_synthetic(root))
-    except (NotASyntheticTree, FileNotFoundError):      # pragma: no cover
-        pass
+        root = require_synthetic(root)
+    except NotASyntheticTree:                # pragma: no cover - defensive
+        return
+    if not sr.created_by_this_run(root):     # pragma: no cover - defensive
+        return
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def run_scenario(key: str, workspace: Path, *, source_root: Path = REPO_ROOT,
@@ -980,7 +1462,14 @@ def run_scenario(key: str, workspace: Path, *, source_root: Path = REPO_ROOT,
 def run_negative_control(control: NegativeControl, workspace: Path, *,
                          source_root: Path = REPO_ROOT, keep: bool = False,
                          python: Optional[str] = None) -> ScenarioResult:
-    """Build a scenario, break it on purpose, and require the break to show."""
+    """Prove the named assertion passes, break it, prove it fails.
+
+    Two runs of the same selection. The first establishes that the
+    assertion under test holds — without it a red suite is no evidence,
+    since it might have been red already or red for some other reason.
+    The second requires *that* test to fail, by node id, and requires
+    nothing else to fail or error alongside it.
+    """
     result = ScenarioResult(key=control.key, title=control.title,
                             expects_failure=True)
     started = time.perf_counter()
@@ -989,22 +1478,65 @@ def run_negative_control(control: NegativeControl, workspace: Path, *,
         materialise(root, source_root)
         _record_marker(root, scenario=control.scenario,
                        scenario_title=f"negative control: {control.title}")
-        built = SCENARIOS[control.scenario].build(root, lambda *a, **k: None)
-        control.mutate(root, built)
-        suite = run_suite(root, control.selection, python=python)
-        result.suite = suite
-        failed = suite.failed + suite.errors
+        silent = lambda *a, **k: None        # noqa: E731
+
+        if control.kind == "brittle":
+            # The break is a test written against the state as it stands;
+            # advancing the state is what must expose it.
+            control.prepare(root)
+            before = run_suite(root, control.selection, python=python)
+            built = SCENARIOS[control.scenario].build(root, silent)
+        elif control.kind == "mutation":
+            # The break is corrupt data; the valid state comes first.
+            built = SCENARIOS[control.scenario].build(root, silent)
+            before = run_suite(root, control.selection, python=python)
+            control.mutate(root, built)
+        else:                                # pragma: no cover - defensive
+            raise ValueError(f"unknown control kind {control.kind!r}")
+
         result.checks.append(Check(
-            "the mutation is reported", failed > 0,
-            f"{failed} failure(s) among {suite.collected} collected"))
-        text = "\n".join(suite.failures)
-        for needle in control.expect:
+            "before the break, the assertion under test passes",
+            before.ok and all(before.outcomes.get(node) == "passed"
+                              for node in control.expect_failing),
+            f"{before.status_text}; "
+            + ", ".join(f"{node.rsplit('::', 1)[-1]}="
+                        f"{before.outcomes.get(node, 'not collected')}"
+                        for node in control.expect_failing)))
+
+        after = run_suite(root, control.selection, python=python)
+        result.suite = after
+        result.checks.append(Check(
+            "pytest reports failing tests, not an error",
+            after.returncode == PYTEST_TESTS_FAILED, after.status_text))
+
+        for node in control.expect_failing:
+            outcome = after.outcomes.get(node, "not collected")
             result.checks.append(Check(
-                f"the failure names {needle!r}", needle in text,
-                (text[:200] + "...") if text else "no failure text"))
+                f"{node.rsplit('::', 1)[-1]} fails",
+                outcome == "failure", outcome))
+
+        unexpected = sorted(
+            node for node, outcome in after.outcomes.items()
+            if outcome in ("failure", "error")
+            and node not in control.expect_failing)
         result.checks.append(Check(
-            "nothing was skipped instead of failing", suite.skipped == 0,
-            f"{suite.skipped} skipped"))
+            "nothing else failed or errored", not unexpected,
+            ", ".join(unexpected[:3]) or "none"))
+
+        text = "\n".join(after.failures)
+        for needle in control.expect_message:
+            result.checks.append(Check(
+                f"the failure says {needle!r}", needle in text,
+                (text[:160] + "...") if text else "no failure text"))
+
+        result.checks.append(Check(
+            "nothing was skipped instead of failing",
+            after.skipped == before.skipped,
+            f"{after.skipped} skipped, {before.skipped} before"))
+        result.checks.append(Check(
+            "the same tests ran before and after",
+            after.collected == before.collected and before.collected > 0,
+            f"{before.collected} then {after.collected}"))
     except Exception as exc:                 # noqa: BLE001
         result.error = f"{type(exc).__name__}: {exc}"
     finally:
@@ -1145,9 +1677,15 @@ def main(argv: Optional[list] = None) -> int:
 
     context = (tempfile.TemporaryDirectory() if not args.workspace
                else None)
-    workspace = Path(args.workspace) if args.workspace \
+    root_workspace = Path(args.workspace) if args.workspace \
         else Path(context.name)
-    workspace.mkdir(parents=True, exist_ok=True)
+    # A fresh subdirectory per invocation. materialise refuses a path
+    # that already exists rather than deleting it, so without this a
+    # second run against the same --workspace would refuse every tree;
+    # and nothing this run creates can collide with anything already
+    # there.
+    workspace = root_workspace / f"run-{sr.RUN_ID[:12]}"
+    workspace.mkdir(parents=True, exist_ok=False)
     try:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             keep = bool(args.workspace)

@@ -48,7 +48,14 @@ regenerated.
 
 `TestPublishedHistoryIsImmutable` in
 `tests/test_forward_compatibility.py` compares every observation in that
-frozen tree to the live series and requires them to be identical. It
+frozen tree to the live series and requires them to be identical.
+`TestEveryAssertionReadsTheRightTree` keeps that comparison honest in
+both directions: `ROOT` is the tree the tests are running in, `CHECKOUT`
+is the committed repository, and an assertion about committed content
+that reads `ROOT` passes in a checkout and fails in a synthetic tree.
+Three tests in that module made exactly that mistake, each caught by a
+scenario rather than by a test, which is why the distinction is now
+checked rather than remembered. It
 exists because the `altered-historical-observation` negative control
 below was the one control nothing caught: reconciliation deliberately
 permits months that predate the release manifest — requiring a manifest
@@ -127,25 +134,150 @@ it** — `scripts.unavailable_periods.next_eligible_period` for the next
 publishable period, calendar arithmetic for the rest. Nothing is
 anchored to November 2026, to 945 observations, or to a registry of one.
 
+### A scenario must hold on a base it did not start from
+
+The runner builds all nine from the same checkout, so passing one never
+makes its result another's starting point. That leaves a gap the runner
+cannot see by itself: a builder may hold on today's state and fail on
+next year's, which is the very failure it exists to catch, one level up.
+
+A review found seven such failures. Scenario A approved zero months
+whenever the next eligible period was already in a later year, and
+reported a year transition it had not caused. D asserted that the trend
+window was *already* incomplete, which is a statement about the base. E
+expected a month-over-month comparison from a January whose December was
+reviewed, where nonconsecutive is the correct answer. G took its
+expected gap from the months it had itself approved, so a month already
+pending on the base made it call a correct release wrong.
+
+`TestEveryScenarioHoldsOnAnAdvancedBase` closes it: every builder
+against every one of five derived bases — a December latest release,
+four consecutive months, one reviewed month pending, two reviewed months
+pending, and a classified historical gap. Forty-five cases, about twenty
+seconds, no date named anywhere (`test_no_base_names_a_date` enforces
+that), and no recursion: they exercise the *builders*, never the runner.
+
+They run in the ordinary suite and are skipped inside a scenario tree,
+where deriving bases on top of an advanced base would be nine times the
+work for nothing. That is sound because scenario B — the skip baseline —
+skips them too, so every scenario's count still matches and nothing has
+quietly stopped running.
+
 ### Negative controls
 
-A simulation that cannot fail proves nothing. `--negative-controls`
-breaks an isolated tree on purpose and requires the run to fail, and to
-fail for the stated reason:
+A simulation that cannot fail proves nothing — and neither does a
+simulation that fails for the wrong reason. Each control runs its
+selection **twice**: once on a state where the named assertion must
+pass, and once after the break, where that exact test must fail and
+nothing else may.
 
-| Control | What is broken |
-| --- | --- |
-| `assumes-latest-release` | an injected test asserting the original latest release id |
-| `assumes-observation-count` | an injected test asserting the original observation count |
-| `requires-one-registry-entry` | an injected test requiring exactly one registry entry |
-| `requires-still-isolated` | an injected chart assertion requiring a formerly isolated observation to stay isolated after its successor is published — the PR #47 failure, reproduced deliberately |
-| `missing-published-month` | a published month's observations removed |
-| `altered-historical-observation` | one historical `dmi` moved |
-| `incorrect-comparison-reference` | a release naming the wrong comparison |
-| `undocumented-intervening-gap` | a release published over an absence nobody reviewed |
+| Control | Kind | What is broken |
+| --- | --- | --- |
+| `assumes-latest-release` | brittle | a test asserting the latest release id, injected before the state advances |
+| `assumes-observation-count` | brittle | a test asserting the observation count, likewise |
+| `requires-the-baseline-registry-size` | brittle | a test pinned to however many entries the registry held that day |
+| `requires-still-isolated` | brittle | an observation is deliberately isolated, pinned as isolated, and then its successor is published — the PR #47 failure, reproduced |
+| `missing-published-month` | mutation | a published month's observations removed |
+| `altered-historical-observation` | mutation | one historical `dmi` moved |
+| `incorrect-comparison-reference` | mutation | one field — `comparison_release_id` — of a valid nonconsecutive release |
+| `undocumented-intervening-gap` | mutation | a release published over an absence nobody reviewed |
 
-Each control also requires that nothing was *skipped* instead of
-failing, and that the suite collected something.
+A **brittle** control injects a release-dependent test at the base state,
+where it passes, and building the scenario must then expose it. That is
+the real failure mode: a test written against today. A **mutation**
+control builds a valid state where the assertion passes, then corrupts
+it.
+
+Each control requires all of:
+
+* the named test **passed** before the break;
+* pytest exited 1 — tests failed — and not 2, 3, 4 or 5, which are not
+  verdicts about the code under test;
+* the named test, **by JUnit node id**, failed;
+* no other test failed or errored;
+* the failure text says what it should;
+* the same tests ran before and after, and none was skipped instead.
+
+Three of those exist because the earlier version lacked them. It
+required only that *some* test in the right class failed, which
+`incorrect-comparison-reference` satisfied with a prose test while the
+comparison assertion it was named for could have stopped failing
+unnoticed. It read the JUnit report without checking pytest's exit
+status, so an internal error with a green report counted as a pass. And
+four controls named their test with a file path where JUnit uses a
+dotted module path, matching nothing at all.
+
+### Isolation, and what the fingerprint covers
+
+A simulation writes only into a directory it created itself. Three rules
+enforce that, and all three exist because the first version lacked them:
+
+* **`materialise` refuses an existing destination** rather than deleting
+  it. It used to `rmtree` whatever stood there — with `--workspace`
+  pointed at a real directory, which is what that flag is for, a
+  colliding scenario path would have taken somebody's data with it.
+* **Cleanup removes only trees carrying this run's id.** The marker makes
+  a directory writable; `created_by` makes it *this invocation's*, so a
+  tree left by an earlier run in a shared workspace is never removed.
+  Each invocation builds under its own `run-<id>` subdirectory, so
+  repeated runs against one `--workspace` neither collide nor delete.
+* **Overlap with the checkout is refused in both directions**, and a
+  symlinked destination leaf is refused, so neither the copy nor the
+  cleanup can follow a link out of the workspace.
+
+The before/after fingerprint covers every file under `data`, `deploy`,
+`web`, `registry`, `schemas`, `scripts`, `tests` and `.github` — 519 in
+a developer checkout, 513 on a runner. The six-file difference is
+gitignored local files: five `.DS_Store` and the downloaded CE workbook
+under `data/raw/`. It is a content hash per path, so it detects a
+changed byte, a new file and a deleted one, and it is taken even when a
+scenario raises: `run_scenario` reports an exception as a failed result
+rather than propagating it, so the after-hash and the cleanup always
+happen.
+
+It does **not** cover `.git` itself, `venv/`, build caches, or anything
+outside those eight directories. A simulation has no reason to touch
+them, and hashing a 23 MB object store on every run would cost more than
+it proves.
+
+### What a synthetic release does *not* simulate
+
+A synthetic release is internally consistent as far as the contracts
+reach, and no further. Three things are deliberately shallow, and a test
+that relied on any of them would be relying on a placeholder:
+
+* **The CSV and Parquet exports are byte copies of the previous
+  release's.** They exist, they are named for the new period, and the
+  deployment closure finds everything it requires — but their numbers
+  are the earlier month's, not the synthetic JSON's. Nothing in the
+  suite cross-checks export contents against the release JSON today; if
+  something ever does, this is where it will fail first, and the fix is
+  to generate the exports rather than to relax the test.
+* **The QA reports carry the new `reference_period` and the old
+  statistics**, for the same reason.
+* **The DMI values are arithmetic placeholders** — a small deterministic
+  per-quintile shift off the previous release. The
+  `slack_plus − baseline == U6 − U3` identity is preserved, because the
+  contract tests depend on it, so `slack` is copied untouched. Nothing
+  here says anything about methodology; that is
+  `test_published_values_reproduce.py`'s job, against real committed
+  inputs.
+
+### Simulated evidence
+
+A reviewed unavailable-period entry needs a reason, a detail, at least
+one cited source and the approving pull request. A simulated entry is
+written out explicitly, is marked synthetic in every text field, and
+cites `https://example.invalid/...` — a domain reserved not to resolve.
+
+The first version copied `periods[0]` and overwrote some of its fields,
+which carried that entry's real BLS citations onto an invented month.
+It hurt nobody in a throwaway tree, but a generator that puts borrowed
+evidence behind a fabricated claim is not one to keep, and copying
+whichever entry happened to be first also made the result depend on the
+registry's contents. Every simulated entry is now validated against
+`check_registry` before it is written, and a month that is already
+reviewed is refused rather than duplicated.
 
 ### Cost
 
@@ -157,14 +289,19 @@ collected tests:
 | | |
 | --- | --- |
 | materialise one tree (with `.git`) | ≈1.0 s |
+| materialise one builder-only tree (no `.git`) | ≈0.2 s |
 | publish one synthetic release into it | ≈0.2 s |
 | rebuild its deployment tree | ≈0.2 s |
-| one scenario, suite included | ≈50–62 s |
-| nine scenarios + eight controls, `--jobs 4` | **≈2 min 50 s wall**, ≈9 min of work |
+| one scenario, suite included | ≈55–69 s |
+| nine scenarios + eight controls, `--jobs 4` | **≈3 min 5 s wall**, ≈10 min of work |
+| the advanced-base sweep, in the ordinary suite | ≈21 s |
 
 CI runs it once per `verify` matrix leg, after the ordinary suite. The
 ordinary suite is deliberately first: if the suite is simply broken, it
 says so in under a minute rather than nine times over.
+
+The advanced-base sweep is paid once per leg, not nine times, because it
+is skipped inside scenario trees — see above.
 
 If this ever becomes the dominant cost of a pull request, reduce it by
 making the *suite* faster, not by dropping scenarios. A scenario removed
@@ -272,11 +409,18 @@ python -m scripts.verify_forward_compatibility --summary --negative-controls
 python -m scripts.verify_forward_compatibility \
     --scenario G --workspace /tmp/fc
 
-# then work inside the tree exactly as CI did
-cd /tmp/fc/scenario-G
+# then work inside the tree exactly as CI did. --workspace builds under
+# a fresh run-<id> subdirectory, so repeated runs neither collide nor
+# delete; `ls /tmp/fc` to find this run's.
+cd /tmp/fc/run-*/scenario-G
 python -m pytest tests/test_dashboard_calendar.py -q
 python -m scripts.reconcile_timeseries
 cat .dmi-synthetic-tree        # what the scenario did, and the baseline
+
+# just the builders, against bases the repository has not reached:
+# forty-five cases, about twenty seconds, no tree kept
+python -m pytest tests/test_forward_compatibility.py \
+    -k AdvancedBase -q
 ```
 
 `.dmi-synthetic-tree` records the scenario, the baseline state and every

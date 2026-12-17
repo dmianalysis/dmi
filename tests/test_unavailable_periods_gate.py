@@ -238,27 +238,43 @@ class TestRegistry(unittest.TestCase):
         adds it to a throwaway copy of the repository in order to test
         what happens when a reviewer adds a real one. That licence is
         worth exactly as much as the guard behind it, so: every mutator
-        must take ``require_synthetic`` as its first act, and
-        ``require_synthetic`` must refuse the repository.
+        must call ``require_synthetic`` before it calls anything that
+        writes, and ``require_synthetic`` must refuse the repository.
+
+        Call *order* rather than "the first statement": the first
+        statement rule broke as soon as a mutator needed a local import,
+        and order is the property that actually matters.
         """
         from scripts import synthetic_release as sr
 
         module = ast.parse((ROOT / "scripts" / "synthetic_release.py").read_text())
         functions = {n.name: n for n in module.body
                      if isinstance(n, ast.FunctionDef)}
-        mutators = ("approve_unavailable", "publish_release", "rebuild_deploy")
+        writers = {"write_json", "write_registry", "write_text",
+                   "write_bytes", "copytree", "mkdir", "run", "dump"}
+        mutators = ("approve_unavailable", "publish_release", "rebuild_deploy",
+                    "write_registry")
         for name in mutators:
             with self.subTest(mutator=name):
                 self.assertIn(name, functions)
-                first = functions[name].body[0]
-                if isinstance(first, ast.Expr) and isinstance(
-                        first.value, ast.Constant):      # the docstring
-                    first = functions[name].body[1]
-                self.assertIsInstance(first, ast.Assign)
-                self.assertIsInstance(first.value, ast.Call)
-                self.assertEqual(getattr(first.value.func, "id", ""),
-                                 "require_synthetic",
-                                 f"{name} must guard before it writes")
+                calls = [
+                    (node.lineno,
+                     getattr(node.func, "id", None)
+                     or getattr(node.func, "attr", ""))
+                    for node in ast.walk(functions[name])
+                    if isinstance(node, ast.Call)
+                ]
+                calls.sort()
+                guard_lines = [line for line, called in calls
+                               if called == "require_synthetic"]
+                write_lines = [line for line, called in calls
+                               if called in writers]
+                self.assertTrue(guard_lines,
+                                f"{name} never calls require_synthetic")
+                if write_lines:
+                    self.assertLess(
+                        min(guard_lines), min(write_lines),
+                        f"{name} writes before it checks the marker")
 
         with self.assertRaises(sr.NotASyntheticTree):
             sr.require_synthetic(ROOT)

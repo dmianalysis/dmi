@@ -54,6 +54,7 @@ import json
 import shutil
 import subprocess
 import sys
+import uuid
 from copy import deepcopy
 from pathlib import Path
 from typing import Iterable, Optional
@@ -69,6 +70,10 @@ from scripts.unavailable_periods import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: Identifies trees this process created, so cleanup never removes one
+#: it merely found. New for each interpreter run; never persisted.
+RUN_ID = uuid.uuid4().hex
 
 #: Written into the root of every tree this module creates. Its presence
 #: is the licence to write; the repository has no such file.
@@ -247,26 +252,98 @@ def tree_fingerprint(root: Path) -> dict[str, str]:
 # -- construction ------------------------------------------------------
 
 
-def materialise(destination: Path, source_root: Path = REPO_ROOT) -> Path:
+class UnsafeDestination(Exception):
+    """A destination a simulation must not write to or remove."""
+
+
+def safe_destination(destination: Path,
+                     source_root: Path = REPO_ROOT) -> Path:
+    """Vet a tree path before anything is copied to it.
+
+    A simulation writes only into a directory it creates itself, so this
+    refuses:
+
+    * a path that already exists — an earlier run's leftovers, or
+      somebody's own directory that happens to share the name. The
+      previous version deleted it, which with ``--workspace`` pointed at
+      a real directory would have destroyed data the run did not own;
+    * a path whose final component is a symbolic link, so neither the
+      copy nor the later cleanup can follow a link out of the workspace;
+    * any overlap with the checkout being copied, in either direction —
+      a destination inside the source would make ``copytree`` recurse,
+      and a destination containing it would put the checkout inside a
+      tree the run will delete.
+
+    The parent is resolved first, so an ordinary symlinked temporary
+    root (macOS puts ``$TMPDIR`` under ``/var``, itself a link to
+    ``/private/var``) is accepted; it is the leaf that must be real.
+    """
+    destination = Path(destination)
+    source = Path(source_root).resolve()
+    parent = destination.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    if not parent.is_dir():                  # pragma: no cover - defensive
+        raise UnsafeDestination(f"{parent} is not a directory")
+    target = parent.resolve() / destination.name
+
+    if target.is_symlink() or destination.is_symlink():
+        raise UnsafeDestination(
+            f"{destination} is a symbolic link; a simulation writes only "
+            f"inside real directories it creates, so that neither the copy "
+            f"nor the cleanup can follow a link out of the workspace")
+    if target.exists():
+        raise UnsafeDestination(
+            f"{target} already exists; a simulation only ever writes a "
+            f"directory it created itself, and never deletes one it found. "
+            f"Choose a fresh path, or remove it yourself first.")
+    if target == source or source in target.parents \
+            or target in source.parents:
+        raise UnsafeDestination(
+            f"{target} overlaps the checkout being copied ({source}); a "
+            f"simulation tree must be wholly outside it")
+    return target
+
+
+def materialise(destination: Path, source_root: Path = REPO_ROOT, *,
+                exclude: Iterable[str] = COPY_EXCLUDE) -> Path:
     """Copy a checkout into `destination` and mark it synthetic.
 
     The whole tree is copied apart from ``COPY_EXCLUDE``, because the
     point is to run the repository's own tests inside it and a test may
     read any file the checkout has.
+
+    ``destination`` must not already exist: see `safe_destination`. The
+    marker records this process's ``RUN_ID``, so cleanup can tell a tree
+    this invocation created from one it merely found.
+
+    `exclude` is for tests that exercise the *builders* only and never
+    run the suite inside the tree: adding ``.git`` to it cuts the copy
+    from about a second to a fifth of one. A tree that will run the
+    suite must keep the default, or the two tests that enumerate tracked
+    files with ``git ls-files`` pass vacuously.
     """
-    destination = Path(destination)
-    if destination.exists():
-        shutil.rmtree(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(Path(source_root), destination,
-                    ignore=shutil.ignore_patterns(*COPY_EXCLUDE),
+    target = safe_destination(destination, source_root)
+    shutil.copytree(Path(source_root), target,
+                    ignore=shutil.ignore_patterns(*exclude),
                     symlinks=True)
-    (destination / MARKER_NAME).write_text(json.dumps({
+    (target / MARKER_NAME).write_text(json.dumps({
         "synthetic": True,
         "purpose": "forward-compatibility simulation; publishes nothing",
         "source_root": str(Path(source_root).resolve()),
+        "created_by": RUN_ID,
     }, indent=2) + "\n")
-    return destination
+    return target
+
+
+def created_by_this_run(root: Path) -> bool:
+    """True only for a tree `materialise` created in this process."""
+    marker = Path(root) / MARKER_NAME
+    if marker.is_symlink() or not marker.is_file():
+        return False
+    try:
+        return json.loads(marker.read_text()).get("created_by") == RUN_ID
+    except (OSError, ValueError):            # pragma: no cover - defensive
+        return False
 
 
 def approve_unavailable(root: Path, release_id: str, *,
@@ -275,29 +352,58 @@ def approve_unavailable(root: Path, release_id: str, *,
                         detail: Optional[str] = None) -> dict:
     """Add one valid reviewed unavailable-period entry to a tree.
 
-    Modelled on the registry's own first entry, so the result satisfies
-    the registry's real contract rather than a shape invented here, and
-    marked plainly as synthetic in its text.
+    The entry is written out explicitly and is visibly synthetic in
+    every text field. An earlier version copied ``periods[0]`` and
+    overwrote some of its fields, which carried that real entry's
+    citations — BLS news releases about the 2025 appropriations lapse —
+    onto a month those sources say nothing about. A simulation must not
+    put borrowed evidence behind a fabricated claim, even in a throwaway
+    tree, and copying whichever entry happened to be first also made the
+    result depend on the registry's contents.
+
+    Validated against the registry's own contract before it is written,
+    so "valid" means what `check_registry` means, and refused outright
+    if the month is already reviewed.
 
     This simulates what a reviewer would have done in a pull request. It
     does not change the repository's registry and it is not a way to
     create one: in production an entry is only ever added by hand, in a
     reviewed change, and nothing in the pipeline writes that file.
     """
+    from scripts.unavailable_periods import check_registry
+
     root = require_synthetic(root)
     path = root / REGISTRY
     document = load(path)
-    entry = deepcopy(document["periods"][0])
-    entry["release_id"] = release_id
-    entry["reason"] = reason or (
-        "the required official CPI comparison data are unavailable")
-    entry["detail"] = detail or (
-        "Synthetic reviewed exception, created by a forward-compatibility "
-        f"simulation to represent {period_label(release_id)} having no "
-        "published DMI. It is not a classification of any real month.")
-    entry["approved_in"] = approved_in
+    if any(e.get("release_id") == release_id for e in document["periods"]):
+        raise ValueError(
+            f"{release_id} is already reviewed in {root}; a simulation must "
+            f"not duplicate a registry entry")
+    label = period_label(release_id)
+    entry = {
+        "release_id": release_id,
+        "reason": reason or (
+            "synthetic simulation: this month is treated as having no "
+            "publishable DMI"),
+        "detail": detail or (
+            "Synthetic reviewed exception, created by a forward-"
+            f"compatibility simulation to represent {label} having no "
+            "published DMI. No official source was consulted and no real "
+            "month is classified. It exists only inside a throwaway tree "
+            "and is never committed."),
+        "sources": [{
+            "title": (f"Forward-compatibility simulation, {label} "
+                      "(synthetic; not an official source)"),
+            "url": "https://example.invalid/dmi/forward-compatibility",
+        }],
+        "approved_in": approved_in,
+    }
     document["periods"].append(entry)
     document["periods"].sort(key=lambda e: e["release_id"])
+    _, problems = check_registry(document)
+    if problems:
+        raise ValueError(
+            f"the simulated registry would be invalid: {problems}")
     write_json(path, document)
     return entry
 

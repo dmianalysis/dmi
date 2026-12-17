@@ -43,6 +43,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -71,6 +72,17 @@ from scripts.unavailable_periods import (
 #: is the repository; under the runner it is a synthetic copy. Derived
 #: from ``__file__`` so the tests never read across the boundary.
 ROOT = Path(__file__).resolve().parents[1]
+
+#: The committed checkout, which is ROOT unless this module is running
+#: inside a synthetic tree — where ROOT is the copy and its registry,
+#: manifest and series have all legitimately moved.
+#:
+#: Three tests in this module have now been written against ROOT where
+#: they meant this, and each time a scenario caught it. Any assertion
+#: about what is *committed* reads CHECKOUT; any assertion about the
+#: tree in front of it reads ROOT. TestEveryAssertionReadsTheRightTree
+#: keeps the two apart.
+CHECKOUT = sr.source_checkout(ROOT)
 MANIFEST = ROOT / "data" / "outputs" / "releases.json"
 LATEST = ROOT / "data" / "outputs" / "latest.json"
 TIMESERIES = ROOT / "data" / "outputs" / "published" / "dmi_timeseries.json"
@@ -537,6 +549,210 @@ class TestSupportedSchemaVersions(unittest.TestCase):
 # -- the framework itself ----------------------------------------------
 
 
+# -- the scenarios must hold on bases they did not start from ----------
+#
+# The runner builds every scenario from the same checkout, so passing
+# one never makes its result another's starting point. Nothing in a full
+# run therefore tests a builder against an already-advanced published
+# state — and a review found seven builder failures that way. These
+# tests close that: fast, permanent, and run inside pytest without
+# starting the runner.
+
+#: Builder-only trees never run the suite inside themselves, so ``.git``
+#: can go: the suite's two ``git ls-files`` tests need it, a builder does
+#: not, and it is most of the copy. The fixtures stay — scenario I reads
+#: the frozen 3.0.0 manifests. A tree that *will* run the suite must
+#: keep the default exclusions; see
+#: scripts.synthetic_release.materialise.
+LIGHT_COPY = tuple(sr.COPY_EXCLUDE) + (".git",)
+
+#: These cases derive their own bases from the tree they run in. Inside
+#: a scenario tree that would mean deriving bases on top of an
+#: already-advanced base: nine times the work, proving nothing the
+#: ordinary run has not already proved, and a simulation nested in a
+#: simulation. They run in the ordinary suite — which is a required CI
+#: step on both interpreters — and are skipped in a scenario tree.
+#:
+#: Skipping them there is sound rather than a hole: scenario B is the
+#: skip baseline and skips them too, so every scenario's count matches
+#: and nothing has quietly stopped running. TestForwardCoverageIsComplete
+#: holds that arrangement in place.
+INSIDE_A_SCENARIO = bool(os.environ.get(fc.RECURSION_GUARD_VARIABLE))
+NOT_INSIDE_A_SCENARIO = unittest.skipIf(
+    INSIDE_A_SCENARIO,
+    "derives its own bases; runs in the ordinary suite, not inside a "
+    "scenario tree (see INSIDE_A_SCENARIO)")
+
+
+def advance_to_a_december(root: Path) -> str:
+    """Publish until the latest release is a December."""
+    while not sr.latest_release_id(root).endswith("-12"):
+        sr.publish_release(root)
+    return f"latest release is {sr.latest_release_id(root)}"
+
+
+def advance_to_four_consecutive(root: Path) -> str:
+    """Publish until four consecutive calendar months end the series."""
+    while not fc._q1_window_complete(root, sr.latest_release_id(root)):
+        sr.publish_release(root)
+    return (f"latest release is {sr.latest_release_id(root)}, with a "
+            f"complete trend window")
+
+
+def review_the_month_after_the_latest(root: Path) -> str:
+    """Mark the month immediately after the latest release unavailable."""
+    month = sr.next_period(root)
+    sr.approve_unavailable(root, month)
+    return f"{month} reviewed, nothing published after {sr.latest_release_id(root)}"
+
+
+def review_the_two_months_after_the_latest(root: Path) -> str:
+    first = sr.next_period(root)
+    sr.approve_unavailable(root, first)
+    second = sr.next_period(root)
+    sr.approve_unavailable(root, second)
+    return f"{first} and {second} reviewed"
+
+
+def review_an_unclassified_historical_month(root: Path) -> str:
+    """Classify a month the series is missing but the registry does not list.
+
+    Derived, not named: the only such month today is October 2025, and a
+    rehearsal of classifying it is the point — two historical entries,
+    one of them inside the series rather than after it. It happens in a
+    throwaway tree. The real registry is not touched and this decides
+    nothing about that month.
+    """
+    present = {o["period"] for o in
+               sr.load(Path(root) / sr.TIMESERIES)["observations"]}
+    span = sorted(present)
+    missing = [month for month in fc.calendar_months_between(span[0], span[-1])
+               if month not in present
+               and month not in sr.reviewed_ids(root)]
+    if not missing:
+        raise unittest.SkipTest("the series has no unclassified gap to use")
+    for month in missing:
+        sr.approve_unavailable(root, month)
+    return (f"{len(sr.reviewed_ids(root))} reviewed entries, including the "
+            f"historical {', '.join(missing)}")
+
+
+#: Each derives a valid published state from whatever the tree holds. No
+#: date is named: pinning 2026-12 here would be the same mistake one
+#: level up.
+ADVANCED_BASES = {
+    "a December latest release": advance_to_a_december,
+    "four consecutive months": advance_to_four_consecutive,
+    "one reviewed month pending": review_the_month_after_the_latest,
+    "two reviewed months pending": review_the_two_months_after_the_latest,
+    "a classified historical gap": review_an_unclassified_historical_month,
+}
+
+
+class _AdvancedBases(unittest.TestCase):
+    """One pristine light copy, cloned per case. See ADVANCED_BASES."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._workspace = Path(tempfile.mkdtemp(prefix="dmi-fc-bases-"))
+        cls._bases = {}
+        for name, derive in ADVANCED_BASES.items():
+            tree = sr.materialise(cls._workspace / f"base-{len(cls._bases)}",
+                                  exclude=LIGHT_COPY)
+            try:
+                cls._bases[name] = (tree, derive(tree))
+            except unittest.SkipTest as exc:
+                cls._bases[name] = (None, str(exc))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._workspace, ignore_errors=True)
+
+    def clone(self, name: str) -> Path:
+        source, description = self._bases[name]
+        if source is None:
+            self.skipTest(description)
+        destination = Path(tempfile.mkdtemp(prefix="dmi-fc-clone-")) / "tree"
+        self.addCleanup(shutil.rmtree, destination.parent, ignore_errors=True)
+        return sr.materialise(destination, source_root=source,
+                              exclude=LIGHT_COPY)
+
+
+@NOT_INSIDE_A_SCENARIO
+class TestEveryScenarioHoldsOnAnAdvancedBase(_AdvancedBases):
+    """Every builder, against every derived base.
+
+    All nine, on all of them, because the claim being tested is that no
+    builder depends on the state it starts from. Running only the
+    combinations a review happened to name would leave the next one to
+    be found by the next review.
+    """
+
+    def check(self, base: str, key: str) -> None:
+        root = self.clone(base)
+        failures = []
+        fc.SCENARIOS[key].build(
+            root, lambda name, ok, detail="":
+            failures.append(f"{name} — {detail}") if not ok else None)
+        self.assertEqual(
+            failures, [],
+            f"scenario {key} does not hold on a base with "
+            f"{self._bases[base][1]}")
+
+
+def _attach_scenario_cases() -> None:
+    for base in ADVANCED_BASES:
+        for key in fc.SCENARIOS:
+            slug = base.replace(" ", "_")
+            def case(self, base=base, key=key):
+                self.check(base, key)
+            case.__doc__ = f"Scenario {key} on a base with {base}."
+            setattr(TestEveryScenarioHoldsOnAnAdvancedBase,
+                    f"test_scenario_{key}_on_{slug}", case)
+
+
+_attach_scenario_cases()
+
+
+@NOT_INSIDE_A_SCENARIO
+class TestTheDerivedBasesAreValid(_AdvancedBases):
+    """A base that is not itself a legal published state proves nothing."""
+
+    def test_each_base_reconciles(self):
+        for name in ADVANCED_BASES:
+            with self.subTest(base=name):
+                root = self.clone(name)
+                self.assertEqual(reconcile_repository(root), [],
+                                 f"the {name!r} base does not reconcile")
+
+    def test_each_base_differs_from_the_checkout(self):
+        """A base that did not actually advance would test nothing."""
+        here = (sr.latest_release_id(ROOT), sorted(sr.reviewed_ids(ROOT)),
+                sr.observation_count(ROOT))
+        for name in ADVANCED_BASES:
+            with self.subTest(base=name):
+                root = self.clone(name)
+                there = (sr.latest_release_id(root),
+                         sorted(sr.reviewed_ids(root)),
+                         sr.observation_count(root))
+                self.assertNotEqual(here, there, f"{name} changed nothing")
+
+    def test_no_base_names_a_date(self):
+        """The derivations must not encode today's calendar.
+
+        What made the scenarios wrong was an assumption about the
+        published state. A test written to catch that must not carry the
+        same assumption, so no derivation may contain a literal period.
+        """
+        import inspect
+        for name, derive in ADVANCED_BASES.items():
+            with self.subTest(base=name):
+                source = inspect.getsource(derive)
+                self.assertNotRegex(
+                    source, r"[\"']\d{4}-(0[1-9]|1[0-2])[\"']",
+                    f"{derive.__name__} names a reference period")
+
+
 class TestTheSimulatorIsIsolated(unittest.TestCase):
     """Nothing here may reach the repository, the network or a secret."""
 
@@ -548,6 +764,8 @@ class TestTheSimulatorIsIsolated(unittest.TestCase):
         in the repository, the marker is absent and the check is about
         the repository itself.
         """
+        # ROOT on purpose: the question is whether *this* tree is a
+        # copy, which is the one thing CHECKOUT cannot answer.
         marker = ROOT / sr.MARKER_NAME
         source = (Path(json.loads(marker.read_text())["source_root"])
                   if marker.is_file() else ROOT)
@@ -632,7 +850,7 @@ class TestAFailureCannotSkipTheIntegrityCheck(unittest.TestCase):
                              "the tree was left behind")
 
     def test_the_integrity_hash_covers_the_published_areas(self):
-        checkout = sr.source_checkout(ROOT)
+        checkout = CHECKOUT
         hashed = sr.tree_fingerprint(checkout)
         for relative in ("data/outputs/releases.json",
                          "data/outputs/published/dmi_timeseries.json",
@@ -663,6 +881,7 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
     """
 
     def result(self, **counts) -> fc.SuiteResult:
+        counts.setdefault("returncode", fc.PYTEST_ALL_PASSED)
         return fc.SuiteResult(**counts)
 
     def test_a_suite_that_collected_nothing_is_not_a_pass(self):
@@ -672,6 +891,54 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
     def test_a_failure_or_an_error_is_not_a_pass(self):
         self.assertFalse(self.result(collected=2, passed=1, failed=1).ok)
         self.assertFalse(self.result(collected=2, passed=1, errors=1).ok)
+
+    def test_a_green_report_from_a_crashed_run_is_not_a_pass(self):
+        """The finding this rule exists for.
+
+        pytest can die after writing a report whose every testcase
+        element passed — an internal error (3), an interruption (2), a
+        usage error (4), or nothing collected (5). Reading the report
+        alone called all of those a pass.
+        """
+        for returncode in (2, 3, 4, 5, None):
+            with self.subTest(returncode=returncode):
+                suite = fc.SuiteResult(collected=9, passed=9,
+                                       returncode=returncode)
+                self.assertFalse(suite.ok, suite.status_text)
+        self.assertTrue(fc.SuiteResult(collected=9, passed=9,
+                                       returncode=0).ok)
+
+    def test_a_run_and_a_report_that_disagree_are_rejected(self):
+        """Either direction: a green report from exit 1, or the reverse."""
+        import xml.etree.ElementTree as ElementTree
+
+        green = ElementTree.fromstring(
+            '<testsuites><testsuite>'
+            '<testcase classname="tests.t.C" name="test_x"/>'
+            '</testsuite></testsuites>')
+        said_failed = fc.read_report(
+            green, fc.SuiteResult(returncode=fc.PYTEST_TESTS_FAILED))
+        self.assertFalse(said_failed.ok)
+        self.assertTrue(any("disagree" in f for f in said_failed.failures),
+                        said_failed.failures)
+
+        red = ElementTree.fromstring(
+            '<testsuites><testsuite><testcase classname="tests.t.C" '
+            'name="test_x"><failure message="no">no</failure></testcase>'
+            '</testsuite></testsuites>')
+        said_passed = fc.read_report(
+            red, fc.SuiteResult(returncode=fc.PYTEST_ALL_PASSED))
+        self.assertFalse(said_passed.ok)
+        self.assertTrue(any("disagree" in f for f in said_passed.failures),
+                        said_passed.failures)
+
+    def test_every_pytest_exit_status_has_a_name_in_the_report(self):
+        for returncode in range(6):
+            with self.subTest(returncode=returncode):
+                self.assertIn(str(returncode),
+                              fc.SuiteResult(returncode=returncode).status_text)
+                self.assertNotIn("unknown",
+                                 fc.SuiteResult(returncode=returncode).status_text)
 
     def test_a_required_test_that_did_not_run_fails(self):
         suite = self.result(collected=1, passed=1)
@@ -726,6 +993,260 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         self.assertTrue(control.ok, "a failing suite is the point here")
         control.checks.append(fc.Check("the failure names it", False, ""))
         self.assertFalse(control.ok)
+
+
+class TestTheWorkspaceIsNeverSomebodyElses(unittest.TestCase):
+    """§7: a simulation writes only a directory it created itself.
+
+    `materialise` used to delete whatever stood at the destination. With
+    ``--workspace`` pointed at a real directory — which is exactly what
+    the flag is for, inspecting a failure — a scenario path that
+    happened to collide would have taken someone's data with it. It now
+    refuses, and cleanup removes only trees carrying this run's id.
+
+    Every case here builds its own temporary directories. None of them
+    touches a real workspace, the repository, or ``--workspace``.
+    """
+
+    def workspace(self) -> Path:
+        path = Path(tempfile.mkdtemp(prefix="dmi-fc-ws-"))
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        return path
+
+    def test_an_existing_directory_is_refused_not_deleted(self):
+        workspace = self.workspace()
+        theirs = workspace / "scenario-A"
+        theirs.mkdir()
+        (theirs / "their-work.txt").write_text("not ours")
+        with self.assertRaises(sr.UnsafeDestination):
+            sr.materialise(theirs, exclude=LIGHT_COPY)
+        self.assertEqual((theirs / "their-work.txt").read_text(), "not ours",
+                         "a simulation deleted a directory it did not create")
+
+    def test_an_existing_file_is_refused(self):
+        workspace = self.workspace()
+        target = workspace / "scenario-B"
+        target.write_text("a file, not a tree")
+        with self.assertRaises(sr.UnsafeDestination):
+            sr.materialise(target, exclude=LIGHT_COPY)
+        self.assertTrue(target.is_file())
+
+    def test_a_symlinked_destination_is_refused(self):
+        workspace = self.workspace()
+        elsewhere = self.workspace()
+        (elsewhere / "keep.txt").write_text("elsewhere")
+        link = workspace / "scenario-C"
+        link.symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaises(sr.UnsafeDestination):
+            sr.materialise(link, exclude=LIGHT_COPY)
+        self.assertEqual((elsewhere / "keep.txt").read_text(), "elsewhere")
+
+    def test_a_destination_inside_the_source_is_refused(self):
+        source = sr.materialise(self.workspace() / "src", exclude=LIGHT_COPY)
+        with self.assertRaises(sr.UnsafeDestination) as caught:
+            sr.materialise(source / "nested", source_root=source,
+                           exclude=LIGHT_COPY)
+        self.assertIn("overlaps", str(caught.exception))
+
+    def test_a_destination_containing_the_source_is_refused(self):
+        workspace = self.workspace()
+        source = sr.materialise(workspace / "inner" / "src",
+                                exclude=LIGHT_COPY)
+        with self.assertRaises(sr.UnsafeDestination):
+            sr.materialise(workspace / "inner", source_root=source,
+                           exclude=LIGHT_COPY)
+        self.assertTrue(source.is_dir(), "the source was destroyed")
+
+    def test_the_source_itself_is_refused(self):
+        source = sr.materialise(self.workspace() / "src", exclude=LIGHT_COPY)
+        with self.assertRaises(sr.UnsafeDestination):
+            sr.materialise(source, source_root=source, exclude=LIGHT_COPY)
+
+    def test_repeated_runs_in_one_workspace_do_not_collide(self):
+        """Each invocation gets its own subdirectory under --workspace.
+
+        Refusing an existing path would otherwise make the second run
+        against the same workspace fail on every scenario.
+        """
+        workspace = self.workspace()
+        first = workspace / "run-aaaaaaaaaaaa" / "scenario-A"
+        second = workspace / "run-bbbbbbbbbbbb" / "scenario-A"
+        for path in (first, second):
+            sr.materialise(path, exclude=LIGHT_COPY)
+        self.assertTrue(first.is_dir() and second.is_dir())
+        self.assertNotEqual(first, second)
+
+    def test_cleanup_removes_only_a_tree_this_run_created(self):
+        workspace = self.workspace()
+        ours = sr.materialise(workspace / "ours", exclude=LIGHT_COPY)
+        self.assertTrue(sr.created_by_this_run(ours))
+
+        # A marked tree from some earlier run: writable, but not ours.
+        theirs = workspace / "theirs"
+        shutil.copytree(ours, theirs, symlinks=True)
+        marker = json.loads((theirs / sr.MARKER_NAME).read_text())
+        marker["created_by"] = "an-earlier-run"
+        (theirs / sr.MARKER_NAME).write_text(json.dumps(marker))
+        self.assertFalse(sr.created_by_this_run(theirs))
+
+        fc._discard(theirs)
+        self.assertTrue(theirs.is_dir(), "cleanup removed another run's tree")
+        fc._discard(ours)
+        self.assertFalse(ours.exists())
+
+    def test_cleanup_refuses_an_unmarked_directory(self):
+        plain = self.workspace() / "plain"
+        plain.mkdir()
+        (plain / "keep.txt").write_text("keep")
+        fc._discard(plain)
+        self.assertTrue((plain / "keep.txt").is_file())
+
+    def test_the_sentinel_survives_a_collision(self):
+        """A refused collision must leave the real checkout's state alone."""
+        before = sr.tree_fingerprint(CHECKOUT)
+        workspace = self.workspace()
+        (workspace / "scenario-A").mkdir()
+        with self.assertRaises(sr.UnsafeDestination):
+            sr.materialise(workspace / "scenario-A", exclude=LIGHT_COPY)
+        self.assertEqual(before, sr.tree_fingerprint(CHECKOUT))
+        self.assertFalse((CHECKOUT / sr.MARKER_NAME).exists())
+
+
+class TestTheSimulatedEvidenceIsVisiblySynthetic(unittest.TestCase):
+    """A simulated registry entry must not borrow a real one's citations.
+
+    The first version copied ``periods[0]`` and overwrote some fields,
+    which put BLS news-release URLs about the 2025 appropriations lapse
+    behind a claim about an invented month. In a throwaway tree it hurt
+    nobody, but fabricated evidence that looks sourced is not something
+    to leave in a generator.
+    """
+
+    def tree(self) -> Path:
+        path = Path(tempfile.mkdtemp(prefix="dmi-fc-ev-"))
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        return sr.materialise(path / "tree", exclude=LIGHT_COPY)
+
+    def test_the_entry_borrows_nothing_from_the_real_registry(self):
+        """Compared with the *committed* registry: the only real one.
+
+        A tree this module runs in may already hold synthetic entries,
+        whose citations are synthetic too and would make "not one of
+        these" trivially false.
+        """
+        root = self.tree()
+        real = {source["url"]
+                for entry in load(CHECKOUT / REGISTRY_RELATIVE_PATH)["periods"]
+                for source in entry["sources"]}
+        entry = sr.approve_unavailable(root, sr.next_period(root))
+        self.assertTrue(real, "the committed registry cites nothing to borrow")
+        for source in entry["sources"]:
+            with self.subTest(url=source["url"]):
+                self.assertNotIn(source["url"], real)
+                self.assertIn("invalid", source["url"],
+                              "a simulated citation must not resolve")
+
+    def test_every_text_field_says_it_is_synthetic(self):
+        root = self.tree()
+        entry = sr.approve_unavailable(root, sr.next_period(root))
+        for field in ("reason", "detail"):
+            with self.subTest(field=field):
+                self.assertIn("synthetic", entry[field].lower())
+        self.assertIn("synthetic", entry["sources"][0]["title"].lower())
+
+    def test_the_entry_satisfies_the_real_registry_contract(self):
+        root = self.tree()
+        sr.approve_unavailable(root, sr.next_period(root))
+        _, problems = load_registry(sr.registry_path(root))
+        self.assertEqual(problems, [])
+
+    def test_a_month_is_never_reviewed_twice(self):
+        root = self.tree()
+        month = sr.next_period(root)
+        sr.approve_unavailable(root, month)
+        with self.assertRaises(ValueError):
+            sr.approve_unavailable(root, month)
+
+
+class TestEveryAssertionReadsTheRightTree(unittest.TestCase):
+    """ROOT is the tree running; CHECKOUT is the tree committed.
+
+    Confusing the two is the single most common mistake in this module —
+    three times now, each caught by a scenario rather than by a test.
+    The symptom is always the same: an assertion about what is
+    *committed* reads ROOT, passes in a checkout, and fails in a
+    synthetic tree where the registry, manifest and series have all
+    legitimately moved.
+
+    So the distinction is checked here rather than left to care. Any
+    statement about committed content must go through CHECKOUT, and the
+    classes that make such statements must not name ROOT at all.
+    """
+
+    #: Classes whose subject is the committed repository, not the tree.
+    ABOUT_THE_COMMITTED_TREE = (
+        "TestNoSyntheticArtifactIsCommitted",
+        "TestTheSimulatedEvidenceIsVisiblySynthetic",
+    )
+
+    def source(self) -> str:
+        return Path(__file__).read_text()
+
+    def test_the_two_are_defined_and_different_in_a_synthetic_tree(self):
+        self.assertEqual(CHECKOUT, sr.source_checkout(ROOT))
+        if (ROOT / sr.MARKER_NAME).is_file():
+            self.assertNotEqual(CHECKOUT, ROOT,
+                                "inside a synthetic tree these must differ")
+        else:
+            self.assertEqual(CHECKOUT, ROOT)
+
+    def test_the_committed_tree_is_never_marked_synthetic(self):
+        self.assertFalse((CHECKOUT / sr.MARKER_NAME).exists())
+
+    def test_classes_about_committed_content_do_not_name_root(self):
+        import ast
+
+        module = ast.parse(self.source())
+        classes = {n.name: n for n in ast.walk(module)
+                   if isinstance(n, ast.ClassDef)}
+        for name in self.ABOUT_THE_COMMITTED_TREE:
+            with self.subTest(cls=name):
+                self.assertIn(name, classes)
+                named = [n.id for n in ast.walk(classes[name])
+                         if isinstance(n, ast.Name) and n.id == "ROOT"]
+                self.assertEqual(
+                    named, [],
+                    f"{name} is about what is committed, so it must read "
+                    f"CHECKOUT; naming ROOT makes it pass in a checkout and "
+                    f"fail in a synthetic tree")
+
+    def test_no_test_asks_the_simulator_to_write_the_tree_it_runs_in(self):
+        """``ROOT`` is never an argument to a mutator.
+
+        ``require_synthetic`` would refuse a real checkout, but inside a
+        synthetic tree ROOT *is* writable — so a test that passed ROOT
+        would quietly publish into the scenario's own tree and corrupt
+        whatever that scenario was measuring. The guard is here because
+        the guard in synthetic_release cannot catch this one.
+        """
+        import ast
+
+        mutators = {"approve_unavailable", "publish_release",
+                    "write_registry", "rebuild_deploy", "materialise"}
+        offenders = []
+        for node in ast.walk(ast.parse(self.source())):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "attr", None) or \
+                getattr(node.func, "id", "")
+            if called not in mutators:
+                continue
+            for argument in node.args:
+                if isinstance(argument, ast.Name) and argument.id in (
+                        "ROOT", "CHECKOUT"):
+                    offenders.append(f"line {node.lineno}: "
+                                     f"{called}({argument.id})")
+        self.assertEqual(offenders, [], "; ".join(offenders))
 
 
 class TestForwardCoverageIsComplete(unittest.TestCase):
@@ -793,6 +1314,103 @@ class TestForwardCoverageIsComplete(unittest.TestCase):
                     for part in named:
                         self.assertIn(part, (ROOT / path).read_text(),
                                       f"{path} no longer defines {part}")
+
+    def test_every_control_names_a_test_that_exists(self):
+        """A control whose node id matches nothing proves nothing.
+
+        It happened: four controls named their test with a file path
+        where JUnit uses a dotted module path, so every expectation read
+        "not collected" and the control still reported CAUGHT on the
+        strength of the suite being red for other reasons.
+        """
+        for control in fc.NEGATIVE_CONTROLS:
+            for node in control.expect_failing:
+                with self.subTest(control=control.key, node=node):
+                    module, _, rest = node.partition("::")
+                    parts = module.split(".")
+                    self.assertEqual(parts[0], "tests", node)
+                    if control.kind == "brittle":
+                        # The module does not exist in the repository:
+                        # the control writes it into a throwaway tree.
+                        # Its source is the prepare function's own.
+                        import inspect
+                        text = inspect.getsource(control.prepare)
+                        self.assertEqual(parts[1], "test_zz_brittle", node)
+                    else:
+                        path = ROOT / "tests" / f"{parts[1]}.py"
+                        self.assertTrue(path.is_file(), f"{node}: no {path}")
+                        text = path.read_text()
+                    self.assertIn(f"class {parts[2]}", text, node)
+                    self.assertIn(f"def {rest}", text, node)
+
+    def test_every_control_is_a_before_and_after_demonstration(self):
+        for control in fc.NEGATIVE_CONTROLS:
+            with self.subTest(control=control.key):
+                self.assertIn(control.kind, ("brittle", "mutation"))
+                self.assertIn(control.scenario, fc.SCENARIOS)
+                self.assertTrue(control.expect_failing,
+                                "a control must name the test it breaks")
+                if control.kind == "brittle":
+                    self.assertIsNotNone(control.prepare)
+                    self.assertIsNone(control.mutate)
+                else:
+                    self.assertIsNone(control.prepare)
+                    self.assertIsNotNone(control.mutate)
+
+    def test_the_only_conditional_skip_is_the_advanced_base_sweep(self):
+        """One documented skip, and scenario B shares it.
+
+        The advanced-base cases derive their own bases, so they run in
+        the ordinary suite and are skipped inside a scenario tree. That
+        is sound only because *every* scenario skips them, B included,
+        which is what makes the skip-baseline check see no change. If
+        some other test ever skipped conditionally on the guard, the
+        baseline would stop meaning what it says.
+        """
+        source = Path(__file__).read_text()
+        # Lines that *are* the decorator, not lines that mention it: this
+        # test's own prose names it, and a plain substring count reads
+        # that as a third use. The same trap caught a workflow check
+        # earlier in this branch.
+        decorated = [line for line in source.splitlines()
+                     if line.strip() == "@NOT_INSIDE_A_SCENARIO"]
+        self.assertEqual(len(decorated), 2,
+                         "only the two advanced-base classes may skip inside "
+                         "a scenario tree")
+
+        # No *other* skip may depend on where the tests are running.
+        # A condition that is the same in a checkout and in a scenario
+        # tree is harmless — _DashboardTest skips when Node is absent,
+        # which is a property of the machine, and CI pins Node so it is
+        # false on both sides. A condition that reads the guard is not
+        # harmless, because it is false in one tree and true in the
+        # other.
+        import ast
+
+        offenders = []
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for decorator in node.decorator_list:
+                text = ast.get_source_segment(source, decorator) or ""
+                names_the_guard = ("RECURSION_GUARD" in text
+                                   or "INSIDE_A_SCENARIO" in text)
+                if names_the_guard and text != "NOT_INSIDE_A_SCENARIO":
+                    offenders.append(f"{node.name}: @{text}")
+        self.assertEqual(
+            offenders, [],
+            "a skip conditional on the guard, other than "
+            f"NOT_INSIDE_A_SCENARIO, moves a scenario's skip count off "
+            f"the baseline: {offenders}")
+
+    def test_the_advanced_base_sweep_covers_every_scenario(self):
+        cases = {name for name in dir(TestEveryScenarioHoldsOnAnAdvancedBase)
+                 if name.startswith("test_scenario_")}
+        self.assertEqual(len(cases),
+                         len(fc.SCENARIOS) * len(ADVANCED_BASES))
+        for key in fc.SCENARIOS:
+            with self.subTest(scenario=key):
+                self.assertTrue(any(f"_{key}_on_" in name for name in cases))
 
 
 class TestTheRunnerCannotRecurse(unittest.TestCase):
@@ -976,7 +1594,7 @@ class TestNoSyntheticArtifactIsCommitted(unittest.TestCase):
         scenarios caught it, which is the whole argument for the
         exercise.)
         """
-        checkout = sr.source_checkout(ROOT)
+        checkout = CHECKOUT
         for relative in ("data/outputs/releases.json",
                          "data/outputs/latest.json",
                          "data/outputs/published/dmi_timeseries.json",
@@ -988,14 +1606,14 @@ class TestNoSyntheticArtifactIsCommitted(unittest.TestCase):
                     self.assertNotIn(marker, text)
 
     def test_no_marker_file_is_tracked(self):
-        checkout = sr.source_checkout(ROOT)
+        checkout = CHECKOUT
         result = subprocess.run(["git", "ls-files", sr.MARKER_NAME],
                                 cwd=checkout, capture_output=True, text=True)
         self.assertEqual(result.stdout.strip(), "")
 
     def test_the_marker_is_ignored(self):
         self.assertIn(sr.MARKER_NAME,
-                      (sr.source_checkout(ROOT) / ".gitignore").read_text())
+                      (CHECKOUT / ".gitignore").read_text())
 
 
 class TestTheRunnerIsOfflineAndDeterministic(unittest.TestCase):
