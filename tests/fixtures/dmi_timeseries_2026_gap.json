@@ -1,0 +1,215 @@
+{
+  "series_id": "DMI_NATIONAL_QUINTILE",
+  "start_period": "2026-06",
+  "end_period": "2026-11",
+  "geography": "US",
+  "grouping": "quintile",
+  "observations_count": 25,
+  "observations": [
+    {
+      "period": "2026-06",
+      "group_id": "Q1",
+      "dmi": 7.618738948106381,
+      "inflation": 3.4187389481063812,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q2",
+      "dmi": 7.718077823316301,
+      "inflation": 3.5180778233163013,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q3",
+      "dmi": 7.793742264030375,
+      "inflation": 3.593742264030375,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q4",
+      "dmi": 7.83664036203053,
+      "inflation": 3.63664036203053,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q5",
+      "dmi": 7.821114334337539,
+      "inflation": 3.6211143343375385,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q1",
+      "dmi": 7.37223863154078,
+      "inflation": 3.2722386315407803,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q2",
+      "dmi": 7.4526560644019595,
+      "inflation": 3.35265606440196,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q3",
+      "dmi": 7.516957462855907,
+      "inflation": 3.4169574628559074,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q4",
+      "dmi": 7.552376716747651,
+      "inflation": 3.4523767167476516,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q5",
+      "dmi": 7.542015828238842,
+      "inflation": 3.4420158282388424,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q1",
+      "dmi": 7.315643530952072,
+      "inflation": 3.2156435309520726,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q2",
+      "dmi": 7.394220040487183,
+      "inflation": 3.2942200404871835,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q3",
+      "dmi": 7.478042628539956,
+      "inflation": 3.3780426285399567,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q4",
+      "dmi": 7.511155962964462,
+      "inflation": 3.4111559629644628,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q5",
+      "dmi": 7.539984086018466,
+      "inflation": 3.439984086018466,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q1",
+      "dmi": 7.626129838737824,
+      "inflation": 3.4261298387378236,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q2",
+      "dmi": 7.736390968370906,
+      "inflation": 3.536390968370906,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q3",
+      "dmi": 7.861946038819308,
+      "inflation": 3.661946038819308,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q4",
+      "dmi": 7.906075798809905,
+      "inflation": 3.7060757988099047,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q5",
+      "dmi": 7.958948294211506,
+      "inflation": 3.758948294211506,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q1",
+      "dmi": 7.561448022029223,
+      "inflation": 3.5614480220292233,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q2",
+      "dmi": 7.616880756522978,
+      "inflation": 3.6168807565229777,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q3",
+      "dmi": 7.676127297867526,
+      "inflation": 3.6761272978675263,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q4",
+      "dmi": 7.708234930830145,
+      "inflation": 3.7082349308301454,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q5",
+      "dmi": 7.7405936645069415,
+      "inflation": 3.7405936645069415,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    }
+  ],
+  "metadata": {
+    "created_at": "2025-12-17T14:22:09.959362Z",
+    "source": "BLS CPI-U + BLS CPS + BLS CE",
+    "methodology": "DMI v0.1.8 with vintage-appropriate CE weights"
+  }
+}

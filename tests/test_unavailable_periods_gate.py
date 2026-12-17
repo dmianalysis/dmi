@@ -179,10 +179,49 @@ class TestRegistry(unittest.TestCase):
                                        "scripts/compute_dmi.py",
                                        "scripts/finalize_release.py",
                                        # Reads it from main through the API; never writes.
-                                       "scripts/monthly_release_watchdog.py"})
+                                       "scripts/monthly_release_watchdog.py",
+                                       # Publishes a read-only byte copy at
+                                       # /registry/unavailable_periods.json; copies
+                                       # out of the reviewed file, never into it.
+                                       "scripts/prepare_deployment.py"})
         for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
             with self.subTest(workflow=workflow.name):
                 self.assertNotIn("unavailable_periods", workflow.read_text())
+
+    def test_the_publisher_only_reads_the_registry(self):
+        """The deployment builder publishes a copy; it never writes the source.
+
+        scripts/prepare_deployment.py stages the reviewed registry at a
+        read-only URL. That makes it the one module outside the gate that
+        names the file, so it gets its own check: the registry is reached
+        through the staging copy helper, and the module never opens the
+        reviewed path for writing or routes a different registry path to it.
+        """
+        from scripts.prepare_deployment import (
+            PUBLISHED_REGISTRY_SOURCE,
+            PUBLISHED_REGISTRY_URL,
+            StageError,
+            _url_to_source,
+        )
+        self.assertEqual(PUBLISHED_REGISTRY_SOURCE,
+                         REGISTRY_RELATIVE_PATH.as_posix())
+        self.assertEqual(PUBLISHED_REGISTRY_URL,
+                         "/" + REGISTRY_RELATIVE_PATH.as_posix())
+
+        source = Path("scripts/prepare_deployment.py").read_text()
+        for forbidden in ('open(PUBLISHED_REGISTRY_SOURCE', '"w"', "'w'"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+        # Only the one approved path resolves; no sibling is reachable.
+        self.assertEqual(_url_to_source(PUBLISHED_REGISTRY_URL, ROOT),
+                         ROOT / REGISTRY_RELATIVE_PATH)
+        for url in ("/registry/", "/registry/secrets.json",
+                    "/registry/unavailable_periods.json.bak",
+                    "/registry/../web/health.json"):
+            with self.subTest(url=url):
+                with self.assertRaises(StageError):
+                    _url_to_source(url, ROOT)
 
 
 # -- The gap rule ------------------------------------------------------------
@@ -284,7 +323,11 @@ class _November2026Tree:
         self._stack = contextlib.ExitStack()
         self.tree = self._stack.enter_context(_RealTree())
         root = self.tree.root
-        shutil.copytree(ROOT / "registry", root / "registry")
+        # registry/ holds the series catalog the acquisition step reads as
+        # well as the unavailable-periods file. _RealTree has already copied
+        # the latter (it is in the deployment closure staged by step 7), so
+        # merge rather than create; these tests then mutate or remove it.
+        shutil.copytree(ROOT / "registry", root / "registry", dirs_exist_ok=True)
         shutil.copytree(ROOT / "data" / "curated", root / "data" / "curated")
         for name, fixture in (("releases.json", FROZEN_3_0_0_RELEASES),
                               ("latest.json", FROZEN_3_0_0_LATEST)):

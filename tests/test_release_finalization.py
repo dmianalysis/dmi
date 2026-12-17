@@ -114,6 +114,17 @@ class _RealTree:
             self.root / "web" / "dashboard" / ".htaccess",
         )
         shutil.copytree(REPO_ROOT / "schemas", self.root / "schemas")
+        # The reviewed unavailable-periods registry is part of the
+        # deployment closure (it is published read-only at
+        # /registry/unavailable_periods.json so the dashboard can label a
+        # calendar gap with its approved reason), and step 7 stages the
+        # closure. A tree without it fails staging for a reason unrelated
+        # to what is under test.
+        (self.root / "registry").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(
+            REPO_ROOT / "registry" / "unavailable_periods.json",
+            self.root / "registry" / "unavailable_periods.json",
+        )
 
     def __enter__(self):
         self._cwd = os.getcwd()

@@ -115,6 +115,98 @@
             margin: 0 0.5rem;
         }
 
+        .freshness-detail {
+            margin-top: 0.5rem;
+            font-size: 0.85rem;
+            line-height: 1.5;
+            color: inherit;
+        }
+
+        .freshness-detail:empty {
+            display: none;
+        }
+
+        /* Which quintile a panel's cards are about. */
+        .panel-note {
+            margin: -0.4rem 0 1rem;
+            font-size: 0.88rem;
+            line-height: 1.55;
+            color: #475569;
+        }
+
+        /* Missing-calendar-month notes beneath the time-series chart. */
+        .gap-notes {
+            margin-top: 1.25rem;
+            padding: 0.9rem 1.1rem;
+            background: #f8f9fa;
+            border-left: 4px solid #94a3b8;
+            border-radius: 4px;
+            font-size: 0.88rem;
+            line-height: 1.55;
+            color: #475569;
+        }
+
+        .gap-notes-title {
+            margin: 0 0 0.4rem;
+            font-size: 0.95rem;
+            color: #334155;
+        }
+
+        .gap-notes-intro {
+            margin: 0 0 0.6rem;
+        }
+
+        .gap-list {
+            margin: 0;
+            padding-left: 1.1rem;
+        }
+
+        .gap-list li {
+            margin-bottom: 0.5rem;
+        }
+
+        .gap-list li:last-child {
+            margin-bottom: 0;
+        }
+
+        .gap-period {
+            font-weight: 700;
+            color: #1e293b;
+        }
+
+        .gap-status {
+            display: inline-block;
+            margin-left: 0.4rem;
+            padding: 0.05rem 0.45rem;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            vertical-align: middle;
+        }
+
+        .gap-status.approved_unavailable {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .gap-status.published_not_in_series {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+
+        .gap-status.unclassified,
+        .gap-status.status_unknown {
+            background: #e2e8f0;
+            color: #334155;
+        }
+
+        .gap-sources {
+            margin: 0.2rem 0 0;
+            font-size: 0.82rem;
+        }
+
         /* Top Contributors Section */
         .contributors-section {
             background: white;
@@ -337,8 +429,9 @@
             </span>
             <span class="separator">•</span>
             <span class="freshness-item">
-                <span class="freshness-status" id="freshness-status">✅ Current</span>
+                <span class="freshness-status" id="freshness-status">Loading...</span>
             </span>
+            <div class="freshness-detail" id="freshness-detail"></div>
         </div>
 
         <div class="grid" id="summary-cards">
@@ -382,22 +475,30 @@
 
         <!-- Historical Context Panel -->
         <div class="chart-container" id="historical-context" style="display:none;">
-            <h2 class="chart-title">📊 Historical Context</h2>
+            <h2 class="chart-title">📊 Historical Context — Q1, the lowest income fifth</h2>
+            <!-- Every card in this panel compares the Q1 DMI with the Q1
+                 history. The quintile is named in each card title because the
+                 numbers are not comparable across quintiles and the panel sits
+                 below summary cards that are medians across all five. -->
+            <p class="panel-note" id="historical-context-note">Each card below
+                compares the current <strong>Q1</strong> DMI — the lowest income
+                fifth — with the published Q1 history. Other quintiles are shown
+                in the charts below.</p>
             <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
                 <div class="card">
-                    <div class="card-title">Current vs Average</div>
+                    <div class="card-title">Q1 vs Q1 Average</div>
                     <div class="card-value" id="vs-avg">--</div>
-                    <div class="card-detail">2011-2024 mean</div>
+                    <div class="card-detail" id="vs-avg-detail">Historical Q1 mean</div>
                 </div>
                 <div class="card">
-                    <div class="card-title">Percentile Rank</div>
+                    <div class="card-title">Q1 Percentile Rank</div>
                     <div class="card-value" id="percentile">--</div>
-                    <div class="card-detail">Historical position</div>
+                    <div class="card-detail" id="percentile-detail">Position in the Q1 history</div>
                 </div>
                 <div class="card">
-                    <div class="card-title">Trend (3mo)</div>
+                    <div class="card-title">Q1 Trend (3mo)</div>
                     <div class="card-value" id="trend">--</div>
-                    <div class="card-detail">Direction</div>
+                    <div class="card-detail" id="trend-detail">Direction</div>
                 </div>
             </div>
         </div>
@@ -406,6 +507,24 @@
         <div class="chart-container" id="timeseries-container" style="display:none;">
             <h2 class="chart-title" id="timeseries-title">DMI Over Time</h2>
             <canvas id="dmi-timeseries" style="max-height: 400px;"></canvas>
+            <!-- Missing calendar months, named in text so they are readable
+                 without hovering over the chart. -->
+            <div class="gap-notes" id="timeseries-gaps" hidden>
+                <h3 class="gap-notes-title" id="timeseries-gaps-title">Months missing from the historical series</h3>
+                <p class="gap-notes-intro">The horizontal axis is a continuous
+                    monthly calendar. A month with no observation in this series
+                    leaves a visible break in each line; it is never drawn as zero
+                    and is never interpolated. A single month's reading between two
+                    absent months is marked with a dot, so it stays visible where
+                    there is no line to either side of it.</p>
+                <p class="gap-notes-intro">A month listed here is absent from this
+                    time series. That on its own is not evidence that no DMI release
+                    was published for it: each month below carries only the status
+                    the reviewed availability registry and the published release
+                    manifest support, and says so when a status could not be
+                    verified.</p>
+                <ul class="gap-list" id="timeseries-gaps-list"></ul>
+            </div>
         </div>
 
         <div class="chart-container">
@@ -499,48 +618,983 @@
             'CPI_OTHER': 'Other Goods & Services'
         };
 
+        // ===== DMI-DASHBOARD-LOGIC-START =====
+        // Pure, DOM-free calendar and availability logic.
+        //
+        // Everything between these two sentinels is a self-contained
+        // function library: no DOM, no fetch, no Date.now(), no globals
+        // beyond the names defined here. tests/test_dashboard_calendar.py
+        // extracts this block verbatim and runs it under Node against
+        // frozen fixtures, so what the tests assert is what the page runs.
+        // Anything that touches the document belongs below the end
+        // sentinel.
+        //
+        // Three rules hold throughout:
+        //   1. A calendar month with no observation is `null`, never 0,
+        //      and is never interpolated, extrapolated or carried forward.
+        //   2. The reason a month is missing comes from
+        //      registry/unavailable_periods.json or from the published
+        //      release manifest. It is never inferred from the absence
+        //      itself.
+        //   3. When availability metadata cannot be read, the result says
+        //      so. It never falls back to "current" or to "approved".
+
+        const DMI_MONTH_NAMES = ['January', 'February', 'March', 'April', 'May',
+            'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+        const DMI_PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+        //: The quintile the Historical Context panel compares. Q1 is the
+        //: lowest income fifth; the panel's cards name it explicitly.
+        const DMI_PRIMARY_GROUP = 'Q1';
+
+        const DMI_TREND_UNAVAILABLE =
+            'Not available — insufficient consecutive monthly data';
+
+        function dmiIsPeriod(value) {
+            return typeof value === 'string' && DMI_PERIOD_RE.test(value);
+        }
+
+        // Calendar arithmetic is done on the period string, never on a
+        // Date: Date subtraction depends on the viewer's time zone, which
+        // can shift month adjacency by a day at either boundary.
+        function dmiMonthIndex(period) {
+            if (!dmiIsPeriod(period)) return null;
+            const parts = period.split('-');
+            return parseInt(parts[0], 10) * 12 + parseInt(parts[1], 10) - 1;
+        }
+
+        function dmiPeriodId(index) {
+            const year = Math.floor(index / 12);
+            const month = (index % 12) + 1;
+            return String(year).padStart(4, '0') + '-' + String(month).padStart(2, '0');
+        }
+
+        function dmiFormatPeriod(period) {
+            if (!dmiIsPeriod(period)) return String(period);
+            const parts = period.split('-');
+            return DMI_MONTH_NAMES[parseInt(parts[1], 10) - 1] + ' ' + parts[0];
+        }
+
+        function dmiFormatPeriodList(periods) {
+            const labels = (periods || []).map(dmiFormatPeriod);
+            if (labels.length === 0) return '';
+            if (labels.length === 1) return labels[0];
+            return labels.slice(0, -1).join(', ') + ' and ' + labels[labels.length - 1];
+        }
+
+        /** Every calendar month from start to end inclusive. */
+        function dmiCalendarRange(startPeriod, endPeriod) {
+            const first = dmiMonthIndex(startPeriod);
+            const last = dmiMonthIndex(endPeriod);
+            if (first === null || last === null || last < first) return [];
+            const out = [];
+            for (let i = first; i <= last; i++) out.push(dmiPeriodId(i));
+            return out;
+        }
+
+        function dmiObservedPeriods(timeseries) {
+            const observations = (timeseries && timeseries.observations) || [];
+            const seen = Object.create(null);
+            for (const obs of observations) {
+                if (obs && dmiIsPeriod(obs.period)) seen[obs.period] = true;
+            }
+            return Object.keys(seen).sort();
+        }
+
+        /**
+         * Chart.js labels and datasets on a complete monthly calendar.
+         *
+         * The axis is the full calendar from start_period to end_period,
+         * so the distance between two points on screen is the real number
+         * of months between them. A month with no observation gets `null`,
+         * and `spanGaps: false` stops Chart.js bridging it.
+         */
+        function dmiBuildChartSeries(timeseries, quintiles) {
+            const groups = quintiles || ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'];
+            const observed = dmiObservedPeriods(timeseries);
+            let startPeriod = timeseries && timeseries.start_period;
+            let endPeriod = timeseries && timeseries.end_period;
+            if (!dmiIsPeriod(startPeriod)) startPeriod = observed[0];
+            if (!dmiIsPeriod(endPeriod)) endPeriod = observed[observed.length - 1];
+            // An observation outside the declared span widens the axis
+            // rather than being dropped from the chart.
+            if (observed.length > 0) {
+                if (dmiMonthIndex(observed[0]) < dmiMonthIndex(startPeriod)) {
+                    startPeriod = observed[0];
+                }
+                const newest = observed[observed.length - 1];
+                if (dmiMonthIndex(newest) > dmiMonthIndex(endPeriod)) {
+                    endPeriod = newest;
+                }
+            }
+
+            const labels = dmiCalendarRange(startPeriod, endPeriod);
+            const values = Object.create(null);
+            for (const group of groups) values[group] = Object.create(null);
+            for (const obs of (timeseries && timeseries.observations) || []) {
+                if (!obs || !dmiIsPeriod(obs.period)) continue;
+                if (!(obs.group_id in values)) continue;
+                if (typeof obs.dmi !== 'number' || !isFinite(obs.dmi)) continue;
+                values[obs.group_id][obs.period] = obs.dmi;
+            }
+
+            const datasets = groups.map(function (group) {
+                return {
+                    label: group,
+                    data: labels.map(function (period) {
+                        const value = values[group][period];
+                        return value === undefined ? null : value;
+                    }),
+                    spanGaps: false
+                };
+            });
+
+            const observedSet = Object.create(null);
+            for (const period of observed) observedSet[period] = true;
+
+            return {
+                labels: labels,
+                datasets: datasets,
+                startPeriod: startPeriod,
+                endPeriod: endPeriod,
+                observedPeriods: observed,
+                missingPeriods: labels.filter(function (p) {
+                    return !(p in observedSet);
+                })
+            };
+        }
+
+        // The registry contract, mirroring scripts/unavailable_periods.py.
+        //
+        // An entry is a reviewed human decision. The Python gate in
+        // scripts.unavailable_periods.check_registry decides whether one may
+        // exist at all; this is the same contract, applied again at display
+        // time, so the page can never present as a reviewed exception an
+        // entry that the gate would have rejected. A weaker check here would
+        // mean a hand-edited or truncated published copy could show a month
+        // as approved on the strength of two fields.
+        //
+        // tests/test_dashboard_calendar.py asserts these constants equal the
+        // Python module's, so the two cannot drift apart silently.
+        const DMI_REGISTRY_MIN_REASON = 20;
+        const DMI_REGISTRY_MIN_DETAIL = 40;
+        const DMI_REGISTRY_ENTRY_FIELDS = ['approved_in', 'detail', 'reason',
+            'release_id', 'sources'];
+        const DMI_REGISTRY_SOURCE_FIELDS = ['title', 'url'];
+        const DMI_REGISTRY_TOP_FIELDS = ['description', 'periods'];
+        const DMI_REGISTRY_PLACEHOLDERS = ['todo', 'tbd', 'fixme', 'unknown',
+            'placeholder', 'n/a', 'job failed', 'run failed', 'workflow failed',
+            'to be determined'];
+        const DMI_REVIEW_RE = /^[\w.-]+\/[\w.-]+#\d+$/;
+        const DMI_HTTPS_RE = /^https:\/\/\S+$/;
+        const DMI_WORD_CHAR_RE = /[A-Za-z0-9_]/;
+
+        /** The validation contract, for the cross-language drift test. */
+        function dmiRegistryContract() {
+            return {
+                minReason: DMI_REGISTRY_MIN_REASON,
+                minDetail: DMI_REGISTRY_MIN_DETAIL,
+                entryFields: DMI_REGISTRY_ENTRY_FIELDS.slice(),
+                sourceFields: DMI_REGISTRY_SOURCE_FIELDS.slice(),
+                topFields: DMI_REGISTRY_TOP_FIELDS.slice(),
+                placeholders: DMI_REGISTRY_PLACEHOLDERS.slice()
+            };
+        }
+
+        // Whole-word placeholder search, matching the Python gate's
+        // (?<!\w)phrase(?!\w). Written without lookbehind, which older
+        // browsers do not support; a regex that silently fails to compile
+        // would disable the check entirely.
+        function dmiReadsAsPlaceholder(value) {
+            const lowered = String(value).toLowerCase();
+            for (const phrase of DMI_REGISTRY_PLACEHOLDERS) {
+                let from = 0;
+                for (;;) {
+                    const at = lowered.indexOf(phrase, from);
+                    if (at < 0) break;
+                    const before = at === 0 ? '' : lowered.charAt(at - 1);
+                    const after = lowered.charAt(at + phrase.length);
+                    if (!DMI_WORD_CHAR_RE.test(before)
+                            && !DMI_WORD_CHAR_RE.test(after)) {
+                        return true;
+                    }
+                    from = at + 1;
+                }
+            }
+            return false;
+        }
+
+        /** A substantive explanation: long enough, and not a placeholder. */
+        function dmiIsSubstantiveText(value, minimum) {
+            if (typeof value !== 'string') return false;
+            if (value.trim().length < minimum) return false;
+            return !dmiReadsAsPlaceholder(value);
+        }
+
+        function dmiFieldNames(value) {
+            return Object.keys(value).sort();
+        }
+
+        function dmiSameFields(value, expected) {
+            const actual = dmiFieldNames(value);
+            if (actual.length !== expected.length) return false;
+            return actual.every(function (name, i) { return name === expected[i]; });
+        }
+
+        /**
+         * Point radii that keep an isolated observation visible.
+         *
+         * A line chart draws an observation in two ways: as an endpoint of
+         * the segments on either side of it, and as a point marker. The
+         * series are dense — 191 months — so markers are off
+         * (`pointRadius: 0`) to keep continuous lines uncluttered, and
+         * `spanGaps: false` stops a line crossing a month with no
+         * observation.
+         *
+         * Together those two settings erase an observation whose
+         * neighbouring months are both absent: there is no segment to
+         * either side to draw, and no marker. November 2026, after a null
+         * October 2026 and at the end of the axis, was rendered as nothing
+         * at all.
+         *
+         * So a point is given a visible radius exactly when it has a value
+         * and neither neighbouring month does. The first and last
+         * positions count the space off the end of the axis as absent, so
+         * an isolated endpoint is marked too. Every other point keeps
+         * radius 0 and the continuous series look as they did.
+         *
+         * Returns one radius per data point, in order, so Chart.js is
+         * given an array rather than a callback: a callback is a scriptable
+         * option evaluated inside the chart, which the tests could not run.
+         */
+        function dmiIsolatedPointRadii(data, radius) {
+            const series = data || [];
+            const size = typeof radius === 'number' && isFinite(radius) ? radius : 3;
+            const present = series.map(function (value) {
+                return typeof value === 'number' && isFinite(value);
+            });
+            return series.map(function (value, index) {
+                if (!present[index]) return 0;
+                const hasPrevious = index > 0 && present[index - 1];
+                const hasNext = index < series.length - 1 && present[index + 1];
+                return (hasPrevious || hasNext) ? 0 : size;
+            });
+        }
+
+        /**
+         * Read the unavailable-periods registry defensively.
+         *
+         * Returns {status, byPeriod}. status is 'ok' only for a document
+         * that parses and whose every entry satisfies the same substantive
+         * requirements the Python gate enforces: a well-formed period, a
+         * reason and a detail that are long enough and read as explanations
+         * rather than placeholders, an approving pull request named as
+         * owner/repo#N, at least one https source with a title, exactly the
+         * expected field names, and no duplicate month. Anything else is
+         * 'invalid' and yields no approved periods at all, so a damaged or
+         * half-written registry can never be read as approval.
+         *
+         * Rejection is all-or-nothing by design: a document with one bad
+         * entry is not trustworthy for its other entries either, and
+         * dropping only the bad entry would silently reclassify its month
+         * as "not approved" — a claim the document does not support.
+         */
+        function dmiParseRegistry(doc) {
+            const empty = { status: 'invalid', byPeriod: Object.create(null) };
+            if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return empty;
+            if (!Array.isArray(doc.periods)) return empty;
+            for (const name of dmiFieldNames(doc)) {
+                if (DMI_REGISTRY_TOP_FIELDS.indexOf(name) === -1) return empty;
+            }
+            const byPeriod = Object.create(null);
+            for (const entry of doc.periods) {
+                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+                    return empty;
+                }
+                if (!dmiSameFields(entry, DMI_REGISTRY_ENTRY_FIELDS)) return empty;
+                if (!dmiIsPeriod(entry.release_id)) return empty;
+                if (!dmiIsSubstantiveText(entry.reason, DMI_REGISTRY_MIN_REASON)) {
+                    return empty;
+                }
+                if (!dmiIsSubstantiveText(entry.detail, DMI_REGISTRY_MIN_DETAIL)) {
+                    return empty;
+                }
+                if (typeof entry.approved_in !== 'string'
+                        || !DMI_REVIEW_RE.test(entry.approved_in)) {
+                    return empty;
+                }
+                if (!Array.isArray(entry.sources) || entry.sources.length === 0) {
+                    return empty;
+                }
+                for (const source of entry.sources) {
+                    if (!source || typeof source !== 'object' || Array.isArray(source)) {
+                        return empty;
+                    }
+                    if (!dmiSameFields(source, DMI_REGISTRY_SOURCE_FIELDS)) return empty;
+                    if (typeof source.title !== 'string' || source.title.trim().length === 0) {
+                        return empty;
+                    }
+                    if (typeof source.url !== 'string' || !DMI_HTTPS_RE.test(source.url)) {
+                        return empty;
+                    }
+                }
+                if (entry.release_id in byPeriod) return empty;
+                byPeriod[entry.release_id] = {
+                    period: entry.release_id,
+                    reason: entry.reason.trim(),
+                    detail: entry.detail.trim(),
+                    approvedIn: entry.approved_in,
+                    sources: entry.sources.map(function (s) {
+                        return { title: s.title, url: s.url };
+                    })
+                };
+            }
+            return { status: 'ok', byPeriod: byPeriod };
+        }
+
+        /**
+         * Read the published release manifest defensively.
+         *
+         * Returns {status, ids}. The manifest is the only authority on
+         * whether a release was published for a month, so its validity is
+         * tracked separately from the registry's: status is 'ok' only for a
+         * document that parses, carries a non-empty `releases` list and
+         * gives every release a well-formed, unique id. Anything else is
+         * 'invalid', which means publication status is unverifiable — never
+         * that nothing was published.
+         *
+         * An empty list is 'invalid' on purpose. A manifest naming no
+         * release at all cannot establish that any particular month went
+         * unpublished, and treating it as authoritative would label every
+         * gap in the series as never-published.
+         */
+        function dmiParseReleases(doc) {
+            const empty = { status: 'invalid', ids: [] };
+            if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return empty;
+            if (!Array.isArray(doc.releases) || doc.releases.length === 0) return empty;
+            const seen = Object.create(null);
+            const ids = [];
+            for (const release of doc.releases) {
+                if (!release || typeof release !== 'object' || Array.isArray(release)) {
+                    return empty;
+                }
+                if (!dmiIsPeriod(release.release_id)) return empty;
+                if (release.release_id in seen) return empty;
+                seen[release.release_id] = true;
+                ids.push(release.release_id);
+            }
+            return { status: 'ok', ids: ids.sort() };
+        }
+
+        /**
+         * Classify every calendar month absent from the time series.
+         *
+         * Two independent authorities are consulted, and each carries its
+         * own validity status:
+         *
+         *   registry  registry/unavailable_periods.json, the reviewed list
+         *             of months for which no DMI is published and why.
+         *   releases  data/outputs/releases.json, the published release
+         *             manifest, the only evidence of what was published.
+         *
+         * Each gap lands in exactly one bucket:
+         *   approved_unavailable    - a valid reviewed registry entry
+         *                             exists. Verifiable from the registry
+         *                             alone, so it survives a manifest
+         *                             failure.
+         *   published_not_in_series - the manifest is valid and names a
+         *                             release for the month, but its
+         *                             observations are not in the public
+         *                             series. A dataset defect, not an
+         *                             economic exception. Verifiable from
+         *                             the manifest alone, so it survives a
+         *                             registry failure.
+         *   unclassified            - both authorities are valid, and
+         *                             neither supports anything: no
+         *                             release was published and no
+         *                             reviewed entry exists. Reported as
+         *                             exactly that; no reason invented.
+         *   status_unknown          - an authority could not be read, so
+         *                             the month's status cannot be
+         *                             established. The month is reported
+         *                             as absent from the series and
+         *                             nothing further is claimed.
+         *
+         * The distinction status_unknown protects is the one that matters
+         * most here: a month absent from this time series is not thereby a
+         * month for which no release was published. A missing, malformed
+         * or unreachable manifest is evidence of nothing, and must never be
+         * read as evidence that a release was never published.
+         */
+        function dmiClassifyGaps(options) {
+            const opts = options || {};
+            const parsed = opts.registryStatus === 'unavailable'
+                ? { status: 'unavailable', byPeriod: Object.create(null) }
+                : dmiParseRegistry(opts.registry);
+            // A caller that supplies no manifest status gets the
+            // conservative one. Publication status is never assumed.
+            const releases = opts.releasesStatus === 'unavailable'
+                ? { status: 'unavailable', ids: [] }
+                : dmiParseReleases(opts.releases);
+            const releaseIds = Object.create(null);
+            for (const rid of releases.ids) releaseIds[rid] = true;
+            const publicationKnown = releases.status === 'ok';
+            const approvalKnown = parsed.status === 'ok';
+            const series = dmiBuildChartSeries(opts.timeseries, opts.quintiles);
+
+            const entries = series.missingPeriods.map(function (period) {
+                const base = {
+                    period: period,
+                    label: dmiFormatPeriod(period),
+                    publicationVerified: publicationKnown,
+                    approvalVerified: approvalKnown,
+                    unverified: (approvalKnown ? [] : ['registry'])
+                        .concat(publicationKnown ? [] : ['releases'])
+                };
+                if (period in parsed.byPeriod) {
+                    const approved = parsed.byPeriod[period];
+                    // Established by the registry on its own.
+                    return Object.assign(base, {
+                        status: 'approved_unavailable',
+                        headline: 'No DMI published — reviewed exception',
+                        detail: approved.reason,
+                        fullDetail: approved.detail,
+                        approvedIn: approved.approvedIn,
+                        sources: approved.sources,
+                        approvalVerified: true,
+                        unverified: publicationKnown ? [] : ['releases']
+                    });
+                }
+                if (publicationKnown && (period in releaseIds)) {
+                    // Established by the manifest on its own.
+                    return Object.assign(base, {
+                        status: 'published_not_in_series',
+                        headline: 'Release published, but absent from this series',
+                        detail: 'A DMI release was published for this month, so '
+                            + 'this is a gap in the historical dataset rather than '
+                            + 'an unavailable reference period. It is under review '
+                            + 'and is not estimated here.',
+                        sources: [],
+                        publicationVerified: true,
+                        unverified: approvalKnown ? [] : ['registry']
+                    });
+                }
+                if (!publicationKnown) {
+                    // The manifest could not be read. Whether a release was
+                    // published for this month is simply not known, and the
+                    // absence from the series is not evidence either way.
+                    return Object.assign(base, {
+                        status: 'status_unknown',
+                        headline: 'Absent from this series — status could not be verified',
+                        detail: 'This month has no observation in the published time '
+                            + 'series. The release manifest could not be read, so '
+                            + 'whether a DMI release was published for this month '
+                            + 'could not be verified here'
+                            + (approvalKnown ? '' : ', and neither could the reviewed '
+                                + 'availability registry')
+                            + '. No reason is asserted for the absence, and no '
+                            + 'reviewed exception is being shown for it.',
+                        sources: []
+                    });
+                }
+                if (!approvalKnown) {
+                    // The manifest is readable and names no release for this
+                    // month, which is verifiable. Whether the month is a
+                    // reviewed exception is not.
+                    return Object.assign(base, {
+                        status: 'status_unknown',
+                        headline: 'No DMI published — status could not be verified',
+                        detail: 'No DMI release was published for this month. The '
+                            + 'reviewed availability registry could not be read, so '
+                            + 'whether this month is an approved exception could not '
+                            + 'be verified here, and none is being shown for it.',
+                        sources: []
+                    });
+                }
+                return Object.assign(base, {
+                    status: 'unclassified',
+                    headline: 'No DMI published — not yet classified',
+                    detail: 'This month has no published DMI observation, no '
+                        + 'reviewed unavailability entry and no published release. '
+                        + 'No reason is asserted for it here.',
+                    sources: []
+                });
+            });
+
+            return {
+                registryStatus: parsed.status,
+                releasesStatus: releases.status,
+                missingPeriods: series.missingPeriods,
+                entries: entries
+            };
+        }
+
+        /**
+         * The displayed three-month trend, or an explicit refusal.
+         *
+         * Requires four Q1 observations on four consecutive calendar
+         * months ending at referencePeriod. The arithmetic and the
+         * +/-0.1 thresholds are unchanged from the original; what is new
+         * is that the window must be real. A gap anywhere in it yields
+         * `available: false`, never a value computed from an older
+         * observation standing in for a missing month.
+         */
+        function dmiThreeMonthTrend(q1Observations, referencePeriod) {
+            const refIndex = dmiMonthIndex(referencePeriod);
+            if (refIndex === null) {
+                return {
+                    available: false,
+                    label: DMI_TREND_UNAVAILABLE,
+                    reason: 'No reference period was supplied.',
+                    requiredPeriods: [],
+                    missingPeriods: []
+                };
+            }
+            const required = [refIndex - 3, refIndex - 2, refIndex - 1, refIndex]
+                .map(dmiPeriodId);
+
+            const byPeriod = Object.create(null);
+            for (const obs of q1Observations || []) {
+                if (!obs || !dmiIsPeriod(obs.period)) continue;
+                if (typeof obs.dmi !== 'number' || !isFinite(obs.dmi)) continue;
+                byPeriod[obs.period] = obs.dmi;
+            }
+            const missing = required.filter(function (p) { return !(p in byPeriod); });
+            if (missing.length > 0) {
+                return {
+                    available: false,
+                    label: DMI_TREND_UNAVAILABLE,
+                    // The inputs are the published time series and nothing
+                    // else, so the refusal says only what the series shows:
+                    // the required observation is not in it. Whether a DMI
+                    // release was published for that month is a separate
+                    // question, settled by the release manifest, and the
+                    // series alone cannot answer it — January 2026 is a
+                    // published release whose observations are absent here.
+                    reason: 'A three-month trend needs DMI for four consecutive '
+                        + 'months ending ' + dmiFormatPeriod(referencePeriod)
+                        + '. The published time series carries no observation for '
+                        + dmiFormatPeriodList(missing)
+                        + ', so no trend is shown. Whether a DMI release was '
+                        + 'published for '
+                        + (missing.length > 1 ? 'those months' : 'that month')
+                        + ' is not established here. This is not a reading of '
+                        + 'zero change and not a stable trend.',
+                    requiredPeriods: required,
+                    missingPeriods: missing
+                };
+            }
+
+            const v = required.map(function (p) { return byPeriod[p]; });
+            const oldAvg = (v[0] + v[1]) / 2;
+            const newAvg = (v[2] + v[3]) / 2;
+            const delta = newAvg - oldAvg;
+            const direction = delta < -0.1 ? 'decreasing'
+                : delta > 0.1 ? 'increasing' : 'stable';
+            const label = delta < -0.1 ? '↓ Decreasing'
+                : delta > 0.1 ? '↑ Increasing' : '→ Stable';
+            return {
+                available: true,
+                delta: delta,
+                direction: direction,
+                label: label,
+                color: delta < 0 ? '#10b981' : delta > 0 ? '#ef4444' : '#667eea',
+                requiredPeriods: required,
+                missingPeriods: []
+            };
+        }
+
+        /**
+         * Historical average and percentile over observed data only.
+         *
+         * Missing months are absent from the inputs, not filled; a gap
+         * lowers the observation count and changes nothing else.
+         */
+        function dmiHistoricalStats(q1Observations, currentDMI) {
+            const values = [];
+            for (const obs of q1Observations || []) {
+                if (obs && typeof obs.dmi === 'number' && isFinite(obs.dmi)) {
+                    values.push(obs.dmi);
+                }
+            }
+            if (values.length === 0) {
+                return { available: false, count: 0, reason: 'no_observations' };
+            }
+            if (typeof currentDMI !== 'number' || !isFinite(currentDMI)) {
+                return { available: false, count: values.length,
+                         reason: 'no_current_value' };
+            }
+            let total = 0;
+            for (const value of values) total += value;
+            const average = total / values.length;
+            const sorted = values.slice().sort(function (a, b) { return a - b; });
+            let atOrBelow = 0;
+            for (const value of sorted) {
+                if (value <= currentDMI) atOrBelow++;
+            }
+            return {
+                available: true,
+                count: values.length,
+                average: average,
+                vsAverage: currentDMI - average,
+                percentile: Math.round((atOrBelow / sorted.length) * 100)
+            };
+        }
+
+        /**
+         * The one row for a quintile, found by group_id.
+         *
+         * `dmi_by_group` is a list, and the historical comparisons are
+         * about Q1 — the lowest income fifth — specifically. Reading
+         * `dmi_by_group[0]` assumes the list is ordered Q1 first; nothing
+         * in the schema or the pipeline guarantees that, and a reordered
+         * release would have silently relabelled Q5's level as Q1's
+         * history without changing a single number on the page.
+         *
+         * Absent and duplicated are both refusals. If the group is not
+         * there, or is there more than once, no other quintile stands in
+         * for it: the comparison is withheld and the reason reported.
+         */
+        function dmiSelectGroup(groups, groupId) {
+            const matches = [];
+            for (const row of groups || []) {
+                if (row && typeof row === 'object' && !Array.isArray(row)
+                        && row.group_id === groupId) {
+                    matches.push(row);
+                }
+            }
+            if (matches.length === 1) {
+                return { available: true, groupId: groupId, group: matches[0],
+                         count: 1, reason: 'ok' };
+            }
+            return {
+                available: false,
+                groupId: groupId,
+                group: null,
+                count: matches.length,
+                reason: matches.length === 0 ? 'absent' : 'duplicate'
+            };
+        }
+
+        /**
+         * Everything the Historical Context panel shows, for one quintile.
+         *
+         * Composed here rather than in the rendering code so the whole
+         * computation — group selection, average, percentile and trend —
+         * is one tested unit, and so the panel cannot drift back to
+         * positional access. The result is invariant to the order of
+         * `dmi_by_group`: the group is found by id, and the observations
+         * are filtered by id.
+         */
+        function dmiHistoricalContext(release, timeseries, groupId) {
+            const id = groupId || DMI_PRIMARY_GROUP;
+            const selection = dmiSelectGroup(
+                release && release.dmi_by_group, id);
+            const observations = [];
+            for (const obs of (timeseries && timeseries.observations) || []) {
+                if (obs && obs.group_id === id) observations.push(obs);
+            }
+            const periods = [];
+            for (const obs of observations) {
+                if (dmiIsPeriod(obs.period)) periods.push(obs.period);
+            }
+            periods.sort();
+            const current = selection.available
+                && typeof selection.group.dmi === 'number'
+                && isFinite(selection.group.dmi) ? selection.group.dmi : null;
+            return {
+                groupId: id,
+                groupAvailable: selection.available,
+                groupProblem: selection.reason,
+                groupCount: selection.count,
+                currentDMI: current,
+                observedPeriods: periods,
+                referencePeriod: release && release.reference_period,
+                stats: dmiHistoricalStats(observations, current),
+                trend: dmiThreeMonthTrend(
+                    observations, release && release.reference_period)
+            };
+        }
+
+        /**
+         * Freshness of the published series.
+         *
+         * Separates "which reference period is the latest published one"
+         * from "is monthly publication behind". `todayPeriod` is supplied
+         * by the caller as a YYYY-MM string so the comparison never
+         * depends on the viewer's time zone, and no conclusion is drawn
+         * about whether official source data for a pending month exist:
+         * a month after the latest release is reported as pending, with
+         * its registry status, not as proof of a late run.
+         */
+        function dmiFreshness(options) {
+            const opts = options || {};
+            const latestPeriod = opts.latestPeriod;
+            const parsed = opts.registryStatus === 'unavailable'
+                ? { status: 'unavailable', byPeriod: Object.create(null) }
+                : dmiParseRegistry(opts.registry);
+
+            const base = {
+                latestPeriod: latestPeriod,
+                latestPeriodLabel: dmiIsPeriod(latestPeriod)
+                    ? dmiFormatPeriod(latestPeriod) : null,
+                pendingPeriods: [],
+                documentedPending: [],
+                undocumentedPending: [],
+                documentedUnavailable: [],
+                registryStatus: parsed.status
+            };
+
+            if (!dmiIsPeriod(latestPeriod)) {
+                return Object.assign(base, {
+                    status: 'metadata_unavailable',
+                    statusLabel: 'ℹ️ Status unavailable',
+                    stale: true,
+                    detail: 'The latest published reference period could not be '
+                        + 'read, so neither currency nor an approved exception is '
+                        + 'being asserted.'
+                });
+            }
+
+            // Registry entries at or before the latest published period:
+            // documented months inside the span the dashboard displays.
+            const documentedUnavailable = Object.keys(parsed.byPeriod)
+                .filter(function (p) {
+                    return dmiMonthIndex(p) <= dmiMonthIndex(latestPeriod);
+                }).sort().reverse();
+            base.documentedUnavailable = documentedUnavailable.map(function (p) {
+                return {
+                    period: p,
+                    label: dmiFormatPeriod(p),
+                    reason: parsed.byPeriod[p].reason,
+                    sources: parsed.byPeriod[p].sources
+                };
+            });
+
+            if (parsed.status !== 'ok') {
+                return Object.assign(base, {
+                    status: 'metadata_unavailable',
+                    statusLabel: 'ℹ️ Status unavailable',
+                    stale: true,
+                    detail: 'The reviewed availability registry could not be read. '
+                        + dmiFormatPeriod(latestPeriod) + ' is the latest published '
+                        + 'reference period; whether any later month is an approved '
+                        + 'exception cannot be confirmed here.'
+                });
+            }
+
+            const todayIndex = dmiMonthIndex(opts.todayPeriod);
+            if (todayIndex === null) {
+                return Object.assign(base, {
+                    status: 'metadata_unavailable',
+                    statusLabel: 'ℹ️ Status unavailable',
+                    stale: true,
+                    detail: 'The current calendar month could not be determined, so '
+                        + 'publication currency is not being asserted.'
+                });
+            }
+
+            // Months strictly after the latest release and strictly before
+            // the current calendar month. The current month is excluded:
+            // its reference data are not expected to exist yet.
+            const pending = [];
+            for (let i = dmiMonthIndex(latestPeriod) + 1; i <= todayIndex - 1; i++) {
+                pending.push(dmiPeriodId(i));
+            }
+            const documentedPending = pending.filter(function (p) {
+                return p in parsed.byPeriod;
+            });
+            const undocumentedPending = pending.filter(function (p) {
+                return !(p in parsed.byPeriod);
+            });
+            base.pendingPeriods = pending;
+            base.documentedPending = documentedPending;
+            base.undocumentedPending = undocumentedPending;
+
+            if (pending.length === 0) {
+                return Object.assign(base, {
+                    status: 'current',
+                    statusLabel: '✅ Current',
+                    stale: false,
+                    detail: dmiFormatPeriod(latestPeriod) + ' is the latest '
+                        + 'published reference period.'
+                });
+            }
+            if (undocumentedPending.length === 0) {
+                return Object.assign(base, {
+                    status: 'documented_gap',
+                    statusLabel: '✅ Current',
+                    stale: false,
+                    detail: dmiFormatPeriod(latestPeriod) + ' is the latest '
+                        + 'published reference period. No DMI is published for '
+                        + dmiFormatPeriodList(documentedPending)
+                        + ', a reviewed exception rather than a delayed release.'
+                });
+            }
+            return Object.assign(base, {
+                status: 'awaiting_publication',
+                statusLabel: '⏳ Awaiting publication',
+                stale: true,
+                detail: dmiFormatPeriod(latestPeriod) + ' is the latest published '
+                    + 'reference period. No DMI is published for '
+                    + dmiFormatPeriodList(undocumentedPending)
+                    + ', and no reviewed unavailability entry covers '
+                    + (undocumentedPending.length > 1 ? 'those months' : 'that month')
+                    + '. This is not an approved exception, and no claim is made '
+                    + 'here about whether the official source data exist.'
+            });
+        }
+        // ===== DMI-DASHBOARD-LOGIC-END =====
+
+        // Current calendar month as YYYY-MM.
+        //
+        // Read from the viewer's clock once, here, and converted straight to
+        // a period string. All month adjacency is then string arithmetic in
+        // the logic block, so a viewer east or west of UTC cannot shift the
+        // month boundary by a day and change the reported status.
+        function dmiCurrentPeriod(now) {
+            const d = now || new Date();
+            return String(d.getFullYear()).padStart(4, '0') + '-'
+                + String(d.getMonth() + 1).padStart(2, '0');
+        }
+
+        /**
+         * Fetch the reviewed unavailable-periods registry.
+         *
+         * Returns {status, doc}. A transport failure, a non-OK response or
+         * unparseable body all yield status 'unavailable' with no document,
+         * which the logic block treats as "status could not be read" rather
+         * than as either currency or approval.
+         */
+        async function fetchAvailabilityRegistry() {
+            try {
+                const response = await fetch('./registry/unavailable_periods.json',
+                    { cache: 'no-cache' });
+                if (!response.ok) {
+                    console.warn('Availability registry returned HTTP ' + response.status);
+                    return { status: 'unavailable', doc: null };
+                }
+                return { status: 'ok', doc: await response.json() };
+            } catch (error) {
+                console.warn('Availability registry could not be loaded:', error);
+                return { status: 'unavailable', doc: null };
+            }
+        }
+
+        /**
+         * Fetch the published release manifest.
+         *
+         * Returns {status, doc} on the same contract as the registry fetch.
+         * A transport failure, a non-OK response or an unparseable body all
+         * yield status 'unavailable' with no document. The caller must not
+         * substitute an empty release list for a failed fetch: an empty list
+         * says "no release was ever published", which a failure does not.
+         */
+        async function fetchReleaseManifest() {
+            try {
+                const response = await fetch('./data/outputs/releases.json',
+                    { cache: 'no-cache' });
+                if (!response.ok) {
+                    console.warn('Release manifest returned HTTP ' + response.status);
+                    return { status: 'unavailable', doc: null };
+                }
+                return { status: 'ok', doc: await response.json() };
+            } catch (error) {
+                console.warn('Release manifest could not be loaded:', error);
+                return { status: 'unavailable', doc: null };
+            }
+        }
+
+        function renderSourceLinks(sources) {
+            if (!sources || sources.length === 0) return '';
+            const links = sources.map(function (source) {
+                const title = source.title ? String(source.title) : source.url;
+                return '<a href="' + escapeHTML(source.url) + '" rel="noopener noreferrer"'
+                    + ' target="_blank">' + escapeHTML(title) + '</a>';
+            });
+            return '<p class="gap-sources">Source: ' + links.join(' · ') + '</p>';
+        }
+
+        function escapeHTML(value) {
+            return String(value === undefined || value === null ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         // Update freshness banner
         async function updateFreshnessBanner() {
+            const statusEl = document.getElementById('freshness-status');
+            const detailEl = document.getElementById('freshness-detail');
+            const banner = document.getElementById('freshness-banner');
             try {
-                const response = await fetch('health.json');
-                const health = await response.json();
+                const [healthResult, registryResult] = await Promise.all([
+                    fetch('health.json').then(function (r) {
+                        if (!r.ok) throw new Error('health.json HTTP ' + r.status);
+                        return r.json();
+                    }),
+                    fetchAvailabilityRegistry()
+                ]);
+                const health = healthResult;
 
-                // Format period (e.g., "2024-11" → "November 2024")
-                const [year, month] = health.latest_period.split('-');
-                const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
-                    'July', 'August', 'September', 'October', 'November', 'December'];
-                const formattedPeriod = `${monthNames[parseInt(month) - 1]} ${year}`;
-
-                // Format published date (parse as local date to avoid timezone issues)
-                const [pubYear, pubMonth, pubDay] = health.last_updated.split('-');
-                const publishedDate = new Date(pubYear, pubMonth - 1, pubDay);
-                const formattedPublished = publishedDate.toLocaleDateString('en-US', {
-                    year: 'numeric', month: 'short', day: 'numeric'
+                const freshness = dmiFreshness({
+                    latestPeriod: health.latest_period,
+                    todayPeriod: dmiCurrentPeriod(),
+                    registry: registryResult.doc,
+                    registryStatus: registryResult.status
                 });
 
-                // Calculate staleness
-                const latestDate = new Date(year, parseInt(month) - 1, 1);
-                const daysSince = (new Date() - latestDate) / (1000 * 60 * 60 * 24);
+                const formattedPeriod = freshness.latestPeriodLabel
+                    || String(health.latest_period);
 
-                // Update banner
+                // Published date: parsed as local calendar parts, for display
+                // only. It never feeds the availability decision.
+                let formattedPublished = 'Unknown';
+                if (typeof health.last_updated === 'string'
+                        && /^\d{4}-\d{2}-\d{2}/.test(health.last_updated)) {
+                    const parts = health.last_updated.slice(0, 10).split('-');
+                    const publishedDate = new Date(
+                        parseInt(parts[0], 10), parseInt(parts[1], 10) - 1,
+                        parseInt(parts[2], 10));
+                    formattedPublished = publishedDate.toLocaleDateString('en-US', {
+                        year: 'numeric', month: 'short', day: 'numeric'
+                    });
+                }
+
                 document.getElementById('freshness-period').textContent = formattedPeriod;
                 document.getElementById('freshness-published').textContent = formattedPublished;
 
-                const banner = document.getElementById('freshness-banner');
-                const statusEl = document.getElementById('freshness-status');
+                statusEl.textContent = freshness.statusLabel;
+                banner.classList.toggle('stale', Boolean(freshness.stale));
 
-                if (daysSince > 60) {  // Changed from 45 to 60 days
-                    banner.classList.add('stale');
-                    statusEl.textContent = '⚠️  Delayed';
-                } else {
-                    statusEl.textContent = '✅ Current';
+                // Documented unavailable months stay named in the banner, so
+                // October 2026 remains visible even while November is current.
+                let detail = escapeHTML(freshness.detail);
+                if (freshness.documentedUnavailable.length > 0) {
+                    const named = freshness.documentedUnavailable.map(function (item) {
+                        return '<strong>' + escapeHTML(item.label) + '</strong>: '
+                            + escapeHTML(item.reason);
+                    }).join('; ');
+                    detail += ' <span class="gap-period">No DMI published for</span> '
+                        + named + '.';
                 }
+                detailEl.innerHTML = detail;
 
-                // Update footer with same formatted values
-                document.getElementById('footer-period').textContent = `${monthNames[parseInt(month) - 1]} ${year}`;
+                document.getElementById('footer-period').textContent = formattedPeriod;
                 document.getElementById('footer-published').textContent = formattedPublished;
             } catch (error) {
                 console.error('Error loading health data:', error);
+                // Conservative: an unreadable status is reported as unknown,
+                // never as current and never as an approved exception.
+                if (statusEl) statusEl.textContent = 'ⓘ Status unavailable';
+                if (banner) banner.classList.add('stale');
+                if (detailEl) {
+                    detailEl.textContent = 'Publication status could not be loaded, '
+                        + 'so neither currency nor an approved exception is being '
+                        + 'asserted. The figures below are from the published '
+                        + 'release files.';
+                }
             }
         }
 
@@ -675,10 +1729,22 @@
                 const timeseriesResponse = await fetch('./data/outputs/published/dmi_timeseries.json');
                 const timeseriesData = await timeseriesResponse.json();
 
+                // Availability metadata for labelling calendar gaps: the
+                // reviewed registry, and the published release manifest.
+                // Each is fetched with its own status and neither is fatal.
+                // A failure is reported as an unreadable status — never as
+                // an approved exception, and never as proof that a release
+                // was not published.
+                const [registryResult, releasesResult] = await Promise.all([
+                    fetchAvailabilityRegistry(),
+                    fetchReleaseManifest()
+                ]);
+
                 // Store data globally
                 currentData = latestData;
 
-                displayData(latestData, timeseriesData);
+                displayData(latestData, timeseriesData,
+                    { registry: registryResult, releases: releasesResult });
 
                 // Show and render specifications panel
                 if (specsData) {
@@ -698,9 +1764,19 @@
             }
         }
 
-        function displayData(data, timeseriesData) {
+        function displayData(data, timeseriesData, availability) {
+            availability = availability || { registry: null, releases: null };
             // Update period
             document.getElementById('period').textContent = `Reference Period: ${data.reference_period}`;
+
+            // The national U-3 rate, read from the Q1 row by group_id. It is
+            // the same national figure for every quintile, but it is read by
+            // id rather than from dmi_by_group[0] so no card on this page
+            // depends on the order of that list.
+            const q1Row = dmiSelectGroup(data.dmi_by_group, DMI_PRIMARY_GROUP);
+            const nationalSlack = q1Row.available
+                && typeof q1Row.group.slack === 'number'
+                && isFinite(q1Row.group.slack) ? q1Row.group.slack : null;
 
             // Create summary cards
             const summaryHTML = `
@@ -726,7 +1802,7 @@
                 </div>
                 <div class="card">
                     <div class="card-title">Unemployment</div>
-                    <div class="card-value">${data.dmi_by_group[0].slack.toFixed(1)}%</div>
+                    <div class="card-value">${nationalSlack === null ? '--' : nationalSlack.toFixed(1) + '%'}</div>
                     <div class="card-detail">U-3 rate (national)</div>
                 </div>
             `;
@@ -739,6 +1815,8 @@
 
                 renderHistoricalContext(data, timeseriesData);
                 renderTimeSeriesChart(timeseriesData);
+                renderGapNotes(timeseriesData, availability.registry,
+                    availability.releases);
             }
 
             // Create DMI chart
@@ -772,81 +1850,218 @@
             document.getElementById('inflation-chart').innerHTML = inflationChartHTML;
         }
 
+        /**
+         * The Historical Context panel: current Q1 against the Q1 history.
+         *
+         * Every figure here is about Q1, the lowest income fifth, and says
+         * so on the page. The group is found by `group_id`, never by
+         * position in `dmi_by_group`; if it is absent or listed twice the
+         * panel reports that and shows no figures rather than letting
+         * another quintile stand in for it.
+         */
         function renderHistoricalContext(currentData, timeseriesData) {
-            // Get Q1 DMI values from time series
-            const q1Data = timeseriesData.observations.filter(obs => obs.group_id === 'Q1');
-            const q1Values = q1Data.map(obs => obs.dmi);
+            const context = dmiHistoricalContext(currentData, timeseriesData);
+            const stats = context.stats;
+            const vsAvgEl = document.getElementById('vs-avg');
+            const percentileEl = document.getElementById('percentile');
+            const detailEl = document.getElementById('vs-avg-detail');
+            const percentileDetailEl = document.getElementById('percentile-detail');
 
-            // Current Q1 DMI
-            const currentDMI = currentData.dmi_by_group[0].dmi;
+            // Average and percentile over observed data only. Nothing is
+            // manufactured for a month with no observation.
+            if (stats.available) {
+                vsAvgEl.innerHTML = `${stats.vsAverage >= 0 ? '+' : ''}${stats.vsAverage.toFixed(2)}`;
+                vsAvgEl.style.color = stats.vsAverage < 0 ? '#10b981' : '#ef4444';
+                const percentile = stats.percentile;
+                const suffix = (percentile % 100 >= 11 && percentile % 100 <= 13) ? 'th'
+                    : percentile % 10 === 1 ? 'st'
+                    : percentile % 10 === 2 ? 'nd'
+                    : percentile % 10 === 3 ? 'rd' : 'th';
+                percentileEl.textContent = `${percentile}${suffix}`;
+                percentileEl.style.fontSize = '';
+                // The span is read from the data, not hardcoded: the label
+                // said "2011-2024 mean" while the sample ran to 2026. Only
+                // Q1's own observations are counted.
+                if (detailEl) {
+                    const observed = context.observedPeriods;
+                    const firstYear = observed[0].split('-')[0];
+                    const lastYear = observed[observed.length - 1].split('-')[0];
+                    detailEl.textContent = `${firstYear}-${lastYear} `
+                        + `${context.groupId} mean `
+                        + `(${stats.count} monthly ${context.groupId} observations)`;
+                }
+                if (percentileDetailEl) {
+                    percentileDetailEl.textContent = `Position in the `
+                        + `${context.groupId} history (${stats.count} monthly `
+                        + `${context.groupId} observations)`;
+                }
+            } else {
+                // No substitute quintile, and no figure computed from one.
+                vsAvgEl.innerHTML = '';
+                vsAvgEl.textContent = '--';
+                vsAvgEl.style.color = '#64748b';
+                percentileEl.textContent = '--';
+                percentileEl.style.color = '#64748b';
+                const why = dmiGroupProblemText(context, stats);
+                if (detailEl) detailEl.textContent = why;
+                if (percentileDetailEl) percentileDetailEl.textContent = why;
+            }
 
-            // Historical average
-            const avgDMI = q1Values.reduce((a, b) => a + b, 0) / q1Values.length;
-            const vsAvg = currentDMI - avgDMI;
-            document.getElementById('vs-avg').innerHTML = `${vsAvg >= 0 ? '+' : ''}${vsAvg.toFixed(2)}`;
-            document.getElementById('vs-avg').style.color = vsAvg < 0 ? '#10b981' : '#ef4444';
-
-            // Percentile rank
-            const sorted = [...q1Values].sort((a, b) => a - b);
-            const rank = sorted.filter(v => v <= currentDMI).length;
-            const percentile = Math.round((rank / sorted.length) * 100);
-            const suffix = (percentile % 100 >= 11 && percentile % 100 <= 13) ? 'th'
-                : percentile % 10 === 1 ? 'st'
-                : percentile % 10 === 2 ? 'nd'
-                : percentile % 10 === 3 ? 'rd' : 'th';
-            document.getElementById('percentile').textContent = `${percentile}${suffix}`;
-
-            // 3-month trend
-            const recentPeriods = q1Data.slice(-4); // Last 4 periods including current
-            if (recentPeriods.length >= 3) {
-                const oldAvg = (recentPeriods[0].dmi + recentPeriods[1].dmi) / 2;
-                const newAvg = (recentPeriods[2].dmi + recentPeriods[3].dmi) / 2;
-                const trend = newAvg - oldAvg;
-                const trendText = trend < -0.1 ? '↓ Decreasing' : trend > 0.1 ? '↑ Increasing' : '→ Stable';
-                document.getElementById('trend').textContent = trendText;
-                document.getElementById('trend').style.color = trend < 0 ? '#10b981' : trend > 0 ? '#ef4444' : '#667eea';
+            // Three-month trend, only over four consecutive calendar months
+            // ending at the displayed reference period.
+            const trend = context.trend;
+            const trendEl = document.getElementById('trend');
+            const trendDetailEl = document.getElementById('trend-detail');
+            if (trend.available) {
+                trendEl.textContent = trend.label;
+                trendEl.style.color = trend.color;
+                trendEl.style.fontSize = '';
+                if (trendDetailEl) {
+                    trendDetailEl.textContent = `Change in ${context.groupId} over `
+                        + 'the four months to '
+                        + dmiFormatPeriod(currentData.reference_period);
+                }
+            } else {
+                trendEl.textContent = trend.label;
+                trendEl.style.color = '#64748b';
+                // The refusal is long-form prose, not a metric value.
+                trendEl.style.fontSize = '1rem';
+                if (trendDetailEl) trendDetailEl.textContent = trend.reason;
             }
         }
+
+        /** Why a quintile's historical comparison is not being shown. */
+        function dmiGroupProblemText(context, stats) {
+            const id = context.groupId;
+            if (context.groupProblem === 'absent') {
+                return `This release lists no ${id} value, so no ${id} `
+                    + 'comparison is shown. No other income fifth is '
+                    + 'substituted for it.';
+            }
+            if (context.groupProblem === 'duplicate') {
+                return `This release lists ${id} ${context.groupCount} times, so `
+                    + `which value is ${id}'s cannot be determined and no ${id} `
+                    + 'comparison is shown. No other income fifth is '
+                    + 'substituted for it.';
+            }
+            if (stats.reason === 'no_observations') {
+                return `The published series carries no ${id} observations, so `
+                    + `there is no ${id} history to compare against.`;
+            }
+            return `The current ${id} DMI could not be read from this release, `
+                + `so no ${id} comparison is shown.`;
+        }
+
+        /**
+         * Name every missing calendar month beneath the chart.
+         *
+         * Each month is listed with the status the authoritative sources
+         * support, and nothing stronger: an approved exception shows its
+         * reviewed reason and BLS source links; a month whose release was
+         * published but whose observations are absent is called a dataset
+         * gap; a month both sources agree on is reported as unclassified;
+         * and a month whose status could not be established is reported as
+         * absent from the series, with nothing asserted about why. No
+         * reason is ever synthesised from the absence itself.
+         */
+        function renderGapNotes(timeseriesData, registryResult, releasesResult) {
+            const container = document.getElementById('timeseries-gaps');
+            const list = document.getElementById('timeseries-gaps-list');
+            if (!container || !list) return null;
+
+            // A fetch result that is absent altogether is an unreadable
+            // source, not an empty one.
+            const classified = dmiClassifyGaps({
+                timeseries: timeseriesData,
+                registry: registryResult ? registryResult.doc : null,
+                registryStatus: registryResult ? registryResult.status : 'unavailable',
+                releases: releasesResult ? releasesResult.doc : null,
+                releasesStatus: releasesResult ? releasesResult.status : 'unavailable'
+            });
+
+            if (classified.entries.length === 0) {
+                container.hidden = true;
+                list.innerHTML = '';
+                return classified;
+            }
+
+            list.innerHTML = classified.entries.map(function (entry) {
+                const parts = [
+                    '<span class="gap-period">' + escapeHTML(entry.label) + '</span>',
+                    '<span class="gap-status ' + escapeHTML(entry.status) + '">'
+                        + escapeHTML(entry.headline) + '</span>',
+                    '<div>' + escapeHTML(entry.detail) + '</div>'
+                ];
+                if (entry.approvedIn) {
+                    parts.push('<div>Approved in ' + escapeHTML(entry.approvedIn)
+                        + '.</div>');
+                }
+                parts.push(renderSourceLinks(entry.sources));
+                return '<li>' + parts.join('') + '</li>';
+            }).join('');
+            container.hidden = false;
+            return classified;
+        }
+
+        // Marker size for an isolated observation. Large enough to read at
+        // a phone width, small enough not to change how a continuous series
+        // looks — where it is never drawn.
+        const DMI_ISOLATED_POINT_RADIUS = 3.5;
 
         function renderTimeSeriesChart(timeseriesData) {
             const ctx = document.getElementById('dmi-timeseries').getContext('2d');
 
-            // Group data by quintile
+            // Group data by quintile on a complete monthly calendar.
+            // The axis is every month from start_period to end_period, so a
+            // month with no observation occupies its own slot and holds
+            // null. Previously the axis was built from observed periods
+            // only, which drew September and November 2026 as neighbours.
             const quintiles = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'];
-            const periods = [...new Set(timeseriesData.observations.map(obs => obs.period))].sort();
+            const series = dmiBuildChartSeries(timeseriesData, quintiles);
+            const periods = series.labels;
 
             // Set dynamic title from data range
-            const startYear = periods[0].split('-')[0];
-            const endYear = periods[periods.length - 1].split('-')[0];
+            const startYear = series.startPeriod.split('-')[0];
+            const endYear = series.endPeriod.split('-')[0];
             document.getElementById('timeseries-title').textContent = `DMI Over Time (${startYear}-${endYear})`;
 
-            const datasets = quintiles.map((q, index) => {
-                const qData = timeseriesData.observations.filter(obs => obs.group_id === q);
-                const values = periods.map(p => {
-                    const obs = qData.find(d => d.period === p);
-                    return obs ? obs.dmi : null;
-                });
+            // Color gradient from dark to light blue
+            const colors = [
+                'rgb(30, 64, 175)',   // Q1 - dark blue
+                'rgb(59, 130, 246)',  // Q2 - blue
+                'rgb(96, 165, 250)',  // Q3 - light blue
+                'rgb(147, 197, 253)', // Q4 - lighter blue
+                'rgb(191, 219, 254)'  // Q5 - lightest blue
+            ];
 
-                // Color gradient from dark to light blue
-                const colors = [
-                    'rgb(30, 64, 175)',   // Q1 - dark blue
-                    'rgb(59, 130, 246)',  // Q2 - blue
-                    'rgb(96, 165, 250)',  // Q3 - light blue
-                    'rgb(147, 197, 253)', // Q4 - lighter blue
-                    'rgb(191, 219, 254)'  // Q5 - lightest blue
-                ];
-
-                return {
-                    label: q,
-                    data: values,
-                    borderColor: colors[index],
-                    backgroundColor: colors[index] + '20',
-                    borderWidth: 2,
-                    pointRadius: 0,
-                    pointHoverRadius: 4,
-                    tension: 0.1
-                };
-            });
+            // An isolated observation — one whose neighbouring months are
+            // both absent — has no segment on either side to draw, so it
+            // needs a marker or it renders as nothing at all. Markers are
+            // given per point: visible only where the point is isolated, 0
+            // everywhere else, so continuous stretches stay uncluttered.
+            // November 2026 is such a point today, after a null October and
+            // at the end of the axis.
+            const datasets = series.datasets.map((dataset, index) => ({
+                label: dataset.label,
+                data: dataset.data,
+                borderColor: colors[index],
+                backgroundColor: colors[index] + '20',
+                borderWidth: 2,
+                pointRadius: dmiIsolatedPointRadii(dataset.data, DMI_ISOLATED_POINT_RADIUS),
+                pointHoverRadius: 4,
+                // Points are drawn in the line's own colour. The dataset
+                // background is a 12%-alpha fill, which would make an
+                // isolated marker nearly invisible against the grid.
+                pointBackgroundColor: colors[index],
+                pointBorderColor: colors[index],
+                pointBorderWidth: 1,
+                // Hover anywhere near the month, not only on a drawn point,
+                // so an isolated reading is inspectable on a touch screen.
+                pointHitRadius: 8,
+                tension: 0.1,
+                // A null month is a break in the line, never a bridge.
+                spanGaps: false
+            }));
 
             new Chart(ctx, {
                 type: 'line',
@@ -857,6 +2072,10 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    // Explicit at chart level as well as per dataset: Chart.js
+                    // must not connect a line across a month with no
+                    // observation, whatever its defaults become.
+                    spanGaps: false,
                     interaction: {
                         mode: 'index',
                         intersect: false
@@ -872,7 +2091,17 @@
                         tooltip: {
                             callbacks: {
                                 label: function (context) {
-                                    return context.dataset.label + ': ' + context.parsed.y.toFixed(2);
+                                    const value = context.parsed.y;
+                                    if (value === null || value === undefined) {
+                                        // What the chart can state: the month
+                                        // has no observation in this series.
+                                        // Whether a release was published for
+                                        // it is in the notes beneath, which
+                                        // read the release manifest.
+                                        return context.dataset.label
+                                            + ': no observation in this series';
+                                    }
+                                    return context.dataset.label + ': ' + value.toFixed(2);
                                 }
                             }
                         }

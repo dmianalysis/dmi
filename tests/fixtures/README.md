@@ -28,3 +28,23 @@ Current published manifests are still checked directly, in
 `tests/test_unavailable_periods_gate.py` and `tests/test_schema_validation.py`,
 but only for properties that stay true across releases: that they declare a
 supported schema version and that they validate.
+
+## Frozen time-series fixture
+
+- `dmi_timeseries_2026_gap.json`
+
+The published quintile observations for June–September and November 2026,
+copied verbatim from `data/outputs/published/dmi_timeseries.json`. October
+2026 is absent, exactly as it is in the published series.
+
+It is **frozen**, and every value in it is byte-equal to the published
+series (`tests/test_dashboard_calendar.py` re-checks the live series against
+the same invariants).
+
+It exists so the dashboard's calendar tests have a stable six-month window
+spanning a real gap. Asserting "the axis runs 2026-06 to 2026-11 with October
+missing" against the live series would break on the next release, which
+extends `end_period`; the properties that *are* asserted against the live
+series are the ones that stay true as it grows — that every month in the span
+gets a slot, that a month with no observation is `null` for every quintile,
+and that no published value is altered.

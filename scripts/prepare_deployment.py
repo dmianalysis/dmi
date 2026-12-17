@@ -112,6 +112,24 @@ TOP_LEVEL_MANIFESTS = (
 )
 
 
+# The ONLY file under `registry/` that is published.
+#
+# `registry/unavailable_periods.json` is the reviewed list of reference
+# periods with no published DMI observation. The dashboard reads it to
+# label a gap in the calendar with its approved reason instead of
+# guessing one. It is published read-only and verbatim.
+#
+# This is an explicit single-file allowlist, not a directory mount:
+# `_url_to_source` matches this URL exactly, so no other path under
+# `registry/` can be reached through it, and the builder's
+# nothing-beyond-the-closure check rejects any other registry file that
+# appears in the deploy tree. The published copy is an exact byte copy
+# of the reviewed source — this is not a second, mutable registry, and
+# nothing derives status information from it.
+PUBLISHED_REGISTRY_URL = "/registry/unavailable_periods.json"
+PUBLISHED_REGISTRY_SOURCE = "registry/unavailable_periods.json"
+
+
 # URLs the dashboard fetches unconditionally at every load. These are
 # hard-coded in `web/dashboard.html`; they MUST be in the deploy tree
 # even if not explicitly advertised in a manifest. The period-
@@ -121,6 +139,8 @@ DASHBOARD_FETCHES = (
     "/health.json",
     "/data/outputs/specifications.json",
     "/data/outputs/published/dmi_timeseries.json",
+    "/data/outputs/releases.json",
+    PUBLISHED_REGISTRY_URL,
 )
 
 
@@ -267,10 +287,27 @@ _URL_TO_REPO_PREFIXES = (
     ("/health.json",    "web/health.json"),
 )
 
+#: URLs served from a path that must NOT be reachable as a prefix. The
+#: registry endpoint is a single approved file; mapping `/registry/` as a
+#: prefix would publish whatever else the directory came to hold.
+_URL_TO_REPO_EXACT = {
+    PUBLISHED_REGISTRY_URL: PUBLISHED_REGISTRY_SOURCE,
+}
+
 
 def _url_to_source(url: str, repo_root: Path) -> Path:
     if not url.startswith("/"):
         raise StageError(f"URL is not root-absolute: {url!r}")
+    exact = _URL_TO_REPO_EXACT.get(url)
+    if exact is not None:
+        return repo_root / exact
+    if url.startswith("/registry/"):
+        # Only the allowlisted registry file is publishable; anything
+        # else under registry/ is a reviewer-only input.
+        raise StageError(
+            f"refusing to stage an unapproved registry path: {url!r} "
+            f"(only {PUBLISHED_REGISTRY_URL} is published)"
+        )
     for site_prefix, repo_prefix in _URL_TO_REPO_PREFIXES:
         if url == site_prefix:
             return repo_root / repo_prefix
@@ -439,6 +476,8 @@ def _copy(source: Path, dest: Path, dry_run: bool) -> None:
 
 def _classify_json(path: Path) -> Optional[str]:
     name = path.name
+    if name == "unavailable_periods.json":
+        return "unavailable_periods"
     if name in ("releases.json", "latest.json"):
         return "releases_manifest"
     if name == "specifications.json":
@@ -450,6 +489,25 @@ def _classify_json(path: Path) -> Optional[str]:
     if _QA_REPORT_RE.match(name):
         return "qa_report"
     return None
+
+
+def _validate_staged_registry(path: Path, deploy_dir: Path) -> list[str]:
+    """Check a staged registry against the reviewed registry contract."""
+    from scripts.unavailable_periods import check_registry
+
+    relative = path.relative_to(deploy_dir)
+    if path.name != Path(PUBLISHED_REGISTRY_SOURCE).name or \
+            path != deploy_dir / PUBLISHED_REGISTRY_URL.lstrip("/"):
+        return [
+            f"unapproved registry file in deploy tree: {relative} "
+            f"(only {PUBLISHED_REGISTRY_URL} is published)"
+        ]
+    try:
+        doc = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        return [f"{relative}: invalid JSON: {exc}"]
+    _, problems = check_registry(doc)
+    return [f"{relative}: {problem}" for problem in problems]
 
 
 def _validate_staged_json(deploy_dir: Path) -> list[str]:
@@ -467,6 +525,15 @@ def _validate_staged_json(deploy_dir: Path) -> list[str]:
 
     problems: list[str] = []
     validators: dict = {}
+
+    # The registry has no JSON Schema: its contract is the reviewed
+    # structure enforced by scripts.unavailable_periods, which is the
+    # same check finalization runs. Reuse it rather than restating the
+    # rules, so the published copy can never satisfy a weaker contract
+    # than the gate that approves an entry.
+    for path in sorted(deploy_dir.rglob("unavailable_periods.json")):
+        problems.extend(_validate_staged_registry(path, deploy_dir))
+
     for kind, schema_file in SCHEMA_BINDINGS.items():
         schema_path = SCHEMAS_DIR / schema_file
         if not schema_path.exists():
@@ -480,7 +547,7 @@ def _validate_staged_json(deploy_dir: Path) -> list[str]:
         if path.name == STAGING_SENTINEL:
             continue
         kind = _classify_json(path)
-        if kind is None:
+        if kind is None or kind == "unavailable_periods":
             continue
         validator = validators.get(kind)
         if validator is None:

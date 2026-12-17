@@ -16,8 +16,12 @@ from pathlib import Path
 
 from scripts.prepare_deployment import (
     DASHBOARD_SHELL,
+    PUBLISHED_REGISTRY_SOURCE,
+    PUBLISHED_REGISTRY_URL,
+    StageError,
     TOP_LEVEL_MANIFESTS,
     _iter_advertised_urls,
+    _url_to_source,
     prepare_deployment,
     verify_deployment,
 )
@@ -785,6 +789,140 @@ class TestBuilderCliSafety(unittest.TestCase):
                 f"builder --verify failed: {proc.stderr}",
             )
             self.assertIn("verification passed", proc.stdout)
+
+
+class TestPublishedRegistryResource(unittest.TestCase):
+    """§6: the reviewed registry is published, read-only and verbatim.
+
+    The dashboard reads `/registry/unavailable_periods.json` to label a
+    calendar gap with its approved reason. That makes the file part of the
+    runtime closure, so it must be staged, byte-identical, required by
+    verification, and — because `registry/` also holds the series catalog,
+    the source and policy registries and the data manifests — reachable
+    only at its one approved path.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tree = Path(cls._tmp.name) / "deploy"
+        prepare_deployment(cls.tree)
+        cls.staged = cls.tree / PUBLISHED_REGISTRY_URL.lstrip("/")
+        cls.source = REPO_ROOT / PUBLISHED_REGISTRY_SOURCE
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_registry_is_published_and_byte_identical(self):
+        """§7.14: present in the closure and an exact copy of the source."""
+        self.assertTrue(self.staged.is_file(),
+                        f"{PUBLISHED_REGISTRY_URL} is not in the deploy tree")
+        self.assertTrue(
+            filecmp.cmp(self.source, self.staged, shallow=False),
+            "the published registry diverges from the reviewed source",
+        )
+        self.assertEqual(self.staged.read_bytes(), self.source.read_bytes())
+
+    def test_verification_passes_with_the_registry_present(self):
+        self.assertEqual(verify_deployment(self.tree, REPO_ROOT), [])
+
+    def test_removing_the_registry_fails_verification(self):
+        """§7.15: a deploy candidate without the resource is rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "deploy"
+            prepare_deployment(tree)
+            staged = tree / PUBLISHED_REGISTRY_URL.lstrip("/")
+            self.assertTrue(staged.is_file())
+            staged.unlink()
+            problems = verify_deployment(tree, REPO_ROOT)
+            self.assertTrue(
+                any(PUBLISHED_REGISTRY_URL in p and "missing" in p
+                    for p in problems),
+                f"verification accepted a tree without the registry: {problems}",
+            )
+
+    def test_a_divergent_published_registry_fails_verification(self):
+        """A published copy that is not the reviewed file is rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "deploy"
+            prepare_deployment(tree)
+            staged = tree / PUBLISHED_REGISTRY_URL.lstrip("/")
+            doc = json.loads(staged.read_text())
+            doc["periods"].append({
+                "release_id": "2026-01",
+                "reason": "a reason that was never reviewed by anyone",
+                "detail": "x" * 60,
+                "sources": [{"title": "t", "url": "https://www.bls.gov/cpi/"}],
+                "approved_in": "dmianalysis/dmi#0",
+            })
+            staged.write_text(json.dumps(doc, indent=2))
+            problems = verify_deployment(tree, REPO_ROOT)
+            self.assertTrue(
+                any("diverges from source" in p for p in problems),
+                f"verification accepted an altered registry: {problems}",
+            )
+
+    def test_a_malformed_published_registry_fails_verification(self):
+        """The published copy is held to the reviewed registry contract."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "deploy"
+            prepare_deployment(tree)
+            staged = tree / PUBLISHED_REGISTRY_URL.lstrip("/")
+            doc = json.loads(staged.read_text())
+            doc["periods"][0]["sources"] = []
+            staged.write_text(json.dumps(doc, indent=2))
+            problems = verify_deployment(tree, REPO_ROOT)
+            self.assertTrue(
+                any("sources" in p for p in problems),
+                f"verification accepted a registry failing its contract: "
+                f"{problems}",
+            )
+
+    def test_only_the_approved_registry_file_is_staged(self):
+        """§6: no other registry content reaches the deploy tree."""
+        staged_registry_files = sorted(
+            p.relative_to(self.tree).as_posix()
+            for p in (self.tree / "registry").rglob("*") if p.is_file()
+        )
+        self.assertEqual(staged_registry_files,
+                         [PUBLISHED_REGISTRY_URL.lstrip("/")])
+        # registry/ holds much more than the one approved file; none of it
+        # may be published.
+        repo_registry = sorted(
+            p.name for p in (REPO_ROOT / "registry").iterdir() if p.is_file()
+        )
+        self.assertGreater(len(repo_registry), 1,
+                           "guard assumes registry/ holds more than one file")
+        for name in repo_registry:
+            if name == Path(PUBLISHED_REGISTRY_SOURCE).name:
+                continue
+            with self.subTest(name=name):
+                self.assertFalse((self.tree / "registry" / name).exists())
+
+    def test_no_other_registry_path_resolves(self):
+        """§6: an allowlist, not a directory mount."""
+        self.assertEqual(_url_to_source(PUBLISHED_REGISTRY_URL, REPO_ROOT),
+                         REPO_ROOT / PUBLISHED_REGISTRY_SOURCE)
+        for url in ("/registry/", "/registry/series_catalog_v0_1.json",
+                    "/registry/policies/anything.json",
+                    "/registry/unavailable_periods.json.bak"):
+            with self.subTest(url=url):
+                with self.assertRaises(StageError):
+                    _url_to_source(url, REPO_ROOT)
+
+    def test_an_unexpected_registry_file_is_rejected_by_the_closure(self):
+        """Nothing-beyond-the-closure covers the registry directory too."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "deploy"
+            prepare_deployment(tree)
+            intruder = tree / "registry" / "series_catalog_v0_1.json"
+            intruder.write_text("{}")
+            problems = verify_deployment(tree, REPO_ROOT)
+            self.assertTrue(
+                any("series_catalog_v0_1.json" in p for p in problems),
+                f"an extra registry file was accepted: {problems}",
+            )
 
 
 if __name__ == "__main__":

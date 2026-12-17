@@ -417,7 +417,10 @@ class TestNovember2026FeedsBothSpecifications(unittest.TestCase):
         period = "2026-11"
         bls = FakeBLS(last_published=period)
         with _RealTree() as tree:
-            shutil.copytree(ROOT / "registry", tree.root / "registry")
+            # _RealTree already copied the unavailable-periods registry (it
+            # is part of the deployment closure); merge the rest of registry/.
+            shutil.copytree(ROOT / "registry", tree.root / "registry",
+                            dirs_exist_ok=True)
             shutil.copytree(ROOT / "data" / "curated", tree.root / "data" / "curated")
             with bls.installed(), _quiet():
                 written = fetch.acquire(period)
