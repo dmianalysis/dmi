@@ -82,7 +82,7 @@ Nothing has excluded 2026-01 since; it was simply never added.
 The gap has therefore been present in every published series since
 2026-03-23 and has survived nine subsequent releases, because no check
 compared the series' calendar against the release manifest. That check now
-exists (§5).
+exists (§6).
 
 ### 2.3 The remedy, as proposed
 
@@ -120,8 +120,9 @@ tests. That is §2.4.
 Performed 2026-12-17 on branch `fix/restore-2026-01-and-reconcile`.
 
 **Provenance.** The sole economic source is
-`data/outputs/dmi_release_2026-01.json`, published 2026-01-16 and unchanged
-by this repair. Nothing was recalculated, retrieved, estimated or
+`data/outputs/dmi_release_2026-01.json`, published **2026-02-15** and
+unchanged by this repair. (2026-01-16 is the December 2025 release's
+publication date; §2.2 has the sequence.) Nothing was recalculated, retrieved, estimated or
 substituted: `scripts/update_timeseries.py` copies `dmi`, `inflation` and
 `slack` out of the release's `dmi_by_group` rows and takes the weights
 vintage from its `parameters.weights_year`.
@@ -284,11 +285,22 @@ because there is none to offer.
 
 ### 6.1 What it requires
 
-For every release named in `data/outputs/releases.json`:
+Both authorities must be there and be usable:
+
+- `data/outputs/releases.json` exists, parses, and **publishes at least
+  one release**;
+- `registry/unavailable_periods.json` exists and **validates** against
+  the contract in `scripts/unavailable_periods.py`.
+
+For every release named in the manifest:
 
 - its authoritative baseline release artifact
   (`data/outputs/dmi_release_{id}.json`) exists and parses;
 - that artifact's `reference_period` is the release id;
+- that artifact holds **exactly one well-formed entry for each of
+  Q1–Q5 and no other group**: no duplicate, no missing group, no
+  unexpected group, and a numeric `dmi`, `inflation` and `slack` in
+  each;
 - the series holds exactly one observation for each of Q1–Q5;
 - every observation equals the baseline artifact on `dmi`, `inflation`,
   `slack` and the applicable weights vintage;
@@ -306,12 +318,31 @@ release artifact — nothing in the control recomputes a DMI — so any
 difference at all means the copy diverged from its source, and a tolerance
 would hide precisely the corruption this is looking for.
 
+**Nothing is resolved by position.** A group with more than one entry in
+a baseline artifact has no authoritative value: both entries are
+reported and neither is used. Taking the first occurrence made the
+outcome depend on the order the entries happened to appear in — a
+conflicting duplicate Q1 was caught when the wrong row came first and
+*accepted* when the right one did. Reversing two lines must not decide
+whether a discrepancy is found.
+
+**An empty authority is not a clean bill of health.** Every check above
+is driven by the releases the manifest names, so a manifest publishing
+none would reconcile anything at all; and without the registry nothing
+can show that no published month is also a reviewed exception.
+`scripts.unavailable_periods.load_registry` treats a missing file as an
+empty registry, which is right for a repository that has never needed
+one and is left unchanged for its other callers — the requirement that
+it exist belongs to the reconciliation context, and lives there.
+
 ### 6.2 What it deliberately does not require
 
 **Observations may legitimately predate the manifest.** The series starts
 at 2011-01; the manifest starts at 2025-12. 890 of the 945 observations
 have no manifest entry and are correct. Requiring one would condemn
-fourteen years of legitimate history.
+fourteen years of legitimate history. (Those two figures are this
+record's, not a test's: the manifest-era share grows with every
+release.)
 
 **An absent calendar month is not a defect.** October 2025 is absent and
 unclassified pending a reviewer's decision; October 2026 is an approved
@@ -351,19 +382,51 @@ changes: a failure means nothing is published.
 
 ### 6.5 Coverage
 
-`tests/test_timeseries_reconciliation.py` — 59 cases. Positive coverage
+`tests/test_timeseries_reconciliation.py` — 103 cases. Positive coverage
 that the repository, the committed deploy tree and a freshly staged tree
-all reconcile; deliberate mutations, each in an isolated copy of the tree,
+all reconcile; deliberate mutations, each in an isolated copy of a tree,
 for an entire published month removed, one missing quintile, a duplicate
 quintile, altered `dmi`/`inflation`/`slack` (down to one ULP), an incorrect
 weights vintage, a missing or unreadable baseline artifact, an incorrect
 reference period, incorrect declared and advertised counts, observations
-for an approved unavailable period, and a published approved period. And
-the other direction: pre-manifest history, a further legitimate backfill,
-both October gaps, an absent month with no manifest entry, and reordered
-source groups must all pass.
+for an approved unavailable period, a published approved period, a
+missing or invalid registry, an empty or malformed manifest, and every
+way a baseline artifact's `dmi_by_group` can fail to hold exactly one
+well-formed row per quintile. And the other direction: pre-manifest
+history, a further legitimate backfill, both calendar gaps, an absent
+month with no manifest entry, and reordered source groups must all pass.
 
-`test_the_pre_repair_series_would_have_failed_the_control` rebuilds the
-state this repair corrected — 940 observations across 188 months, January
-alone missing — and asserts the control reports exactly one discrepancy,
-naming 2026-01.
+### 6.6 Fixtures, and what is asserted against live data
+
+The published series grows every month and reviewers may add registry
+entries at any time. A test that pins either — a month name, an
+observation count, a release date, "October 2026 is the only reviewed
+entry" — turns a correct change to the data into a failure. That is not
+hypothetical: it is how the January repair itself broke ten tests.
+
+So a scenario that needs *particular* months, counts or dates runs
+against a frozen fixture with documented provenance, and what is
+asserted against the live documents is only what stays true as they
+grow. `tests/fixtures/README.md` records each fixture and where it came
+from.
+
+`tests/fixtures/pre_repair_tree` is the repository's genuine published
+documents as they stood immediately before this change, at commit
+`7ccdd07`. `TestThePreRepairTree` asserts the figures of the defect
+there — 940 observations across 188 months, January published and
+absent — reconciles that tree and gets **exactly one** discrepancy
+naming 2026-01, checks the CLI exits 1 on it without writing to it, and
+then replays the repair against it with the canonical updater and
+asserts the restored state, the five values against the frozen release
+artifact, idempotence, and that `latest_period` and `last_updated` do
+not move.
+
+Against the live documents, the tests assert only that they reconcile,
+that every release the manifest publishes has five observations equal to
+its baseline artifact, that the declared and advertised counts agree,
+that pre-manifest history is present and unreported, and that every
+month the registry covers is absent from the series and unpublished.
+Separate classes add a correct further release, and further valid
+reviewed registry entries, to an isolated copy and require that both
+still reconcile — and that removing a month, or corrupting a value,
+is still caught afterwards.

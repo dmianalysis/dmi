@@ -1,0 +1,7535 @@
+{
+  "series_id": "DMI_NATIONAL_QUINTILE",
+  "start_period": "2011-01",
+  "end_period": "2026-11",
+  "geography": "US",
+  "grouping": "quintile",
+  "observations_count": 940,
+  "observations": [
+    {
+      "period": "2011-01",
+      "group_id": "Q1",
+      "dmi": 10.807057782561394,
+      "inflation": 1.7070577825613942,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-01",
+      "group_id": "Q2",
+      "dmi": 10.895693231381777,
+      "inflation": 1.7956932313817786,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-01",
+      "group_id": "Q3",
+      "dmi": 10.995917306723893,
+      "inflation": 1.8959173067238932,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-01",
+      "group_id": "Q4",
+      "dmi": 11.015654936461864,
+      "inflation": 1.9156549364618636,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-01",
+      "group_id": "Q5",
+      "dmi": 10.989712889059437,
+      "inflation": 1.8897128890594361,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-02",
+      "group_id": "Q1",
+      "dmi": 11.153409382536008,
+      "inflation": 2.153409382536009,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-02",
+      "group_id": "Q2",
+      "dmi": 11.269539780914865,
+      "inflation": 2.2695397809148643,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-02",
+      "group_id": "Q3",
+      "dmi": 11.40506235327298,
+      "inflation": 2.40506235327298,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-02",
+      "group_id": "Q4",
+      "dmi": 11.435743131827039,
+      "inflation": 2.4357431318270395,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-02",
+      "group_id": "Q5",
+      "dmi": 11.418783486491737,
+      "inflation": 2.418783486491738,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-03",
+      "group_id": "Q1",
+      "dmi": 11.664464168787028,
+      "inflation": 2.6644641687870285,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-03",
+      "group_id": "Q2",
+      "dmi": 11.826688080998707,
+      "inflation": 2.826688080998707,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-03",
+      "group_id": "Q3",
+      "dmi": 12.025048309563338,
+      "inflation": 3.0250483095633385,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-03",
+      "group_id": "Q4",
+      "dmi": 12.075195543122234,
+      "inflation": 3.0751955431222333,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-03",
+      "group_id": "Q5",
+      "dmi": 12.06712059863763,
+      "inflation": 3.0671205986376293,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-04",
+      "group_id": "Q1",
+      "dmi": 12.164543915598028,
+      "inflation": 3.064543915598028,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-04",
+      "group_id": "Q2",
+      "dmi": 12.360028830653905,
+      "inflation": 3.260028830653905,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-04",
+      "group_id": "Q3",
+      "dmi": 12.598977626358668,
+      "inflation": 3.498977626358668,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-04",
+      "group_id": "Q4",
+      "dmi": 12.662762405717224,
+      "inflation": 3.5627624057172236,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-04",
+      "group_id": "Q5",
+      "dmi": 12.654129387649029,
+      "inflation": 3.55412938764903,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-05",
+      "group_id": "Q1",
+      "dmi": 12.405895849952746,
+      "inflation": 3.4058958499527447,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-05",
+      "group_id": "Q2",
+      "dmi": 12.617342993634898,
+      "inflation": 3.6173429936348978,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-05",
+      "group_id": "Q3",
+      "dmi": 12.884681291633175,
+      "inflation": 3.884681291633174,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-05",
+      "group_id": "Q4",
+      "dmi": 12.961411789580872,
+      "inflation": 3.961411789580871,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-05",
+      "group_id": "Q5",
+      "dmi": 12.960398301810365,
+      "inflation": 3.960398301810364,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-06",
+      "group_id": "Q1",
+      "dmi": 12.5610913925186,
+      "inflation": 3.4610913925186004,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-06",
+      "group_id": "Q2",
+      "dmi": 12.757921901226336,
+      "inflation": 3.6579219012263353,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-06",
+      "group_id": "Q3",
+      "dmi": 13.010237732117893,
+      "inflation": 3.910237732117894,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-06",
+      "group_id": "Q4",
+      "dmi": 13.084799408744388,
+      "inflation": 3.9847994087443883,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-06",
+      "group_id": "Q5",
+      "dmi": 13.072730822193936,
+      "inflation": 3.9727308221939373,
+      "slack": 9.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-07",
+      "group_id": "Q1",
+      "dmi": 12.601209488754886,
+      "inflation": 3.6012094887548862,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-07",
+      "group_id": "Q2",
+      "dmi": 12.776957807516034,
+      "inflation": 3.776957807516035,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-07",
+      "group_id": "Q3",
+      "dmi": 13.009286799397117,
+      "inflation": 4.009286799397116,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-07",
+      "group_id": "Q4",
+      "dmi": 13.080596586552442,
+      "inflation": 4.080596586552443,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-07",
+      "group_id": "Q5",
+      "dmi": 13.050622672353654,
+      "inflation": 4.050622672353654,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-08",
+      "group_id": "Q1",
+      "dmi": 12.781314687969783,
+      "inflation": 3.7813146879697834,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-08",
+      "group_id": "Q2",
+      "dmi": 12.944922685575868,
+      "inflation": 3.944922685575869,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-08",
+      "group_id": "Q3",
+      "dmi": 13.16700085276618,
+      "inflation": 4.167000852766178,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-08",
+      "group_id": "Q4",
+      "dmi": 13.239652526942027,
+      "inflation": 4.239652526942028,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-08",
+      "group_id": "Q5",
+      "dmi": 13.203432064659097,
+      "inflation": 4.203432064659096,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-09",
+      "group_id": "Q1",
+      "dmi": 12.876406285809253,
+      "inflation": 3.876406285809253,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-09",
+      "group_id": "Q2",
+      "dmi": 13.044231791975372,
+      "inflation": 4.044231791975372,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-09",
+      "group_id": "Q3",
+      "dmi": 13.26813567826423,
+      "inflation": 4.268135678264229,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-09",
+      "group_id": "Q4",
+      "dmi": 13.340131157187056,
+      "inflation": 4.340131157187055,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-09",
+      "group_id": "Q5",
+      "dmi": 13.3091960524126,
+      "inflation": 4.3091960524126005,
+      "slack": 9.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-10",
+      "group_id": "Q1",
+      "dmi": 12.442921551733004,
+      "inflation": 3.6429215517330027,
+      "slack": 8.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-10",
+      "group_id": "Q2",
+      "dmi": 12.559839111487186,
+      "inflation": 3.7598391114871843,
+      "slack": 8.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-10",
+      "group_id": "Q3",
+      "dmi": 12.716415736473722,
+      "inflation": 3.9164157364737218,
+      "slack": 8.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-10",
+      "group_id": "Q4",
+      "dmi": 12.768478965720323,
+      "inflation": 3.9684789657203234,
+      "slack": 8.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-10",
+      "group_id": "Q5",
+      "dmi": 12.716319442463268,
+      "inflation": 3.9163194424632675,
+      "slack": 8.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-11",
+      "group_id": "Q1",
+      "dmi": 12.138258922417169,
+      "inflation": 3.53825892241717,
+      "slack": 8.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-11",
+      "group_id": "Q2",
+      "dmi": 12.233657412773304,
+      "inflation": 3.6336574127733057,
+      "slack": 8.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-11",
+      "group_id": "Q3",
+      "dmi": 12.35994943735216,
+      "inflation": 3.7599494373521614,
+      "slack": 8.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-11",
+      "group_id": "Q4",
+      "dmi": 12.404559071052704,
+      "inflation": 3.8045590710527044,
+      "slack": 8.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-11",
+      "group_id": "Q5",
+      "dmi": 12.34484394632879,
+      "inflation": 3.744843946328791,
+      "slack": 8.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-12",
+      "group_id": "Q1",
+      "dmi": 11.737277012835516,
+      "inflation": 3.2372770128355155,
+      "slack": 8.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-12",
+      "group_id": "Q2",
+      "dmi": 11.775147752325424,
+      "inflation": 3.2751477523254247,
+      "slack": 8.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-12",
+      "group_id": "Q3",
+      "dmi": 11.833336092848693,
+      "inflation": 3.3333360928486933,
+      "slack": 8.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-12",
+      "group_id": "Q4",
+      "dmi": 11.858396944024843,
+      "inflation": 3.358396944024844,
+      "slack": 8.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2011-12",
+      "group_id": "Q5",
+      "dmi": 11.78862403864334,
+      "inflation": 3.2886240386433396,
+      "slack": 8.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-01",
+      "group_id": "Q1",
+      "dmi": 11.468282688940139,
+      "inflation": 3.1682826889401383,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-01",
+      "group_id": "Q2",
+      "dmi": 11.502720641161206,
+      "inflation": 3.2027206411612053,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-01",
+      "group_id": "Q3",
+      "dmi": 11.557288259297987,
+      "inflation": 3.2572882592979857,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-01",
+      "group_id": "Q4",
+      "dmi": 11.582061533728275,
+      "inflation": 3.2820615337282755,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-01",
+      "group_id": "Q5",
+      "dmi": 11.523376843846949,
+      "inflation": 3.223376843846948,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-02",
+      "group_id": "Q1",
+      "dmi": 11.322718387306278,
+      "inflation": 3.022718387306278,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-02",
+      "group_id": "Q2",
+      "dmi": 11.37326381132036,
+      "inflation": 3.073263811320359,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-02",
+      "group_id": "Q3",
+      "dmi": 11.449456368981362,
+      "inflation": 3.1494563689813626,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-02",
+      "group_id": "Q4",
+      "dmi": 11.47689276740305,
+      "inflation": 3.17689276740305,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-02",
+      "group_id": "Q5",
+      "dmi": 11.43332679508096,
+      "inflation": 3.1333267950809596,
+      "slack": 8.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-03",
+      "group_id": "Q1",
+      "dmi": 10.966028172645217,
+      "inflation": 2.7660281726452185,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-03",
+      "group_id": "Q2",
+      "dmi": 11.003690923579038,
+      "inflation": 2.8036909235790386,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-03",
+      "group_id": "Q3",
+      "dmi": 11.060119203297806,
+      "inflation": 2.8601192032978062,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-03",
+      "group_id": "Q4",
+      "dmi": 11.084884452690572,
+      "inflation": 2.8848844526905726,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-03",
+      "group_id": "Q5",
+      "dmi": 11.050375174197217,
+      "inflation": 2.850375174197217,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-04",
+      "group_id": "Q1",
+      "dmi": 10.691883167413334,
+      "inflation": 2.4918831674133335,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-04",
+      "group_id": "Q2",
+      "dmi": 10.695615536039718,
+      "inflation": 2.495615536039719,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-04",
+      "group_id": "Q3",
+      "dmi": 10.70740491845638,
+      "inflation": 2.5074049184563796,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-04",
+      "group_id": "Q4",
+      "dmi": 10.718193174212491,
+      "inflation": 2.518193174212491,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-04",
+      "group_id": "Q5",
+      "dmi": 10.67273395006502,
+      "inflation": 2.4727339500650203,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-05",
+      "group_id": "Q1",
+      "dmi": 10.20842489280204,
+      "inflation": 2.008424892802041,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-05",
+      "group_id": "Q2",
+      "dmi": 10.163407157568997,
+      "inflation": 1.963407157568997,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-05",
+      "group_id": "Q3",
+      "dmi": 10.109642161131564,
+      "inflation": 1.909642161131564,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-05",
+      "group_id": "Q4",
+      "dmi": 10.09588403473655,
+      "inflation": 1.8958840347365502,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-05",
+      "group_id": "Q5",
+      "dmi": 10.034157211043784,
+      "inflation": 1.8341572110437854,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-06",
+      "group_id": "Q1",
+      "dmi": 10.16880753171882,
+      "inflation": 1.9688075317188192,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-06",
+      "group_id": "Q2",
+      "dmi": 10.116345000737763,
+      "inflation": 1.9163450007377625,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-06",
+      "group_id": "Q3",
+      "dmi": 10.048965245967937,
+      "inflation": 1.8489652459679373,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-06",
+      "group_id": "Q4",
+      "dmi": 10.030212171985333,
+      "inflation": 1.8302121719853348,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-06",
+      "group_id": "Q5",
+      "dmi": 9.967808816850635,
+      "inflation": 1.7678088168506356,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-07",
+      "group_id": "Q1",
+      "dmi": 9.908158982276564,
+      "inflation": 1.7081589822765642,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-07",
+      "group_id": "Q2",
+      "dmi": 9.852245652239493,
+      "inflation": 1.6522456522394924,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-07",
+      "group_id": "Q3",
+      "dmi": 9.771603991581715,
+      "inflation": 1.571603991581716,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-07",
+      "group_id": "Q4",
+      "dmi": 9.746974953466628,
+      "inflation": 1.5469749534666288,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-07",
+      "group_id": "Q5",
+      "dmi": 9.684746971567996,
+      "inflation": 1.4847469715679962,
+      "slack": 8.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-08",
+      "group_id": "Q1",
+      "dmi": 9.961272333503928,
+      "inflation": 1.8612723335039272,
+      "slack": 8.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-08",
+      "group_id": "Q2",
+      "dmi": 9.95972748753569,
+      "inflation": 1.8597274875356895,
+      "slack": 8.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-08",
+      "group_id": "Q3",
+      "dmi": 9.936438687093467,
+      "inflation": 1.8364386870934668,
+      "slack": 8.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-08",
+      "group_id": "Q4",
+      "dmi": 9.926303969898267,
+      "inflation": 1.8263039698982686,
+      "slack": 8.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-08",
+      "group_id": "Q5",
+      "dmi": 9.881435849100843,
+      "inflation": 1.781435849100843,
+      "slack": 8.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-09",
+      "group_id": "Q1",
+      "dmi": 9.79670757272592,
+      "inflation": 1.9967075727259198,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-09",
+      "group_id": "Q2",
+      "dmi": 9.826193035649926,
+      "inflation": 2.026193035649926,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-09",
+      "group_id": "Q3",
+      "dmi": 9.847190959285538,
+      "inflation": 2.0471909592855386,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-09",
+      "group_id": "Q4",
+      "dmi": 9.854027165202332,
+      "inflation": 2.0540271652023323,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-09",
+      "group_id": "Q5",
+      "dmi": 9.834458156158835,
+      "inflation": 2.034458156158836,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-10",
+      "group_id": "Q1",
+      "dmi": 9.909938948282619,
+      "inflation": 2.109938948282619,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-10",
+      "group_id": "Q2",
+      "dmi": 9.95274609750622,
+      "inflation": 2.1527460975062196,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-10",
+      "group_id": "Q3",
+      "dmi": 9.994312220553462,
+      "inflation": 2.1943122205534626,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-10",
+      "group_id": "Q4",
+      "dmi": 10.008471016181135,
+      "inflation": 2.208471016181135,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-10",
+      "group_id": "Q5",
+      "dmi": 9.997764861831165,
+      "inflation": 2.197764861831164,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-11",
+      "group_id": "Q1",
+      "dmi": 9.530269634500637,
+      "inflation": 1.8302696345006364,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-11",
+      "group_id": "Q2",
+      "dmi": 9.524502169482112,
+      "inflation": 1.8245021694821117,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-11",
+      "group_id": "Q3",
+      "dmi": 9.505127408596596,
+      "inflation": 1.8051274085965963,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-11",
+      "group_id": "Q4",
+      "dmi": 9.49611829251003,
+      "inflation": 1.7961182925100294,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-11",
+      "group_id": "Q5",
+      "dmi": 9.466942415312634,
+      "inflation": 1.7669424153126334,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-12",
+      "group_id": "Q1",
+      "dmi": 9.697765023884868,
+      "inflation": 1.7977650238848675,
+      "slack": 7.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-12",
+      "group_id": "Q2",
+      "dmi": 9.693041298857379,
+      "inflation": 1.7930412988573785,
+      "slack": 7.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-12",
+      "group_id": "Q3",
+      "dmi": 9.675102055383338,
+      "inflation": 1.7751020553833374,
+      "slack": 7.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-12",
+      "group_id": "Q4",
+      "dmi": 9.664144933030808,
+      "inflation": 1.764144933030809,
+      "slack": 7.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2012-12",
+      "group_id": "Q5",
+      "dmi": 9.628922307052816,
+      "inflation": 1.728922307052816,
+      "slack": 7.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-01",
+      "group_id": "Q1",
+      "dmi": 9.638732151811496,
+      "inflation": 1.638732151811495,
+      "slack": 8.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-01",
+      "group_id": "Q2",
+      "dmi": 9.617445966054376,
+      "inflation": 1.617445966054376,
+      "slack": 8.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-01",
+      "group_id": "Q3",
+      "dmi": 9.57798089790413,
+      "inflation": 1.5779808979041299,
+      "slack": 8.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-01",
+      "group_id": "Q4",
+      "dmi": 9.55935290256064,
+      "inflation": 1.55935290256064,
+      "slack": 8.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-01",
+      "group_id": "Q5",
+      "dmi": 9.52093955952659,
+      "inflation": 1.5209395595265907,
+      "slack": 8.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-02",
+      "group_id": "Q1",
+      "dmi": 9.64599623669014,
+      "inflation": 1.9459962366901395,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-02",
+      "group_id": "Q2",
+      "dmi": 9.656312792705606,
+      "inflation": 1.9563127927056057,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-02",
+      "group_id": "Q3",
+      "dmi": 9.657893111676646,
+      "inflation": 1.9578931116766451,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-02",
+      "group_id": "Q4",
+      "dmi": 9.653839111984901,
+      "inflation": 1.9538391119849008,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-02",
+      "group_id": "Q5",
+      "dmi": 9.633701205047878,
+      "inflation": 1.9337012050478775,
+      "slack": 7.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-03",
+      "group_id": "Q1",
+      "dmi": 9.06164577336584,
+      "inflation": 1.5616457733658384,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-03",
+      "group_id": "Q2",
+      "dmi": 9.029580220450711,
+      "inflation": 1.5295802204507103,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-03",
+      "group_id": "Q3",
+      "dmi": 8.972867033385338,
+      "inflation": 1.4728670333853389,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-03",
+      "group_id": "Q4",
+      "dmi": 8.94343852590152,
+      "inflation": 1.4434385259015192,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-03",
+      "group_id": "Q5",
+      "dmi": 8.903956687421992,
+      "inflation": 1.4039566874219922,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-04",
+      "group_id": "Q1",
+      "dmi": 8.867107893107955,
+      "inflation": 1.267107893107955,
+      "slack": 7.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-04",
+      "group_id": "Q2",
+      "dmi": 8.794346274751767,
+      "inflation": 1.1943462747517675,
+      "slack": 7.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-04",
+      "group_id": "Q3",
+      "dmi": 8.681081113843241,
+      "inflation": 1.0810811138432408,
+      "slack": 7.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-04",
+      "group_id": "Q4",
+      "dmi": 8.634285700459847,
+      "inflation": 1.0342857004598471,
+      "slack": 7.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-04",
+      "group_id": "Q5",
+      "dmi": 8.573988100380207,
+      "inflation": 0.9739881003802076,
+      "slack": 7.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-05",
+      "group_id": "Q1",
+      "dmi": 8.94130129734883,
+      "inflation": 1.4413012973488293,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-05",
+      "group_id": "Q2",
+      "dmi": 8.898467615868038,
+      "inflation": 1.3984676158680376,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-05",
+      "group_id": "Q3",
+      "dmi": 8.821321084274608,
+      "inflation": 1.321321084274607,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-05",
+      "group_id": "Q4",
+      "dmi": 8.786192426666943,
+      "inflation": 1.2861924266669433,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-05",
+      "group_id": "Q5",
+      "dmi": 8.74684882288122,
+      "inflation": 1.2468488228812191,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-06",
+      "group_id": "Q1",
+      "dmi": 9.221960143908907,
+      "inflation": 1.7219601439089072,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-06",
+      "group_id": "Q2",
+      "dmi": 9.223337319351614,
+      "inflation": 1.7233373193516144,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-06",
+      "group_id": "Q3",
+      "dmi": 9.204733031429061,
+      "inflation": 1.704733031429062,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-06",
+      "group_id": "Q4",
+      "dmi": 9.18730230186216,
+      "inflation": 1.6873023018621591,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-06",
+      "group_id": "Q5",
+      "dmi": 9.159361308219554,
+      "inflation": 1.6593613082195535,
+      "slack": 7.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-07",
+      "group_id": "Q1",
+      "dmi": 9.177496746503282,
+      "inflation": 1.8774967465032821,
+      "slack": 7.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-07",
+      "group_id": "Q2",
+      "dmi": 9.194782683313845,
+      "inflation": 1.8947826833138448,
+      "slack": 7.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-07",
+      "group_id": "Q3",
+      "dmi": 9.202970301469374,
+      "inflation": 1.9029703014693755,
+      "slack": 7.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-07",
+      "group_id": "Q4",
+      "dmi": 9.196879880874146,
+      "inflation": 1.8968798808741472,
+      "slack": 7.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-07",
+      "group_id": "Q5",
+      "dmi": 9.180513980550003,
+      "inflation": 1.8805139805500026,
+      "slack": 7.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-08",
+      "group_id": "Q1",
+      "dmi": 8.753149937692754,
+      "inflation": 1.553149937692755,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-08",
+      "group_id": "Q2",
+      "dmi": 8.717717042300881,
+      "inflation": 1.5177170423008812,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-08",
+      "group_id": "Q3",
+      "dmi": 8.658591835093915,
+      "inflation": 1.4585918350939142,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-08",
+      "group_id": "Q4",
+      "dmi": 8.63130703633152,
+      "inflation": 1.4313070363315195,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-08",
+      "group_id": "Q5",
+      "dmi": 8.59308183402953,
+      "inflation": 1.3930818340295303,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-09",
+      "group_id": "Q1",
+      "dmi": 8.5106697628241,
+      "inflation": 1.3106697628241015,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-09",
+      "group_id": "Q2",
+      "dmi": 8.442547291324559,
+      "inflation": 1.2425472913245583,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-09",
+      "group_id": "Q3",
+      "dmi": 8.337103655198902,
+      "inflation": 1.137103655198901,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-09",
+      "group_id": "Q4",
+      "dmi": 8.29132695004721,
+      "inflation": 1.0913269500472111,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-09",
+      "group_id": "Q5",
+      "dmi": 8.236310080415958,
+      "inflation": 1.0363100804159586,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-10",
+      "group_id": "Q1",
+      "dmi": 8.323770634127964,
+      "inflation": 1.123770634127963,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-10",
+      "group_id": "Q2",
+      "dmi": 8.243265322951581,
+      "inflation": 1.043265322951581,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-10",
+      "group_id": "Q3",
+      "dmi": 8.120911487744491,
+      "inflation": 0.9209114877444913,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-10",
+      "group_id": "Q4",
+      "dmi": 8.06729121310416,
+      "inflation": 0.8672912131041599,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-10",
+      "group_id": "Q5",
+      "dmi": 8.011799786123024,
+      "inflation": 0.8117997861230242,
+      "slack": 7.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-11",
+      "group_id": "Q1",
+      "dmi": 8.195040814980642,
+      "inflation": 1.2950408149806414,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-11",
+      "group_id": "Q2",
+      "dmi": 8.14838946132344,
+      "inflation": 1.2483894613234403,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-11",
+      "group_id": "Q3",
+      "dmi": 8.070932200639774,
+      "inflation": 1.1709322006397738,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-11",
+      "group_id": "Q4",
+      "dmi": 8.032136524659977,
+      "inflation": 1.1321365246599768,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-11",
+      "group_id": "Q5",
+      "dmi": 7.996417522164206,
+      "inflation": 1.0964175221642058,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-12",
+      "group_id": "Q1",
+      "dmi": 8.168720273988612,
+      "inflation": 1.4687202739886107,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-12",
+      "group_id": "Q2",
+      "dmi": 8.14836526773291,
+      "inflation": 1.4483652677329095,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-12",
+      "group_id": "Q3",
+      "dmi": 8.10402667247408,
+      "inflation": 1.404026672474079,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-12",
+      "group_id": "Q4",
+      "dmi": 8.077217648846263,
+      "inflation": 1.3772176488462629,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2013-12",
+      "group_id": "Q5",
+      "dmi": 8.0543644403889,
+      "inflation": 1.3543644403889,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-01",
+      "group_id": "Q1",
+      "dmi": 8.14320089911173,
+      "inflation": 1.5432008991117296,
+      "slack": 6.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-01",
+      "group_id": "Q2",
+      "dmi": 8.12524807849892,
+      "inflation": 1.5252480784989197,
+      "slack": 6.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-01",
+      "group_id": "Q3",
+      "dmi": 8.074393859144894,
+      "inflation": 1.4743938591448957,
+      "slack": 6.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-01",
+      "group_id": "Q4",
+      "dmi": 8.042353624827875,
+      "inflation": 1.4423536248278745,
+      "slack": 6.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-01",
+      "group_id": "Q5",
+      "dmi": 8.013907497755273,
+      "inflation": 1.4139074977552735,
+      "slack": 6.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-02",
+      "group_id": "Q1",
+      "dmi": 7.97069153586592,
+      "inflation": 1.2706915358659199,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-02",
+      "group_id": "Q2",
+      "dmi": 7.896227745234158,
+      "inflation": 1.1962277452341574,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-02",
+      "group_id": "Q3",
+      "dmi": 7.7694211414515655,
+      "inflation": 1.0694211414515653,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-02",
+      "group_id": "Q4",
+      "dmi": 7.713289769519066,
+      "inflation": 1.0132897695190657,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-02",
+      "group_id": "Q5",
+      "dmi": 7.6486390293529825,
+      "inflation": 0.9486390293529823,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-03",
+      "group_id": "Q1",
+      "dmi": 8.33010370915484,
+      "inflation": 1.6301037091548398,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-03",
+      "group_id": "Q2",
+      "dmi": 8.26850339280441,
+      "inflation": 1.56850339280441,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-03",
+      "group_id": "Q3",
+      "dmi": 8.160956583973693,
+      "inflation": 1.4609565839736938,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-03",
+      "group_id": "Q4",
+      "dmi": 8.114123267369315,
+      "inflation": 1.414123267369316,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-03",
+      "group_id": "Q5",
+      "dmi": 8.051063056716217,
+      "inflation": 1.3510630567162174,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-04",
+      "group_id": "Q1",
+      "dmi": 8.181717318019327,
+      "inflation": 1.981717318019327,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-04",
+      "group_id": "Q2",
+      "dmi": 8.172159721731237,
+      "inflation": 1.972159721731237,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-04",
+      "group_id": "Q3",
+      "dmi": 8.141651841665126,
+      "inflation": 1.9416518416651263,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-04",
+      "group_id": "Q4",
+      "dmi": 8.11901305191462,
+      "inflation": 1.9190130519146198,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-04",
+      "group_id": "Q5",
+      "dmi": 8.084173587478432,
+      "inflation": 1.8841735874784327,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-05",
+      "group_id": "Q1",
+      "dmi": 8.534151756377334,
+      "inflation": 2.234151756377334,
+      "slack": 6.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-05",
+      "group_id": "Q2",
+      "dmi": 8.52453137492309,
+      "inflation": 2.224531374923089,
+      "slack": 6.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-05",
+      "group_id": "Q3",
+      "dmi": 8.4928058932164,
+      "inflation": 2.1928058932163985,
+      "slack": 6.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-05",
+      "group_id": "Q4",
+      "dmi": 8.469359311266295,
+      "inflation": 2.1693593112662946,
+      "slack": 6.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-05",
+      "group_id": "Q5",
+      "dmi": 8.415193024890671,
+      "inflation": 2.1151930248906714,
+      "slack": 6.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-06",
+      "group_id": "Q1",
+      "dmi": 8.2574056800163,
+      "inflation": 2.1574056800163,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-06",
+      "group_id": "Q2",
+      "dmi": 8.244879303314262,
+      "inflation": 2.144879303314262,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-06",
+      "group_id": "Q3",
+      "dmi": 8.211229073774811,
+      "inflation": 2.111229073774812,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-06",
+      "group_id": "Q4",
+      "dmi": 8.188165514423057,
+      "inflation": 2.088165514423057,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-06",
+      "group_id": "Q5",
+      "dmi": 8.141801130575281,
+      "inflation": 2.0418011305752826,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-07",
+      "group_id": "Q1",
+      "dmi": 8.330360232429518,
+      "inflation": 2.130360232429518,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-07",
+      "group_id": "Q2",
+      "dmi": 8.300100564869535,
+      "inflation": 2.1001005648695337,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-07",
+      "group_id": "Q3",
+      "dmi": 8.243374767353924,
+      "inflation": 2.0433747673539226,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-07",
+      "group_id": "Q4",
+      "dmi": 8.21008722601086,
+      "inflation": 2.0100872260108593,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-07",
+      "group_id": "Q5",
+      "dmi": 8.150630773564298,
+      "inflation": 1.9506307735642991,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-08",
+      "group_id": "Q1",
+      "dmi": 8.025861295093755,
+      "inflation": 1.925861295093756,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-08",
+      "group_id": "Q2",
+      "dmi": 7.968932826254177,
+      "inflation": 1.8689328262541771,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-08",
+      "group_id": "Q3",
+      "dmi": 7.880227272671175,
+      "inflation": 1.7802272726711754,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-08",
+      "group_id": "Q4",
+      "dmi": 7.835198456029829,
+      "inflation": 1.7351984560298295,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-08",
+      "group_id": "Q5",
+      "dmi": 7.757848957165231,
+      "inflation": 1.657848957165231,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-09",
+      "group_id": "Q1",
+      "dmi": 7.844046388761467,
+      "inflation": 1.9440463887614667,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-09",
+      "group_id": "Q2",
+      "dmi": 7.7785887432372975,
+      "inflation": 1.8785887432372972,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-09",
+      "group_id": "Q3",
+      "dmi": 7.680724428925074,
+      "inflation": 1.7807244289250734,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-09",
+      "group_id": "Q4",
+      "dmi": 7.637001805456418,
+      "inflation": 1.7370018054564174,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-09",
+      "group_id": "Q5",
+      "dmi": 7.549300718274183,
+      "inflation": 1.6493007182741826,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-10",
+      "group_id": "Q1",
+      "dmi": 7.669835604299752,
+      "inflation": 1.9698356042997522,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-10",
+      "group_id": "Q2",
+      "dmi": 7.601957723580061,
+      "inflation": 1.901957723580061,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-10",
+      "group_id": "Q3",
+      "dmi": 7.491679266068802,
+      "inflation": 1.791679266068802,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-10",
+      "group_id": "Q4",
+      "dmi": 7.447469587710082,
+      "inflation": 1.747469587710082,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-10",
+      "group_id": "Q5",
+      "dmi": 7.3484310329494935,
+      "inflation": 1.6484310329494933,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-11",
+      "group_id": "Q1",
+      "dmi": 7.534509994603495,
+      "inflation": 1.7345099946034948,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-11",
+      "group_id": "Q2",
+      "dmi": 7.431693867830397,
+      "inflation": 1.6316938678303972,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-11",
+      "group_id": "Q3",
+      "dmi": 7.271217332734076,
+      "inflation": 1.471217332734076,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-11",
+      "group_id": "Q4",
+      "dmi": 7.20656142734652,
+      "inflation": 1.40656142734652,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-11",
+      "group_id": "Q5",
+      "dmi": 7.075845952031718,
+      "inflation": 1.2758459520317178,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-12",
+      "group_id": "Q1",
+      "dmi": 6.921473569106812,
+      "inflation": 1.3214735691068125,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-12",
+      "group_id": "Q2",
+      "dmi": 6.750338511010917,
+      "inflation": 1.1503385110109177,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-12",
+      "group_id": "Q3",
+      "dmi": 6.494717837438685,
+      "inflation": 0.8947178374386855,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-12",
+      "group_id": "Q4",
+      "dmi": 6.3969433403871125,
+      "inflation": 0.7969433403871129,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2014-12",
+      "group_id": "Q5",
+      "dmi": 6.22963964103806,
+      "inflation": 0.62963964103806,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-01",
+      "group_id": "Q1",
+      "dmi": 6.25908112287415,
+      "inflation": 0.5590811228741499,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-01",
+      "group_id": "Q2",
+      "dmi": 5.997539504654676,
+      "inflation": 0.2975395046546758,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-01",
+      "group_id": "Q3",
+      "dmi": 5.628167320993522,
+      "inflation": -0.07183267900647827,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-01",
+      "group_id": "Q4",
+      "dmi": 5.499303350094149,
+      "inflation": -0.20069664990585157,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-01",
+      "group_id": "Q5",
+      "dmi": 5.302484985187013,
+      "inflation": -0.397515014812988,
+      "slack": 5.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-02",
+      "group_id": "Q1",
+      "dmi": 6.068420567214201,
+      "inflation": 0.5684205672142006,
+      "slack": 5.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-02",
+      "group_id": "Q2",
+      "dmi": 5.827196578956568,
+      "inflation": 0.32719657895656784,
+      "slack": 5.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-02",
+      "group_id": "Q3",
+      "dmi": 5.489291038365669,
+      "inflation": -0.010708961634331438,
+      "slack": 5.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-02",
+      "group_id": "Q4",
+      "dmi": 5.3722463874491595,
+      "inflation": -0.1277536125508405,
+      "slack": 5.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-02",
+      "group_id": "Q5",
+      "dmi": 5.191417972092344,
+      "inflation": -0.30858202790765565,
+      "slack": 5.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-03",
+      "group_id": "Q1",
+      "dmi": 5.851208255017855,
+      "inflation": 0.4512082550178542,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-03",
+      "group_id": "Q2",
+      "dmi": 5.637717585444686,
+      "inflation": 0.23771758544468558,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-03",
+      "group_id": "Q3",
+      "dmi": 5.334563652059328,
+      "inflation": -0.06543634794067277,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-03",
+      "group_id": "Q4",
+      "dmi": 5.230606968889335,
+      "inflation": -0.16939303111066506,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-03",
+      "group_id": "Q5",
+      "dmi": 5.072350745640703,
+      "inflation": -0.3276492543592968,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-04",
+      "group_id": "Q1",
+      "dmi": 5.708446112296168,
+      "inflation": 0.3084461122961679,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-04",
+      "group_id": "Q2",
+      "dmi": 5.472355413111858,
+      "inflation": 0.07235541311185756,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-04",
+      "group_id": "Q3",
+      "dmi": 5.133549575410774,
+      "inflation": -0.2664504245892263,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-04",
+      "group_id": "Q4",
+      "dmi": 5.015042463372083,
+      "inflation": -0.38495753662791676,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-04",
+      "group_id": "Q5",
+      "dmi": 4.850038635243332,
+      "inflation": -0.5499613647566681,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-05",
+      "group_id": "Q1",
+      "dmi": 5.9856885133903805,
+      "inflation": 0.3856885133903809,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-05",
+      "group_id": "Q2",
+      "dmi": 5.805924423753112,
+      "inflation": 0.20592442375311215,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-05",
+      "group_id": "Q3",
+      "dmi": 5.535042072679558,
+      "inflation": -0.06495792732044148,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-05",
+      "group_id": "Q4",
+      "dmi": 5.437627532663986,
+      "inflation": -0.16237246733601385,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-05",
+      "group_id": "Q5",
+      "dmi": 5.30122847489492,
+      "inflation": -0.2987715251050793,
+      "slack": 5.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-06",
+      "group_id": "Q1",
+      "dmi": 5.847443821476046,
+      "inflation": 0.5474438214760458,
+      "slack": 5.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-06",
+      "group_id": "Q2",
+      "dmi": 5.68223932110879,
+      "inflation": 0.38223932110879044,
+      "slack": 5.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-06",
+      "group_id": "Q3",
+      "dmi": 5.428288001224841,
+      "inflation": 0.12828800122484108,
+      "slack": 5.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-06",
+      "group_id": "Q4",
+      "dmi": 5.336003928671246,
+      "inflation": 0.03600392867124658,
+      "slack": 5.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-06",
+      "group_id": "Q5",
+      "dmi": 5.205559881325145,
+      "inflation": -0.09444011867485447,
+      "slack": 5.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-07",
+      "group_id": "Q1",
+      "dmi": 5.745827998135251,
+      "inflation": 0.545827998135251,
+      "slack": 5.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-07",
+      "group_id": "Q2",
+      "dmi": 5.589349292509134,
+      "inflation": 0.3893492925091335,
+      "slack": 5.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-07",
+      "group_id": "Q3",
+      "dmi": 5.34705416645,
+      "inflation": 0.14705416645000025,
+      "slack": 5.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-07",
+      "group_id": "Q4",
+      "dmi": 5.259936512604897,
+      "inflation": 0.05993651260489674,
+      "slack": 5.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-07",
+      "group_id": "Q5",
+      "dmi": 5.138089793493467,
+      "inflation": -0.06191020650653245,
+      "slack": 5.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-08",
+      "group_id": "Q1",
+      "dmi": 5.629041778047689,
+      "inflation": 0.5290417780476897,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-08",
+      "group_id": "Q2",
+      "dmi": 5.466700342239689,
+      "inflation": 0.3667003422396897,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-08",
+      "group_id": "Q3",
+      "dmi": 5.219431495450239,
+      "inflation": 0.11943149545023957,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-08",
+      "group_id": "Q4",
+      "dmi": 5.1340030510843855,
+      "inflation": 0.03400305108438584,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-08",
+      "group_id": "Q5",
+      "dmi": 5.0165516105109615,
+      "inflation": -0.0834483894890381,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-09",
+      "group_id": "Q1",
+      "dmi": 5.329113718899299,
+      "inflation": 0.32911371889929875,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-09",
+      "group_id": "Q2",
+      "dmi": 5.124673056440483,
+      "inflation": 0.12467305644048299,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-09",
+      "group_id": "Q3",
+      "dmi": 4.824627207268968,
+      "inflation": -0.17537279273103223,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-09",
+      "group_id": "Q4",
+      "dmi": 4.7194074908441035,
+      "inflation": -0.28059250915589695,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-09",
+      "group_id": "Q5",
+      "dmi": 4.5887104269385866,
+      "inflation": -0.411289573061413,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-10",
+      "group_id": "Q1",
+      "dmi": 5.486876391457947,
+      "inflation": 0.4868763914579466,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-10",
+      "group_id": "Q2",
+      "dmi": 5.296872662230752,
+      "inflation": 0.2968726622307516,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-10",
+      "group_id": "Q3",
+      "dmi": 5.016726577852166,
+      "inflation": 0.016726577852166358,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-10",
+      "group_id": "Q4",
+      "dmi": 4.912178501527471,
+      "inflation": -0.08782149847252896,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-10",
+      "group_id": "Q5",
+      "dmi": 4.790926009440395,
+      "inflation": -0.20907399055960507,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-11",
+      "group_id": "Q1",
+      "dmi": 5.772433363316993,
+      "inflation": 0.6724333633169932,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-11",
+      "group_id": "Q2",
+      "dmi": 5.62335589309711,
+      "inflation": 0.5233558930971105,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-11",
+      "group_id": "Q3",
+      "dmi": 5.397290259690896,
+      "inflation": 0.2972902596908966,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-11",
+      "group_id": "Q4",
+      "dmi": 5.308829783875064,
+      "inflation": 0.20882978387506412,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-11",
+      "group_id": "Q5",
+      "dmi": 5.2178905264883175,
+      "inflation": 0.11789052648831788,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-12",
+      "group_id": "Q1",
+      "dmi": 5.746180012548581,
+      "inflation": 0.7461800125485807,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-12",
+      "group_id": "Q2",
+      "dmi": 5.638812148059831,
+      "inflation": 0.6388121480598308,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-12",
+      "group_id": "Q3",
+      "dmi": 5.471889156850991,
+      "inflation": 0.47188915685099087,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-12",
+      "group_id": "Q4",
+      "dmi": 5.403354060032113,
+      "inflation": 0.4033540600321128,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2015-12",
+      "group_id": "Q5",
+      "dmi": 5.346256973899317,
+      "inflation": 0.3462569738993171,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-01",
+      "group_id": "Q1",
+      "dmi": 6.109378355463053,
+      "inflation": 1.3093783554630534,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-01",
+      "group_id": "Q2",
+      "dmi": 6.075699943867048,
+      "inflation": 1.275699943867048,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-01",
+      "group_id": "Q3",
+      "dmi": 6.004642788457644,
+      "inflation": 1.2046427884576438,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-01",
+      "group_id": "Q4",
+      "dmi": 5.9664684319494965,
+      "inflation": 1.1664684319494967,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-01",
+      "group_id": "Q5",
+      "dmi": 5.93422184841121,
+      "inflation": 1.1342218484112099,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-02",
+      "group_id": "Q1",
+      "dmi": 5.918171169178262,
+      "inflation": 1.0181711691782613,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-02",
+      "group_id": "Q2",
+      "dmi": 5.823291833944418,
+      "inflation": 0.9232918339444174,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-02",
+      "group_id": "Q3",
+      "dmi": 5.6691831600944225,
+      "inflation": 0.7691831600944221,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-02",
+      "group_id": "Q4",
+      "dmi": 5.612319273539941,
+      "inflation": 0.7123192735399408,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-02",
+      "group_id": "Q5",
+      "dmi": 5.549608518518186,
+      "inflation": 0.6496085185181855,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-03",
+      "group_id": "Q1",
+      "dmi": 5.870229919804699,
+      "inflation": 0.8702299198046992,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-03",
+      "group_id": "Q2",
+      "dmi": 5.764903838267861,
+      "inflation": 0.7649038382678608,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-03",
+      "group_id": "Q3",
+      "dmi": 5.593979161627445,
+      "inflation": 0.5939791616274448,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-03",
+      "group_id": "Q4",
+      "dmi": 5.527225813334642,
+      "inflation": 0.5272258133346419,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-03",
+      "group_id": "Q5",
+      "dmi": 5.465751690237637,
+      "inflation": 0.46575169023763685,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-04",
+      "group_id": "Q1",
+      "dmi": 6.2181411075455335,
+      "inflation": 1.1181411075455339,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-04",
+      "group_id": "Q2",
+      "dmi": 6.148139463009434,
+      "inflation": 1.0481394630094343,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-04",
+      "group_id": "Q3",
+      "dmi": 6.023780705815335,
+      "inflation": 0.9237807058153358,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-04",
+      "group_id": "Q4",
+      "dmi": 5.97343089973344,
+      "inflation": 0.8734308997334406,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-04",
+      "group_id": "Q5",
+      "dmi": 5.927501330431368,
+      "inflation": 0.8275013304313683,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-05",
+      "group_id": "Q1",
+      "dmi": 5.778368532943441,
+      "inflation": 0.9783685329434411,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-05",
+      "group_id": "Q2",
+      "dmi": 5.678663735196672,
+      "inflation": 0.878663735196672,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-05",
+      "group_id": "Q3",
+      "dmi": 5.513129409402602,
+      "inflation": 0.7131294094026019,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-05",
+      "group_id": "Q4",
+      "dmi": 5.452481927284998,
+      "inflation": 0.652481927284998,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-05",
+      "group_id": "Q5",
+      "dmi": 5.396221518410944,
+      "inflation": 0.5962215184109443,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-06",
+      "group_id": "Q1",
+      "dmi": 5.803341851051831,
+      "inflation": 0.903341851051831,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-06",
+      "group_id": "Q2",
+      "dmi": 5.705891906726841,
+      "inflation": 0.8058919067268411,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-06",
+      "group_id": "Q3",
+      "dmi": 5.540199883548465,
+      "inflation": 0.6401998835484646,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-06",
+      "group_id": "Q4",
+      "dmi": 5.477553124713593,
+      "inflation": 0.5775531247135923,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-06",
+      "group_id": "Q5",
+      "dmi": 5.423088438061681,
+      "inflation": 0.5230884380616807,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-07",
+      "group_id": "Q1",
+      "dmi": 5.552498148019498,
+      "inflation": 0.7524981480194981,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-07",
+      "group_id": "Q2",
+      "dmi": 5.433607523506208,
+      "inflation": 0.6336075235062077,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-07",
+      "group_id": "Q3",
+      "dmi": 5.233426186312813,
+      "inflation": 0.43342618631281304,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-07",
+      "group_id": "Q4",
+      "dmi": 5.159452979227592,
+      "inflation": 0.35945297922759245,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-07",
+      "group_id": "Q5",
+      "dmi": 5.088402667440501,
+      "inflation": 0.2884026674405016,
+      "slack": 4.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-08",
+      "group_id": "Q1",
+      "dmi": 5.828040728409219,
+      "inflation": 0.9280407284092185,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-08",
+      "group_id": "Q2",
+      "dmi": 5.728646283488022,
+      "inflation": 0.8286462834880215,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-08",
+      "group_id": "Q3",
+      "dmi": 5.5424459698588295,
+      "inflation": 0.6424459698588292,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-08",
+      "group_id": "Q4",
+      "dmi": 5.4711595974077225,
+      "inflation": 0.5711595974077222,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-08",
+      "group_id": "Q5",
+      "dmi": 5.400345738979524,
+      "inflation": 0.5003457389795241,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-09",
+      "group_id": "Q1",
+      "dmi": 6.234697811103391,
+      "inflation": 1.2346978111033913,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-09",
+      "group_id": "Q2",
+      "dmi": 6.203067128202662,
+      "inflation": 1.2030671282026617,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-09",
+      "group_id": "Q3",
+      "dmi": 6.089916891867659,
+      "inflation": 1.0899168918676594,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-09",
+      "group_id": "Q4",
+      "dmi": 6.0419220795664375,
+      "inflation": 1.0419220795664375,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-09",
+      "group_id": "Q5",
+      "dmi": 5.989888757538737,
+      "inflation": 0.9898887575387372,
+      "slack": 5.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-10",
+      "group_id": "Q1",
+      "dmi": 6.246630161167206,
+      "inflation": 1.346630161167206,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-10",
+      "group_id": "Q2",
+      "dmi": 6.239312235785584,
+      "inflation": 1.3393122357855836,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-10",
+      "group_id": "Q3",
+      "dmi": 6.160202937069344,
+      "inflation": 1.2602029370693435,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-10",
+      "group_id": "Q4",
+      "dmi": 6.125382078649751,
+      "inflation": 1.2253820786497505,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-10",
+      "group_id": "Q5",
+      "dmi": 6.0841157308215115,
+      "inflation": 1.1841157308215111,
+      "slack": 4.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-11",
+      "group_id": "Q1",
+      "dmi": 6.093114765611614,
+      "inflation": 1.3931147656116138,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-11",
+      "group_id": "Q2",
+      "dmi": 6.093663285259717,
+      "inflation": 1.3936632852597164,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-11",
+      "group_id": "Q3",
+      "dmi": 6.025078436460103,
+      "inflation": 1.3250784364601031,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-11",
+      "group_id": "Q4",
+      "dmi": 5.994124081112913,
+      "inflation": 1.2941240811129129,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-11",
+      "group_id": "Q5",
+      "dmi": 5.961782019228286,
+      "inflation": 1.2617820192282858,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-12",
+      "group_id": "Q1",
+      "dmi": 6.434828795645127,
+      "inflation": 1.734828795645127,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-12",
+      "group_id": "Q2",
+      "dmi": 6.4735975365212655,
+      "inflation": 1.7735975365212653,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-12",
+      "group_id": "Q3",
+      "dmi": 6.450557453987578,
+      "inflation": 1.750557453987578,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-12",
+      "group_id": "Q4",
+      "dmi": 6.431089313251144,
+      "inflation": 1.731089313251144,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2016-12",
+      "group_id": "Q5",
+      "dmi": 6.41070456736977,
+      "inflation": 1.7107045673697696,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-01",
+      "group_id": "Q1",
+      "dmi": 6.7885819582965095,
+      "inflation": 2.0885819582965093,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-01",
+      "group_id": "Q2",
+      "dmi": 6.870812927700938,
+      "inflation": 2.170812927700938,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-01",
+      "group_id": "Q3",
+      "dmi": 6.907962676824482,
+      "inflation": 2.207962676824482,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-01",
+      "group_id": "Q4",
+      "dmi": 6.912982734154134,
+      "inflation": 2.212982734154134,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-01",
+      "group_id": "Q5",
+      "dmi": 6.915345624605414,
+      "inflation": 2.2153456246054137,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-02",
+      "group_id": "Q1",
+      "dmi": 6.905143681525212,
+      "inflation": 2.3051436815252124,
+      "slack": 4.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-02",
+      "group_id": "Q2",
+      "dmi": 7.015596693488653,
+      "inflation": 2.415596693488653,
+      "slack": 4.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-02",
+      "group_id": "Q3",
+      "dmi": 7.0914507057849585,
+      "inflation": 2.491450705784959,
+      "slack": 4.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-02",
+      "group_id": "Q4",
+      "dmi": 7.108472618831625,
+      "inflation": 2.5084726188316253,
+      "slack": 4.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-02",
+      "group_id": "Q5",
+      "dmi": 7.129307552066151,
+      "inflation": 2.529307552066151,
+      "slack": 4.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-03",
+      "group_id": "Q1",
+      "dmi": 6.5306050952140335,
+      "inflation": 2.130605095214033,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-03",
+      "group_id": "Q2",
+      "dmi": 6.6175338895544575,
+      "inflation": 2.217533889554457,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-03",
+      "group_id": "Q3",
+      "dmi": 6.64298520402213,
+      "inflation": 2.24298520402213,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-03",
+      "group_id": "Q4",
+      "dmi": 6.654845921487103,
+      "inflation": 2.254845921487103,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-03",
+      "group_id": "Q5",
+      "dmi": 6.618148364463191,
+      "inflation": 2.2181483644631905,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-04",
+      "group_id": "Q1",
+      "dmi": 6.404437904932655,
+      "inflation": 2.0044379049326544,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-04",
+      "group_id": "Q2",
+      "dmi": 6.477084024223375,
+      "inflation": 2.0770840242233746,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-04",
+      "group_id": "Q3",
+      "dmi": 6.472222661593171,
+      "inflation": 2.0722226615931705,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-04",
+      "group_id": "Q4",
+      "dmi": 6.4755379728843785,
+      "inflation": 2.075537972884378,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-04",
+      "group_id": "Q5",
+      "dmi": 6.420670728586005,
+      "inflation": 2.020670728586005,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-05",
+      "group_id": "Q1",
+      "dmi": 6.187821289342451,
+      "inflation": 1.7878212893424505,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-05",
+      "group_id": "Q2",
+      "dmi": 6.2237702729782205,
+      "inflation": 1.8237702729782201,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-05",
+      "group_id": "Q3",
+      "dmi": 6.176305422715208,
+      "inflation": 1.7763054227152075,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-05",
+      "group_id": "Q4",
+      "dmi": 6.161361207443613,
+      "inflation": 1.7613612074436125,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-05",
+      "group_id": "Q5",
+      "dmi": 6.089379790776791,
+      "inflation": 1.6893797907767905,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-06",
+      "group_id": "Q1",
+      "dmi": 5.891569845199503,
+      "inflation": 1.591569845199503,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-06",
+      "group_id": "Q2",
+      "dmi": 5.901838269848099,
+      "inflation": 1.6018382698480993,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-06",
+      "group_id": "Q3",
+      "dmi": 5.822340122620669,
+      "inflation": 1.522340122620669,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-06",
+      "group_id": "Q4",
+      "dmi": 5.798521375740447,
+      "inflation": 1.498521375740447,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-06",
+      "group_id": "Q5",
+      "dmi": 5.71407941535856,
+      "inflation": 1.41407941535856,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-07",
+      "group_id": "Q1",
+      "dmi": 6.000425480068013,
+      "inflation": 1.700425480068013,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-07",
+      "group_id": "Q2",
+      "dmi": 6.024643699860273,
+      "inflation": 1.7246436998602732,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-07",
+      "group_id": "Q3",
+      "dmi": 5.967020031762112,
+      "inflation": 1.667020031762112,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-07",
+      "group_id": "Q4",
+      "dmi": 5.9544349736278495,
+      "inflation": 1.6544349736278496,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-07",
+      "group_id": "Q5",
+      "dmi": 5.879642545791104,
+      "inflation": 1.5796425457911045,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-08",
+      "group_id": "Q1",
+      "dmi": 6.268464029992345,
+      "inflation": 1.868464029992345,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-08",
+      "group_id": "Q2",
+      "dmi": 6.323219767344686,
+      "inflation": 1.923219767344686,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-08",
+      "group_id": "Q3",
+      "dmi": 6.311008463965125,
+      "inflation": 1.9110084639651248,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-08",
+      "group_id": "Q4",
+      "dmi": 6.314101421902581,
+      "inflation": 1.914101421902581,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-08",
+      "group_id": "Q5",
+      "dmi": 6.260753882989719,
+      "inflation": 1.8607538829897186,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-09",
+      "group_id": "Q1",
+      "dmi": 6.417255325722156,
+      "inflation": 2.117255325722156,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-09",
+      "group_id": "Q2",
+      "dmi": 6.506551519466515,
+      "inflation": 2.2065515194665153,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-09",
+      "group_id": "Q3",
+      "dmi": 6.551257813847829,
+      "inflation": 2.251257813847829,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-09",
+      "group_id": "Q4",
+      "dmi": 6.572499499899738,
+      "inflation": 2.2724994998997383,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-09",
+      "group_id": "Q5",
+      "dmi": 6.545182034131332,
+      "inflation": 2.245182034131332,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-10",
+      "group_id": "Q1",
+      "dmi": 6.179040822416911,
+      "inflation": 1.979040822416911,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-10",
+      "group_id": "Q2",
+      "dmi": 6.237338947418088,
+      "inflation": 2.037338947418088,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-10",
+      "group_id": "Q3",
+      "dmi": 6.240613144813852,
+      "inflation": 2.040613144813852,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-10",
+      "group_id": "Q4",
+      "dmi": 6.246412891643934,
+      "inflation": 2.046412891643934,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-10",
+      "group_id": "Q5",
+      "dmi": 6.208217600786511,
+      "inflation": 2.0082176007865105,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-11",
+      "group_id": "Q1",
+      "dmi": 6.324882616979451,
+      "inflation": 2.124882616979451,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-11",
+      "group_id": "Q2",
+      "dmi": 6.40594180312379,
+      "inflation": 2.20594180312379,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-11",
+      "group_id": "Q3",
+      "dmi": 6.437982026405505,
+      "inflation": 2.237982026405505,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-11",
+      "group_id": "Q4",
+      "dmi": 6.447214352130889,
+      "inflation": 2.2472143521308885,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-11",
+      "group_id": "Q5",
+      "dmi": 6.414526812919138,
+      "inflation": 2.2145268129191376,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-12",
+      "group_id": "Q1",
+      "dmi": 6.17283409079384,
+      "inflation": 2.0728340907938403,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-12",
+      "group_id": "Q2",
+      "dmi": 6.230846891282045,
+      "inflation": 2.1308468912820455,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-12",
+      "group_id": "Q3",
+      "dmi": 6.236793987983409,
+      "inflation": 2.1367939879834097,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-12",
+      "group_id": "Q4",
+      "dmi": 6.237628574648831,
+      "inflation": 2.137628574648831,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2017-12",
+      "group_id": "Q5",
+      "dmi": 6.193432620883728,
+      "inflation": 2.0934326208837284,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-01",
+      "group_id": "Q1",
+      "dmi": 6.052343703230997,
+      "inflation": 2.0523437032309966,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-01",
+      "group_id": "Q2",
+      "dmi": 6.1027918500984955,
+      "inflation": 2.1027918500984955,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-01",
+      "group_id": "Q3",
+      "dmi": 6.096616776044891,
+      "inflation": 2.0966167760448906,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-01",
+      "group_id": "Q4",
+      "dmi": 6.095868164145953,
+      "inflation": 2.095868164145953,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-01",
+      "group_id": "Q5",
+      "dmi": 6.0377740993366755,
+      "inflation": 2.0377740993366755,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-02",
+      "group_id": "Q1",
+      "dmi": 6.214130102481781,
+      "inflation": 2.1141301024817816,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-02",
+      "group_id": "Q2",
+      "dmi": 6.2869850876080395,
+      "inflation": 2.18698508760804,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-02",
+      "group_id": "Q3",
+      "dmi": 6.309585913666045,
+      "inflation": 2.2095859136660456,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-02",
+      "group_id": "Q4",
+      "dmi": 6.319327897297174,
+      "inflation": 2.219327897297174,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-02",
+      "group_id": "Q5",
+      "dmi": 6.268844669823366,
+      "inflation": 2.1688446698233665,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-03",
+      "group_id": "Q1",
+      "dmi": 6.18524223248282,
+      "inflation": 2.1852422324828202,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-03",
+      "group_id": "Q2",
+      "dmi": 6.2416152545089885,
+      "inflation": 2.2416152545089885,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-03",
+      "group_id": "Q3",
+      "dmi": 6.260088811778149,
+      "inflation": 2.2600888117781492,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-03",
+      "group_id": "Q4",
+      "dmi": 6.258686900244777,
+      "inflation": 2.2586869002447774,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-03",
+      "group_id": "Q5",
+      "dmi": 6.231738329772437,
+      "inflation": 2.231738329772437,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-04",
+      "group_id": "Q1",
+      "dmi": 6.271705597408635,
+      "inflation": 2.2717055974086353,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-04",
+      "group_id": "Q2",
+      "dmi": 6.328023727826145,
+      "inflation": 2.328023727826145,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-04",
+      "group_id": "Q3",
+      "dmi": 6.351179317001018,
+      "inflation": 2.3511793170010176,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-04",
+      "group_id": "Q4",
+      "dmi": 6.3497162043703,
+      "inflation": 2.3497162043703,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-04",
+      "group_id": "Q5",
+      "dmi": 6.319475468373788,
+      "inflation": 2.3194754683737884,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-05",
+      "group_id": "Q1",
+      "dmi": 6.298760698401314,
+      "inflation": 2.4987606984013144,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-05",
+      "group_id": "Q2",
+      "dmi": 6.387532511753276,
+      "inflation": 2.5875325117532766,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-05",
+      "group_id": "Q3",
+      "dmi": 6.4561902789473455,
+      "inflation": 2.6561902789473457,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-05",
+      "group_id": "Q4",
+      "dmi": 6.468381762028549,
+      "inflation": 2.668381762028549,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-05",
+      "group_id": "Q5",
+      "dmi": 6.459464228233843,
+      "inflation": 2.659464228233843,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-06",
+      "group_id": "Q1",
+      "dmi": 6.592831153092989,
+      "inflation": 2.5928311530929893,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-06",
+      "group_id": "Q2",
+      "dmi": 6.693926339887098,
+      "inflation": 2.6939263398870983,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-06",
+      "group_id": "Q3",
+      "dmi": 6.785733813255753,
+      "inflation": 2.785733813255753,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-06",
+      "group_id": "Q4",
+      "dmi": 6.802918718045255,
+      "inflation": 2.8029187180452553,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-06",
+      "group_id": "Q5",
+      "dmi": 6.804093029395838,
+      "inflation": 2.8040930293958377,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-07",
+      "group_id": "Q1",
+      "dmi": 6.442309546527599,
+      "inflation": 2.642309546527599,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-07",
+      "group_id": "Q2",
+      "dmi": 6.552640194398936,
+      "inflation": 2.7526401943989365,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-07",
+      "group_id": "Q3",
+      "dmi": 6.66227367314027,
+      "inflation": 2.86227367314027,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-07",
+      "group_id": "Q4",
+      "dmi": 6.681506849581661,
+      "inflation": 2.881506849581661,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-07",
+      "group_id": "Q5",
+      "dmi": 6.695300189681293,
+      "inflation": 2.8953001896812935,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-08",
+      "group_id": "Q1",
+      "dmi": 6.243929884197571,
+      "inflation": 2.443929884197571,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-08",
+      "group_id": "Q2",
+      "dmi": 6.338697636862452,
+      "inflation": 2.5386976368624525,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-08",
+      "group_id": "Q3",
+      "dmi": 6.427452906532457,
+      "inflation": 2.627452906532457,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-08",
+      "group_id": "Q4",
+      "dmi": 6.432640885721971,
+      "inflation": 2.6326408857219707,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-08",
+      "group_id": "Q5",
+      "dmi": 6.4411447953478715,
+      "inflation": 2.6411447953478717,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-09",
+      "group_id": "Q1",
+      "dmi": 5.797573579434942,
+      "inflation": 2.0975735794349415,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-09",
+      "group_id": "Q2",
+      "dmi": 5.840336464779269,
+      "inflation": 2.140336464779269,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-09",
+      "group_id": "Q3",
+      "dmi": 5.864853354298635,
+      "inflation": 2.164853354298635,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-09",
+      "group_id": "Q4",
+      "dmi": 5.854364396997721,
+      "inflation": 2.154364396997721,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-09",
+      "group_id": "Q5",
+      "dmi": 5.844316825865578,
+      "inflation": 2.1443168258655776,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-10",
+      "group_id": "Q1",
+      "dmi": 6.06224310276697,
+      "inflation": 2.26224310276697,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-10",
+      "group_id": "Q2",
+      "dmi": 6.139162583746268,
+      "inflation": 2.339162583746268,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-10",
+      "group_id": "Q3",
+      "dmi": 6.205880448856168,
+      "inflation": 2.405880448856168,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-10",
+      "group_id": "Q4",
+      "dmi": 6.209346543372992,
+      "inflation": 2.409346543372992,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-10",
+      "group_id": "Q5",
+      "dmi": 6.211521538299177,
+      "inflation": 2.4115215382991773,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-11",
+      "group_id": "Q1",
+      "dmi": 5.855992163440501,
+      "inflation": 2.055992163440501,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-11",
+      "group_id": "Q2",
+      "dmi": 5.887875717374121,
+      "inflation": 2.0878757173741214,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-11",
+      "group_id": "Q3",
+      "dmi": 5.883821596899926,
+      "inflation": 2.0838215968999263,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-11",
+      "group_id": "Q4",
+      "dmi": 5.871397427366839,
+      "inflation": 2.071397427366839,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-11",
+      "group_id": "Q5",
+      "dmi": 5.839655122112882,
+      "inflation": 2.0396551221128822,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-12",
+      "group_id": "Q1",
+      "dmi": 5.791877473858705,
+      "inflation": 1.8918774738587052,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-12",
+      "group_id": "Q2",
+      "dmi": 5.778466921788036,
+      "inflation": 1.8784669217880356,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-12",
+      "group_id": "Q3",
+      "dmi": 5.718754428390168,
+      "inflation": 1.818754428390168,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-12",
+      "group_id": "Q4",
+      "dmi": 5.692858563005418,
+      "inflation": 1.7928585630054172,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2018-12",
+      "group_id": "Q5",
+      "dmi": 5.648350083447337,
+      "inflation": 1.7483500834473364,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-01",
+      "group_id": "Q1",
+      "dmi": 5.6106474321808895,
+      "inflation": 1.6106474321808895,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-01",
+      "group_id": "Q2",
+      "dmi": 5.552764572877785,
+      "inflation": 1.552764572877785,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-01",
+      "group_id": "Q3",
+      "dmi": 5.441296945460557,
+      "inflation": 1.4412969454605573,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-01",
+      "group_id": "Q4",
+      "dmi": 5.4010495892862185,
+      "inflation": 1.4010495892862185,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-01",
+      "group_id": "Q5",
+      "dmi": 5.344804720547432,
+      "inflation": 1.3448047205474323,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-02",
+      "group_id": "Q1",
+      "dmi": 5.457213538078572,
+      "inflation": 1.6572135380785724,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-02",
+      "group_id": "Q2",
+      "dmi": 5.394388569425109,
+      "inflation": 1.5943885694251092,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-02",
+      "group_id": "Q3",
+      "dmi": 5.277422411729701,
+      "inflation": 1.4774224117297008,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-02",
+      "group_id": "Q4",
+      "dmi": 5.230055196316249,
+      "inflation": 1.4300551963162489,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-02",
+      "group_id": "Q5",
+      "dmi": 5.164472867645316,
+      "inflation": 1.3644728676453166,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-03",
+      "group_id": "Q1",
+      "dmi": 5.74519280347134,
+      "inflation": 1.9451928034713406,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-03",
+      "group_id": "Q2",
+      "dmi": 5.720853615768236,
+      "inflation": 1.9208536157682365,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-03",
+      "group_id": "Q3",
+      "dmi": 5.654463411145057,
+      "inflation": 1.8544634111450575,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-03",
+      "group_id": "Q4",
+      "dmi": 5.617068542140876,
+      "inflation": 1.817068542140876,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-03",
+      "group_id": "Q5",
+      "dmi": 5.570845200126625,
+      "inflation": 1.770845200126625,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-04",
+      "group_id": "Q1",
+      "dmi": 5.666975809533156,
+      "inflation": 1.9669758095331558,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-04",
+      "group_id": "Q2",
+      "dmi": 5.66418404808143,
+      "inflation": 1.9641840480814299,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-04",
+      "group_id": "Q3",
+      "dmi": 5.630573104615219,
+      "inflation": 1.9305731046152186,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-04",
+      "group_id": "Q4",
+      "dmi": 5.599843810649271,
+      "inflation": 1.899843810649271,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-04",
+      "group_id": "Q5",
+      "dmi": 5.578761515610328,
+      "inflation": 1.8787615156103277,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-05",
+      "group_id": "Q1",
+      "dmi": 5.465339037629954,
+      "inflation": 1.865339037629954,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-05",
+      "group_id": "Q2",
+      "dmi": 5.444073787339551,
+      "inflation": 1.8440737873395507,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-05",
+      "group_id": "Q3",
+      "dmi": 5.381020874974759,
+      "inflation": 1.7810208749747591,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-05",
+      "group_id": "Q4",
+      "dmi": 5.340874130712644,
+      "inflation": 1.740874130712644,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-05",
+      "group_id": "Q5",
+      "dmi": 5.294374340052618,
+      "inflation": 1.6943743400526179,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-06",
+      "group_id": "Q1",
+      "dmi": 5.341110932230528,
+      "inflation": 1.7411109322305274,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-06",
+      "group_id": "Q2",
+      "dmi": 5.288915169366378,
+      "inflation": 1.6889151693663784,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-06",
+      "group_id": "Q3",
+      "dmi": 5.1886511256205665,
+      "inflation": 1.588651125620566,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-06",
+      "group_id": "Q4",
+      "dmi": 5.14173041044714,
+      "inflation": 1.5417304104471397,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-06",
+      "group_id": "Q5",
+      "dmi": 5.080041745189565,
+      "inflation": 1.4800417451895642,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-07",
+      "group_id": "Q1",
+      "dmi": 5.564870585025447,
+      "inflation": 1.8648705850254466,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-07",
+      "group_id": "Q2",
+      "dmi": 5.524085770810258,
+      "inflation": 1.8240857708102576,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-07",
+      "group_id": "Q3",
+      "dmi": 5.431008866070694,
+      "inflation": 1.7310088660706935,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-07",
+      "group_id": "Q4",
+      "dmi": 5.387921210497812,
+      "inflation": 1.6879212104978114,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-07",
+      "group_id": "Q5",
+      "dmi": 5.323151607824647,
+      "inflation": 1.6231516078246466,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-08",
+      "group_id": "Q1",
+      "dmi": 5.422184042643471,
+      "inflation": 1.822184042643471,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-08",
+      "group_id": "Q2",
+      "dmi": 5.36709435775988,
+      "inflation": 1.7670943577598797,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-08",
+      "group_id": "Q3",
+      "dmi": 5.252540477334074,
+      "inflation": 1.6525404773340746,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-08",
+      "group_id": "Q4",
+      "dmi": 5.21117902534289,
+      "inflation": 1.6111790253428904,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-08",
+      "group_id": "Q5",
+      "dmi": 5.140429312790415,
+      "inflation": 1.5404293127904145,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-09",
+      "group_id": "Q1",
+      "dmi": 5.303473610606843,
+      "inflation": 1.8034736106068427,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-09",
+      "group_id": "Q2",
+      "dmi": 5.242445996681075,
+      "inflation": 1.7424459966810746,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-09",
+      "group_id": "Q3",
+      "dmi": 5.113142567852699,
+      "inflation": 1.613142567852699,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-09",
+      "group_id": "Q4",
+      "dmi": 5.061235933299199,
+      "inflation": 1.5612359332991987,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-09",
+      "group_id": "Q5",
+      "dmi": 4.979417964648788,
+      "inflation": 1.4794179646487882,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-10",
+      "group_id": "Q1",
+      "dmi": 5.5088289555703405,
+      "inflation": 1.9088289555703408,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-10",
+      "group_id": "Q2",
+      "dmi": 5.450705747733494,
+      "inflation": 1.8507057477334943,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-10",
+      "group_id": "Q3",
+      "dmi": 5.319258810524859,
+      "inflation": 1.7192588105248596,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-10",
+      "group_id": "Q4",
+      "dmi": 5.262419019855221,
+      "inflation": 1.6624190198552213,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-10",
+      "group_id": "Q5",
+      "dmi": 5.18137591775529,
+      "inflation": 1.58137591775529,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-11",
+      "group_id": "Q1",
+      "dmi": 5.686596371500659,
+      "inflation": 2.0865963715006597,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-11",
+      "group_id": "Q2",
+      "dmi": 5.649157394934143,
+      "inflation": 2.0491573949341424,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-11",
+      "group_id": "Q3",
+      "dmi": 5.558270575886089,
+      "inflation": 1.9582705758860897,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-11",
+      "group_id": "Q4",
+      "dmi": 5.512685863660558,
+      "inflation": 1.912685863660557,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-11",
+      "group_id": "Q5",
+      "dmi": 5.460895418297326,
+      "inflation": 1.8608954182973259,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-12",
+      "group_id": "Q1",
+      "dmi": 5.828323565115998,
+      "inflation": 2.228323565115997,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-12",
+      "group_id": "Q2",
+      "dmi": 5.833842991770007,
+      "inflation": 2.2338429917700076,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-12",
+      "group_id": "Q3",
+      "dmi": 5.7975012848751035,
+      "inflation": 2.197501284875103,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-12",
+      "group_id": "Q4",
+      "dmi": 5.768955047776144,
+      "inflation": 2.1689550477761443,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2019-12",
+      "group_id": "Q5",
+      "dmi": 5.729539449456574,
+      "inflation": 2.1295394494565745,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-01",
+      "group_id": "Q1",
+      "dmi": 5.993751251155551,
+      "inflation": 2.3937512511555514,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-01",
+      "group_id": "Q2",
+      "dmi": 6.0178337679610525,
+      "inflation": 2.417833767961053,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-01",
+      "group_id": "Q3",
+      "dmi": 6.0022630076020675,
+      "inflation": 2.402263007602068,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-01",
+      "group_id": "Q4",
+      "dmi": 5.97847867958092,
+      "inflation": 2.37847867958092,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-01",
+      "group_id": "Q5",
+      "dmi": 5.946262801132281,
+      "inflation": 2.3462628011322817,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-02",
+      "group_id": "Q1",
+      "dmi": 5.778484893869859,
+      "inflation": 2.2784848938698588,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-02",
+      "group_id": "Q2",
+      "dmi": 5.7795764711252,
+      "inflation": 2.2795764711252,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-02",
+      "group_id": "Q3",
+      "dmi": 5.7353995851382535,
+      "inflation": 2.2353995851382535,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-02",
+      "group_id": "Q4",
+      "dmi": 5.703947129010753,
+      "inflation": 2.2039471290107526,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-02",
+      "group_id": "Q5",
+      "dmi": 5.661939894709097,
+      "inflation": 2.1619398947090973,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-03",
+      "group_id": "Q1",
+      "dmi": 6.0810223086791035,
+      "inflation": 1.6810223086791032,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-03",
+      "group_id": "Q2",
+      "dmi": 6.001955771573649,
+      "inflation": 1.6019557715736488,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-03",
+      "group_id": "Q3",
+      "dmi": 5.853141749230058,
+      "inflation": 1.453141749230058,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-03",
+      "group_id": "Q4",
+      "dmi": 5.78796335517124,
+      "inflation": 1.38796335517124,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-03",
+      "group_id": "Q5",
+      "dmi": 5.704015729433062,
+      "inflation": 1.3040157294330612,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-04",
+      "group_id": "Q1",
+      "dmi": 15.773866696129689,
+      "inflation": 0.9738666961296882,
+      "slack": 14.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-04",
+      "group_id": "Q2",
+      "dmi": 15.535824104184691,
+      "inflation": 0.7358241041846902,
+      "slack": 14.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-04",
+      "group_id": "Q3",
+      "dmi": 15.183049316444373,
+      "inflation": 0.3830493164443727,
+      "slack": 14.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-04",
+      "group_id": "Q4",
+      "dmi": 15.040345343382354,
+      "inflation": 0.24034534338235325,
+      "slack": 14.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-04",
+      "group_id": "Q5",
+      "dmi": 14.85310559533076,
+      "inflation": 0.0531055953307602,
+      "slack": 14.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-05",
+      "group_id": "Q1",
+      "dmi": 14.065713225255282,
+      "inflation": 0.8657132252552824,
+      "slack": 13.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-05",
+      "group_id": "Q2",
+      "dmi": 13.789404376701519,
+      "inflation": 0.5894043767015189,
+      "slack": 13.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-05",
+      "group_id": "Q3",
+      "dmi": 13.390667332448013,
+      "inflation": 0.19066733244801348,
+      "slack": 13.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-05",
+      "group_id": "Q4",
+      "dmi": 13.23119578382098,
+      "inflation": 0.03119578382098087,
+      "slack": 13.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-05",
+      "group_id": "Q5",
+      "dmi": 13.035849387225483,
+      "inflation": -0.16415061277451626,
+      "slack": 13.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-06",
+      "group_id": "Q1",
+      "dmi": 12.408510149841891,
+      "inflation": 1.4085101498418906,
+      "slack": 11.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-06",
+      "group_id": "Q2",
+      "dmi": 12.195666392571004,
+      "inflation": 1.1956663925710043,
+      "slack": 11.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-06",
+      "group_id": "Q3",
+      "dmi": 11.874782682305518,
+      "inflation": 0.8747826823055194,
+      "slack": 11.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-06",
+      "group_id": "Q4",
+      "dmi": 11.740891441573833,
+      "inflation": 0.7408914415738321,
+      "slack": 11.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-06",
+      "group_id": "Q5",
+      "dmi": 11.545915842497946,
+      "inflation": 0.545915842497946,
+      "slack": 11.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-07",
+      "group_id": "Q1",
+      "dmi": 11.800505418902976,
+      "inflation": 1.6005054189029755,
+      "slack": 10.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-07",
+      "group_id": "Q2",
+      "dmi": 11.631335186447624,
+      "inflation": 1.4313351864476243,
+      "slack": 10.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-07",
+      "group_id": "Q3",
+      "dmi": 11.379314145143606,
+      "inflation": 1.1793141451436062,
+      "slack": 10.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-07",
+      "group_id": "Q4",
+      "dmi": 11.261622500979808,
+      "inflation": 1.0616225009798086,
+      "slack": 10.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-07",
+      "group_id": "Q5",
+      "dmi": 11.103545895949008,
+      "inflation": 0.9035458959490095,
+      "slack": 10.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-08",
+      "group_id": "Q1",
+      "dmi": 10.248650033847355,
+      "inflation": 1.8486500338473544,
+      "slack": 8.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-08",
+      "group_id": "Q2",
+      "dmi": 10.112867562631028,
+      "inflation": 1.7128675626310264,
+      "slack": 8.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-08",
+      "group_id": "Q3",
+      "dmi": 9.913657308167615,
+      "inflation": 1.5136573081676152,
+      "slack": 8.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-08",
+      "group_id": "Q4",
+      "dmi": 9.815905102518723,
+      "inflation": 1.415905102518722,
+      "slack": 8.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-08",
+      "group_id": "Q5",
+      "dmi": 9.683913450463415,
+      "inflation": 1.2839134504634142,
+      "slack": 8.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-09",
+      "group_id": "Q1",
+      "dmi": 9.668674528474611,
+      "inflation": 1.868674528474612,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-09",
+      "group_id": "Q2",
+      "dmi": 9.557850633928194,
+      "inflation": 1.757850633928193,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-09",
+      "group_id": "Q3",
+      "dmi": 9.389044443268794,
+      "inflation": 1.5890444432687945,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-09",
+      "group_id": "Q4",
+      "dmi": 9.302762899924947,
+      "inflation": 1.5027628999249476,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-09",
+      "group_id": "Q5",
+      "dmi": 9.186142758860909,
+      "inflation": 1.3861427588609088,
+      "slack": 7.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-10",
+      "group_id": "Q1",
+      "dmi": 8.595163261997634,
+      "inflation": 1.6951632619976342,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-10",
+      "group_id": "Q2",
+      "dmi": 8.474565754067626,
+      "inflation": 1.574565754067625,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-10",
+      "group_id": "Q3",
+      "dmi": 8.306099651203752,
+      "inflation": 1.4060996512037516,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-10",
+      "group_id": "Q4",
+      "dmi": 8.222540696729368,
+      "inflation": 1.3225406967293685,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-10",
+      "group_id": "Q5",
+      "dmi": 8.113308588933116,
+      "inflation": 1.2133085889331152,
+      "slack": 6.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-11",
+      "group_id": "Q1",
+      "dmi": 8.345877403291919,
+      "inflation": 1.6458774032919177,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-11",
+      "group_id": "Q2",
+      "dmi": 8.23109450457769,
+      "inflation": 1.5310945045776903,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-11",
+      "group_id": "Q3",
+      "dmi": 8.071127052076138,
+      "inflation": 1.3711270520761376,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-11",
+      "group_id": "Q4",
+      "dmi": 7.992919884104671,
+      "inflation": 1.2929198841046707,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-11",
+      "group_id": "Q5",
+      "dmi": 7.891104840177926,
+      "inflation": 1.1911048401779256,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-12",
+      "group_id": "Q1",
+      "dmi": 8.530609589662236,
+      "inflation": 1.8306095896622354,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-12",
+      "group_id": "Q2",
+      "dmi": 8.43539786235375,
+      "inflation": 1.7353978623537492,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-12",
+      "group_id": "Q3",
+      "dmi": 8.302010408161925,
+      "inflation": 1.6020104081619246,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-12",
+      "group_id": "Q4",
+      "dmi": 8.236199606148748,
+      "inflation": 1.536199606148747,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2020-12",
+      "group_id": "Q5",
+      "dmi": 8.137210416827006,
+      "inflation": 1.4372104168270061,
+      "slack": 6.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-01",
+      "group_id": "Q1",
+      "dmi": 8.245316359949534,
+      "inflation": 1.8453163599495337,
+      "slack": 6.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-01",
+      "group_id": "Q2",
+      "dmi": 8.17312986573457,
+      "inflation": 1.7731298657345684,
+      "slack": 6.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-01",
+      "group_id": "Q3",
+      "dmi": 8.070946130002094,
+      "inflation": 1.6709461300020934,
+      "slack": 6.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-01",
+      "group_id": "Q4",
+      "dmi": 8.017301311755858,
+      "inflation": 1.6173013117558588,
+      "slack": 6.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-01",
+      "group_id": "Q5",
+      "dmi": 7.9144895534011885,
+      "inflation": 1.5144895534011882,
+      "slack": 6.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-02",
+      "group_id": "Q1",
+      "dmi": 8.238663181385636,
+      "inflation": 2.038663181385636,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-02",
+      "group_id": "Q2",
+      "dmi": 8.208378072679839,
+      "inflation": 2.0083780726798395,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-02",
+      "group_id": "Q3",
+      "dmi": 8.157942707868887,
+      "inflation": 1.9579427078688871,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-02",
+      "group_id": "Q4",
+      "dmi": 8.119209504696883,
+      "inflation": 1.9192095046968838,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-02",
+      "group_id": "Q5",
+      "dmi": 8.04653856729482,
+      "inflation": 1.8465385672948198,
+      "slack": 6.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-03",
+      "group_id": "Q1",
+      "dmi": 8.881331762674765,
+      "inflation": 2.781331762674766,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-03",
+      "group_id": "Q2",
+      "dmi": 8.95531314450571,
+      "inflation": 2.855313144505711,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-03",
+      "group_id": "Q3",
+      "dmi": 9.0350127002977,
+      "inflation": 2.935012700297701,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-03",
+      "group_id": "Q4",
+      "dmi": 9.041941325076657,
+      "inflation": 2.941941325076658,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-03",
+      "group_id": "Q5",
+      "dmi": 9.017369515204116,
+      "inflation": 2.9173695152041157,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-04",
+      "group_id": "Q1",
+      "dmi": 9.938261248071495,
+      "inflation": 3.838261248071495,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-04",
+      "group_id": "Q2",
+      "dmi": 10.182793730222933,
+      "inflation": 4.082793730222933,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-04",
+      "group_id": "Q3",
+      "dmi": 10.489550480260174,
+      "inflation": 4.389550480260174,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-04",
+      "group_id": "Q4",
+      "dmi": 10.58502846046892,
+      "inflation": 4.485028460468921,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-04",
+      "group_id": "Q5",
+      "dmi": 10.679490992755674,
+      "inflation": 4.579490992755675,
+      "slack": 6.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-05",
+      "group_id": "Q1",
+      "dmi": 10.25378594394421,
+      "inflation": 4.453785943944211,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-05",
+      "group_id": "Q2",
+      "dmi": 10.583889030275689,
+      "inflation": 4.78388903027569,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-05",
+      "group_id": "Q3",
+      "dmi": 11.012688076241423,
+      "inflation": 5.212688076241423,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-05",
+      "group_id": "Q4",
+      "dmi": 11.155036786849454,
+      "inflation": 5.355036786849454,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-05",
+      "group_id": "Q5",
+      "dmi": 11.294568580832504,
+      "inflation": 5.494568580832504,
+      "slack": 5.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-06",
+      "group_id": "Q1",
+      "dmi": 10.656063331967564,
+      "inflation": 4.756063331967564,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-06",
+      "group_id": "Q2",
+      "dmi": 11.007989086931486,
+      "inflation": 5.107989086931486,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-06",
+      "group_id": "Q3",
+      "dmi": 11.472355621217451,
+      "inflation": 5.572355621217451,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-06",
+      "group_id": "Q4",
+      "dmi": 11.625676675215974,
+      "inflation": 5.725676675215974,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-06",
+      "group_id": "Q5",
+      "dmi": 11.790558339869579,
+      "inflation": 5.890558339869578,
+      "slack": 5.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-07",
+      "group_id": "Q1",
+      "dmi": 10.322681480604885,
+      "inflation": 4.922681480604885,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-07",
+      "group_id": "Q2",
+      "dmi": 10.638178772100666,
+      "inflation": 5.238178772100666,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-07",
+      "group_id": "Q3",
+      "dmi": 11.044665539600324,
+      "inflation": 5.644665539600324,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-07",
+      "group_id": "Q4",
+      "dmi": 11.18947589442682,
+      "inflation": 5.789475894426821,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-07",
+      "group_id": "Q5",
+      "dmi": 11.316535197108752,
+      "inflation": 5.916535197108752,
+      "slack": 5.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-08",
+      "group_id": "Q1",
+      "dmi": 10.002422364865645,
+      "inflation": 4.902422364865644,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-08",
+      "group_id": "Q2",
+      "dmi": 10.28861940183668,
+      "inflation": 5.1886194018366805,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-08",
+      "group_id": "Q3",
+      "dmi": 10.651241792028705,
+      "inflation": 5.551241792028705,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-08",
+      "group_id": "Q4",
+      "dmi": 10.781861793802634,
+      "inflation": 5.681861793802634,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-08",
+      "group_id": "Q5",
+      "dmi": 10.886048517520114,
+      "inflation": 5.786048517520115,
+      "slack": 5.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-09",
+      "group_id": "Q1",
+      "dmi": 9.866866368299927,
+      "inflation": 5.166866368299927,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-09",
+      "group_id": "Q2",
+      "dmi": 10.118446313505254,
+      "inflation": 5.418446313505254,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-09",
+      "group_id": "Q3",
+      "dmi": 10.443566810888147,
+      "inflation": 5.7435668108881455,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-09",
+      "group_id": "Q4",
+      "dmi": 10.556033394049432,
+      "inflation": 5.856033394049431,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-09",
+      "group_id": "Q5",
+      "dmi": 10.639174221752054,
+      "inflation": 5.939174221752053,
+      "slack": 4.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-10",
+      "group_id": "Q1",
+      "dmi": 10.46758977307914,
+      "inflation": 5.9675897730791405,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-10",
+      "group_id": "Q2",
+      "dmi": 10.750794965364337,
+      "inflation": 6.250794965364337,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-10",
+      "group_id": "Q3",
+      "dmi": 11.105737820664203,
+      "inflation": 6.605737820664204,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-10",
+      "group_id": "Q4",
+      "dmi": 11.230260758200535,
+      "inflation": 6.730260758200535,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-10",
+      "group_id": "Q5",
+      "dmi": 11.307289334795442,
+      "inflation": 6.807289334795441,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-11",
+      "group_id": "Q1",
+      "dmi": 10.770432303288864,
+      "inflation": 6.5704323032888645,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-11",
+      "group_id": "Q2",
+      "dmi": 11.088954018550941,
+      "inflation": 6.888954018550941,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-11",
+      "group_id": "Q3",
+      "dmi": 11.485808367125045,
+      "inflation": 7.285808367125046,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-11",
+      "group_id": "Q4",
+      "dmi": 11.622180443035198,
+      "inflation": 7.422180443035198,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-11",
+      "group_id": "Q5",
+      "dmi": 11.681242355212392,
+      "inflation": 7.481242355212392,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-12",
+      "group_id": "Q1",
+      "dmi": 10.692028417359907,
+      "inflation": 6.792028417359908,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-12",
+      "group_id": "Q2",
+      "dmi": 11.006997515506674,
+      "inflation": 7.1069975155066745,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-12",
+      "group_id": "Q3",
+      "dmi": 11.396371950075153,
+      "inflation": 7.496371950075154,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-12",
+      "group_id": "Q4",
+      "dmi": 11.532470357340737,
+      "inflation": 7.632470357340737,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2021-12",
+      "group_id": "Q5",
+      "dmi": 11.582223569533141,
+      "inflation": 7.682223569533142,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-01",
+      "group_id": "Q1",
+      "dmi": 11.272648113588387,
+      "inflation": 7.272648113588387,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-01",
+      "group_id": "Q2",
+      "dmi": 11.576352605238634,
+      "inflation": 7.576352605238634,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-01",
+      "group_id": "Q3",
+      "dmi": 11.946631030756457,
+      "inflation": 7.946631030756457,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-01",
+      "group_id": "Q4",
+      "dmi": 12.080711146527374,
+      "inflation": 8.080711146527374,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-01",
+      "group_id": "Q5",
+      "dmi": 12.131035497073746,
+      "inflation": 8.131035497073746,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-02",
+      "group_id": "Q1",
+      "dmi": 11.551790485338007,
+      "inflation": 7.751790485338006,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-02",
+      "group_id": "Q2",
+      "dmi": 11.854268386900554,
+      "inflation": 8.054268386900553,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-02",
+      "group_id": "Q3",
+      "dmi": 12.222123064959508,
+      "inflation": 8.422123064959507,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-02",
+      "group_id": "Q4",
+      "dmi": 12.362183461117013,
+      "inflation": 8.562183461117012,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-02",
+      "group_id": "Q5",
+      "dmi": 12.391841491480069,
+      "inflation": 8.591841491480068,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-03",
+      "group_id": "Q1",
+      "dmi": 12.057552782303524,
+      "inflation": 8.357552782303523,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-03",
+      "group_id": "Q2",
+      "dmi": 12.375988286122215,
+      "inflation": 8.675988286122216,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-03",
+      "group_id": "Q3",
+      "dmi": 12.764008329132057,
+      "inflation": 9.064008329132056,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-03",
+      "group_id": "Q4",
+      "dmi": 12.908707874316846,
+      "inflation": 9.208707874316847,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-03",
+      "group_id": "Q5",
+      "dmi": 12.918754724209986,
+      "inflation": 9.218754724209987,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-04",
+      "group_id": "Q1",
+      "dmi": 11.943786108995944,
+      "inflation": 8.243786108995943,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-04",
+      "group_id": "Q2",
+      "dmi": 12.214883630901316,
+      "inflation": 8.514883630901316,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-04",
+      "group_id": "Q3",
+      "dmi": 12.526808512667529,
+      "inflation": 8.826808512667528,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-04",
+      "group_id": "Q4",
+      "dmi": 12.64271774267823,
+      "inflation": 8.94271774267823,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-04",
+      "group_id": "Q5",
+      "dmi": 12.597858467543539,
+      "inflation": 8.89785846754354,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-05",
+      "group_id": "Q1",
+      "dmi": 12.208788215858087,
+      "inflation": 8.608788215858088,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-05",
+      "group_id": "Q2",
+      "dmi": 12.467931387078375,
+      "inflation": 8.867931387078375,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-05",
+      "group_id": "Q3",
+      "dmi": 12.751153921315579,
+      "inflation": 9.15115392131558,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-05",
+      "group_id": "Q4",
+      "dmi": 12.85809482256865,
+      "inflation": 9.258094822568651,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-05",
+      "group_id": "Q5",
+      "dmi": 12.78193214059022,
+      "inflation": 9.18193214059022,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-06",
+      "group_id": "Q1",
+      "dmi": 12.580122307008308,
+      "inflation": 8.980122307008308,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-06",
+      "group_id": "Q2",
+      "dmi": 12.841198596199806,
+      "inflation": 9.241198596199807,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-06",
+      "group_id": "Q3",
+      "dmi": 13.11772919594509,
+      "inflation": 9.51772919594509,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-06",
+      "group_id": "Q4",
+      "dmi": 13.221744879764682,
+      "inflation": 9.621744879764682,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-06",
+      "group_id": "Q5",
+      "dmi": 13.133705243534695,
+      "inflation": 9.533705243534696,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-07",
+      "group_id": "Q1",
+      "dmi": 12.22707188647055,
+      "inflation": 8.72707188647055,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-07",
+      "group_id": "Q2",
+      "dmi": 12.420492213290299,
+      "inflation": 8.920492213290299,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-07",
+      "group_id": "Q3",
+      "dmi": 12.608893094638248,
+      "inflation": 9.108893094638248,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-07",
+      "group_id": "Q4",
+      "dmi": 12.685087600156772,
+      "inflation": 9.185087600156772,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-07",
+      "group_id": "Q5",
+      "dmi": 12.548385785722623,
+      "inflation": 9.048385785722623,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-08",
+      "group_id": "Q1",
+      "dmi": 12.307308866920836,
+      "inflation": 8.707308866920837,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-08",
+      "group_id": "Q2",
+      "dmi": 12.439825270792545,
+      "inflation": 8.839825270792545,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-08",
+      "group_id": "Q3",
+      "dmi": 12.539137345030424,
+      "inflation": 8.939137345030424,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-08",
+      "group_id": "Q4",
+      "dmi": 12.584506776697799,
+      "inflation": 8.984506776697799,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-08",
+      "group_id": "Q5",
+      "dmi": 12.40167312240041,
+      "inflation": 8.80167312240041,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-09",
+      "group_id": "Q1",
+      "dmi": 12.192854949010552,
+      "inflation": 8.692854949010552,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-09",
+      "group_id": "Q2",
+      "dmi": 12.311610626179966,
+      "inflation": 8.811610626179966,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-09",
+      "group_id": "Q3",
+      "dmi": 12.381050578331905,
+      "inflation": 8.881050578331905,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-09",
+      "group_id": "Q4",
+      "dmi": 12.418342835303195,
+      "inflation": 8.918342835303195,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-09",
+      "group_id": "Q5",
+      "dmi": 12.218953349856617,
+      "inflation": 8.718953349856617,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-10",
+      "group_id": "Q1",
+      "dmi": 11.868486920834217,
+      "inflation": 8.268486920834217,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-10",
+      "group_id": "Q2",
+      "dmi": 11.963760458814484,
+      "inflation": 8.363760458814484,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-10",
+      "group_id": "Q3",
+      "dmi": 12.00735069545111,
+      "inflation": 8.407350695451111,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-10",
+      "group_id": "Q4",
+      "dmi": 12.033827174322328,
+      "inflation": 8.433827174322328,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-10",
+      "group_id": "Q5",
+      "dmi": 11.837495394041571,
+      "inflation": 8.237495394041572,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-11",
+      "group_id": "Q1",
+      "dmi": 11.33305849803554,
+      "inflation": 7.733058498035539,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-11",
+      "group_id": "Q2",
+      "dmi": 11.364203844201912,
+      "inflation": 7.764203844201911,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-11",
+      "group_id": "Q3",
+      "dmi": 11.333925418791388,
+      "inflation": 7.7339254187913875,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-11",
+      "group_id": "Q4",
+      "dmi": 11.337157283328066,
+      "inflation": 7.737157283328067,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-11",
+      "group_id": "Q5",
+      "dmi": 11.150777043288171,
+      "inflation": 7.5507770432881705,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-12",
+      "group_id": "Q1",
+      "dmi": 10.708946297590014,
+      "inflation": 7.208946297590013,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-12",
+      "group_id": "Q2",
+      "dmi": 10.65616262597305,
+      "inflation": 7.15616262597305,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-12",
+      "group_id": "Q3",
+      "dmi": 10.523223563413406,
+      "inflation": 7.0232235634134055,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-12",
+      "group_id": "Q4",
+      "dmi": 10.492155904780283,
+      "inflation": 6.992155904780284,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2022-12",
+      "group_id": "Q5",
+      "dmi": 10.288838919137241,
+      "inflation": 6.788838919137241,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-01",
+      "group_id": "Q1",
+      "dmi": 10.594099715990643,
+      "inflation": 7.094099715990643,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-01",
+      "group_id": "Q2",
+      "dmi": 10.538435641966334,
+      "inflation": 7.038435641966334,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-01",
+      "group_id": "Q3",
+      "dmi": 10.409445404366155,
+      "inflation": 6.909445404366155,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-01",
+      "group_id": "Q4",
+      "dmi": 10.377363265189484,
+      "inflation": 6.8773632651894845,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-01",
+      "group_id": "Q5",
+      "dmi": 10.18857993277754,
+      "inflation": 6.688579932777539,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-02",
+      "group_id": "Q1",
+      "dmi": 10.268712364400542,
+      "inflation": 6.668712364400542,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-02",
+      "group_id": "Q2",
+      "dmi": 10.193416886310677,
+      "inflation": 6.593416886310677,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-02",
+      "group_id": "Q3",
+      "dmi": 10.043014438777128,
+      "inflation": 6.443014438777128,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-02",
+      "group_id": "Q4",
+      "dmi": 10.006046868105397,
+      "inflation": 6.406046868105397,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-02",
+      "group_id": "Q5",
+      "dmi": 9.834716813077545,
+      "inflation": 6.234716813077545,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-03",
+      "group_id": "Q1",
+      "dmi": 9.209228965889146,
+      "inflation": 5.709228965889146,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-03",
+      "group_id": "Q2",
+      "dmi": 9.069806853635683,
+      "inflation": 5.569806853635684,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-03",
+      "group_id": "Q3",
+      "dmi": 8.844663975462716,
+      "inflation": 5.344663975462716,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-03",
+      "group_id": "Q4",
+      "dmi": 8.78405229384612,
+      "inflation": 5.28405229384612,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-03",
+      "group_id": "Q5",
+      "dmi": 8.620189421326081,
+      "inflation": 5.120189421326082,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-04",
+      "group_id": "Q1",
+      "dmi": 8.912527938457623,
+      "inflation": 5.512527938457623,
+      "slack": 3.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-04",
+      "group_id": "Q2",
+      "dmi": 8.809846517670069,
+      "inflation": 5.409846517670069,
+      "slack": 3.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-04",
+      "group_id": "Q3",
+      "dmi": 8.631334483544803,
+      "inflation": 5.231334483544803,
+      "slack": 3.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-04",
+      "group_id": "Q4",
+      "dmi": 8.588322359102426,
+      "inflation": 5.188322359102426,
+      "slack": 3.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-04",
+      "group_id": "Q5",
+      "dmi": 8.463403324669946,
+      "inflation": 5.063403324669946,
+      "slack": 3.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-05",
+      "group_id": "Q1",
+      "dmi": 8.290147915392595,
+      "inflation": 4.690147915392595,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-05",
+      "group_id": "Q2",
+      "dmi": 8.157529685594863,
+      "inflation": 4.557529685594863,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-05",
+      "group_id": "Q3",
+      "dmi": 7.938764087252977,
+      "inflation": 4.338764087252978,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-05",
+      "group_id": "Q4",
+      "dmi": 7.883266260338415,
+      "inflation": 4.283266260338414,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-05",
+      "group_id": "Q5",
+      "dmi": 7.758273419259206,
+      "inflation": 4.158273419259206,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-06",
+      "group_id": "Q1",
+      "dmi": 7.325926574822491,
+      "inflation": 3.7259265748224912,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-06",
+      "group_id": "Q2",
+      "dmi": 7.141666522481557,
+      "inflation": 3.541666522481557,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-06",
+      "group_id": "Q3",
+      "dmi": 6.855478758354568,
+      "inflation": 3.2554787583545686,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-06",
+      "group_id": "Q4",
+      "dmi": 6.7800940307605835,
+      "inflation": 3.180094030760583,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-06",
+      "group_id": "Q5",
+      "dmi": 6.649272275685233,
+      "inflation": 3.049272275685233,
+      "slack": 3.6,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-07",
+      "group_id": "Q1",
+      "dmi": 7.137914515016094,
+      "inflation": 3.637914515016094,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-07",
+      "group_id": "Q2",
+      "dmi": 7.004743551921963,
+      "inflation": 3.5047435519219627,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-07",
+      "group_id": "Q3",
+      "dmi": 6.7890544591417825,
+      "inflation": 3.2890544591417825,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-07",
+      "group_id": "Q4",
+      "dmi": 6.7339868286478834,
+      "inflation": 3.2339868286478834,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-07",
+      "group_id": "Q5",
+      "dmi": 6.648659534684439,
+      "inflation": 3.1486595346844393,
+      "slack": 3.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-08",
+      "group_id": "Q1",
+      "dmi": 7.497859092622913,
+      "inflation": 3.7978590926229128,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-08",
+      "group_id": "Q2",
+      "dmi": 7.46597157528682,
+      "inflation": 3.7659715752868195,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-08",
+      "group_id": "Q3",
+      "dmi": 7.3829157441125695,
+      "inflation": 3.6829157441125693,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-08",
+      "group_id": "Q4",
+      "dmi": 7.3685745127522875,
+      "inflation": 3.6685745127522873,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-08",
+      "group_id": "Q5",
+      "dmi": 7.331284328188378,
+      "inflation": 3.6312843281883778,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-09",
+      "group_id": "Q1",
+      "dmi": 7.484969406348282,
+      "inflation": 3.684969406348282,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-09",
+      "group_id": "Q2",
+      "dmi": 7.48159069402294,
+      "inflation": 3.6815906940229404,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-09",
+      "group_id": "Q3",
+      "dmi": 7.433013750265057,
+      "inflation": 3.6330137502650572,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-09",
+      "group_id": "Q4",
+      "dmi": 7.428985572325716,
+      "inflation": 3.628985572325716,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-09",
+      "group_id": "Q5",
+      "dmi": 7.422345940702587,
+      "inflation": 3.622345940702587,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-10",
+      "group_id": "Q1",
+      "dmi": 7.184705526269493,
+      "inflation": 3.2847055262694935,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-10",
+      "group_id": "Q2",
+      "dmi": 7.15568892729946,
+      "inflation": 3.2556889272994605,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-10",
+      "group_id": "Q3",
+      "dmi": 7.065208181249101,
+      "inflation": 3.1652081812491017,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-10",
+      "group_id": "Q4",
+      "dmi": 7.046850284420744,
+      "inflation": 3.1468502844207435,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-10",
+      "group_id": "Q5",
+      "dmi": 7.016723375559927,
+      "inflation": 3.1167233755599266,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-11",
+      "group_id": "Q1",
+      "dmi": 6.824714928351935,
+      "inflation": 3.124714928351935,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-11",
+      "group_id": "Q2",
+      "dmi": 6.807598598856587,
+      "inflation": 3.107598598856587,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-11",
+      "group_id": "Q3",
+      "dmi": 6.711185527366833,
+      "inflation": 3.011185527366833,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-11",
+      "group_id": "Q4",
+      "dmi": 6.684764935039719,
+      "inflation": 2.9847649350397187,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-11",
+      "group_id": "Q5",
+      "dmi": 6.629771266935855,
+      "inflation": 2.9297712669358544,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-12",
+      "group_id": "Q1",
+      "dmi": 7.00046816628694,
+      "inflation": 3.2004681662869405,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-12",
+      "group_id": "Q2",
+      "dmi": 7.0285980516643995,
+      "inflation": 3.2285980516643997,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-12",
+      "group_id": "Q3",
+      "dmi": 6.991650494737486,
+      "inflation": 3.1916504947374857,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-12",
+      "group_id": "Q4",
+      "dmi": 6.985148705534124,
+      "inflation": 3.1851487055341243,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2023-12",
+      "group_id": "Q5",
+      "dmi": 6.954937095863142,
+      "inflation": 3.1549370958631417,
+      "slack": 3.8,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-01",
+      "group_id": "Q1",
+      "dmi": 6.678693472893834,
+      "inflation": 2.978693472893834,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-01",
+      "group_id": "Q2",
+      "dmi": 6.6860707799846955,
+      "inflation": 2.9860707799846953,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-01",
+      "group_id": "Q3",
+      "dmi": 6.616848060375399,
+      "inflation": 2.916848060375399,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-01",
+      "group_id": "Q4",
+      "dmi": 6.5966132854281625,
+      "inflation": 2.8966132854281623,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-01",
+      "group_id": "Q5",
+      "dmi": 6.555908552847497,
+      "inflation": 2.855908552847497,
+      "slack": 3.7,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-02",
+      "group_id": "Q1",
+      "dmi": 6.859678965373568,
+      "inflation": 2.959678965373569,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-02",
+      "group_id": "Q2",
+      "dmi": 6.881911461706343,
+      "inflation": 2.9819114617063436,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-02",
+      "group_id": "Q3",
+      "dmi": 6.840979630203943,
+      "inflation": 2.9409796302039437,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-02",
+      "group_id": "Q4",
+      "dmi": 6.822168283079785,
+      "inflation": 2.9221682830797846,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-02",
+      "group_id": "Q5",
+      "dmi": 6.790584416817177,
+      "inflation": 2.890584416817177,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-03",
+      "group_id": "Q1",
+      "dmi": 7.136180951564327,
+      "inflation": 3.236180951564327,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-03",
+      "group_id": "Q2",
+      "dmi": 7.1839666363533965,
+      "inflation": 3.283966636353397,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-03",
+      "group_id": "Q3",
+      "dmi": 7.168757209800621,
+      "inflation": 3.2687572098006212,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-03",
+      "group_id": "Q4",
+      "dmi": 7.1573340190109604,
+      "inflation": 3.25733401901096,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-03",
+      "group_id": "Q5",
+      "dmi": 7.122086569160631,
+      "inflation": 3.2220865691606315,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-04",
+      "group_id": "Q1",
+      "dmi": 7.048032621021857,
+      "inflation": 3.1480326210218568,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-04",
+      "group_id": "Q2",
+      "dmi": 7.080753706483874,
+      "inflation": 3.1807537064838742,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-04",
+      "group_id": "Q3",
+      "dmi": 7.052328379528857,
+      "inflation": 3.152328379528857,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-04",
+      "group_id": "Q4",
+      "dmi": 7.037131775846424,
+      "inflation": 3.1371317758464246,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-04",
+      "group_id": "Q5",
+      "dmi": 6.992848180974839,
+      "inflation": 3.0928481809748387,
+      "slack": 3.9,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-05",
+      "group_id": "Q1",
+      "dmi": 7.060148899190818,
+      "inflation": 3.0601488991908177,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-05",
+      "group_id": "Q2",
+      "dmi": 7.078125831533662,
+      "inflation": 3.0781258315336624,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-05",
+      "group_id": "Q3",
+      "dmi": 7.031940476477191,
+      "inflation": 3.0319404764771907,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-05",
+      "group_id": "Q4",
+      "dmi": 7.006601702277356,
+      "inflation": 3.006601702277356,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-05",
+      "group_id": "Q5",
+      "dmi": 6.955740419588193,
+      "inflation": 2.955740419588193,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-06",
+      "group_id": "Q1",
+      "dmi": 6.960226994697456,
+      "inflation": 2.860226994697457,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-06",
+      "group_id": "Q2",
+      "dmi": 6.947582218109723,
+      "inflation": 2.8475822181097232,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-06",
+      "group_id": "Q3",
+      "dmi": 6.861090436304303,
+      "inflation": 2.761090436304303,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-06",
+      "group_id": "Q4",
+      "dmi": 6.823368382260482,
+      "inflation": 2.7233683822604826,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-06",
+      "group_id": "Q5",
+      "dmi": 6.757105578798235,
+      "inflation": 2.6571055787982356,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-07",
+      "group_id": "Q1",
+      "dmi": 6.990043066277748,
+      "inflation": 2.7900430662777476,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-07",
+      "group_id": "Q2",
+      "dmi": 6.972690928834032,
+      "inflation": 2.772690928834032,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-07",
+      "group_id": "Q3",
+      "dmi": 6.8814154233354206,
+      "inflation": 2.6814154233354204,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-07",
+      "group_id": "Q4",
+      "dmi": 6.839821237911044,
+      "inflation": 2.639821237911044,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-07",
+      "group_id": "Q5",
+      "dmi": 6.776715033284982,
+      "inflation": 2.576715033284982,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-08",
+      "group_id": "Q1",
+      "dmi": 6.678671878953076,
+      "inflation": 2.478671878953076,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-08",
+      "group_id": "Q2",
+      "dmi": 6.617953670124407,
+      "inflation": 2.4179536701244064,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-08",
+      "group_id": "Q3",
+      "dmi": 6.476697854941912,
+      "inflation": 2.2766978549419115,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-08",
+      "group_id": "Q4",
+      "dmi": 6.4201630264858,
+      "inflation": 2.2201630264857997,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-08",
+      "group_id": "Q5",
+      "dmi": 6.350424146831065,
+      "inflation": 2.1504241468310648,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-09",
+      "group_id": "Q1",
+      "dmi": 6.54103001443483,
+      "inflation": 2.4410300144348307,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-09",
+      "group_id": "Q2",
+      "dmi": 6.4759880157553145,
+      "inflation": 2.375988015755315,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-09",
+      "group_id": "Q3",
+      "dmi": 6.334842869771802,
+      "inflation": 2.2348428697718026,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-09",
+      "group_id": "Q4",
+      "dmi": 6.280696182524966,
+      "inflation": 2.180696182524966,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-09",
+      "group_id": "Q5",
+      "dmi": 6.189873156720201,
+      "inflation": 2.089873156720201,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-10",
+      "group_id": "Q1",
+      "dmi": 6.622050438936118,
+      "inflation": 2.5220504389361187,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-10",
+      "group_id": "Q2",
+      "dmi": 6.5783215235330665,
+      "inflation": 2.478321523533067,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-10",
+      "group_id": "Q3",
+      "dmi": 6.461111359099332,
+      "inflation": 2.3611113590993327,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-10",
+      "group_id": "Q4",
+      "dmi": 6.410037804939635,
+      "inflation": 2.3100378049396353,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-10",
+      "group_id": "Q5",
+      "dmi": 6.3334553589549385,
+      "inflation": 2.233455358954939,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-11",
+      "group_id": "Q1",
+      "dmi": 6.881085644757753,
+      "inflation": 2.6810856447577525,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-11",
+      "group_id": "Q2",
+      "dmi": 6.849308201126277,
+      "inflation": 2.649308201126277,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-11",
+      "group_id": "Q3",
+      "dmi": 6.751878245581141,
+      "inflation": 2.5518782455811406,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-11",
+      "group_id": "Q4",
+      "dmi": 6.7138032348023255,
+      "inflation": 2.5138032348023254,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-11",
+      "group_id": "Q5",
+      "dmi": 6.64530137193828,
+      "inflation": 2.44530137193828,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-12",
+      "group_id": "Q1",
+      "dmi": 6.879192288765242,
+      "inflation": 2.779192288765242,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-12",
+      "group_id": "Q2",
+      "dmi": 6.865617807116305,
+      "inflation": 2.765617807116305,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-12",
+      "group_id": "Q3",
+      "dmi": 6.797271179290639,
+      "inflation": 2.697271179290639,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-12",
+      "group_id": "Q4",
+      "dmi": 6.767162196195516,
+      "inflation": 2.667162196195516,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2024-12",
+      "group_id": "Q5",
+      "dmi": 6.7009989876632385,
+      "inflation": 2.600998987663239,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-01",
+      "group_id": "Q1",
+      "dmi": 6.863009620507273,
+      "inflation": 2.863009620507273,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-01",
+      "group_id": "Q2",
+      "dmi": 6.881265928879695,
+      "inflation": 2.881265928879695,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-01",
+      "group_id": "Q3",
+      "dmi": 6.859826268399268,
+      "inflation": 2.859826268399268,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-01",
+      "group_id": "Q4",
+      "dmi": 6.844864000431491,
+      "inflation": 2.8448640004314907,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-01",
+      "group_id": "Q5",
+      "dmi": 6.801759667697845,
+      "inflation": 2.801759667697845,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-02",
+      "group_id": "Q1",
+      "dmi": 6.970445897434759,
+      "inflation": 2.770445897434759,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-02",
+      "group_id": "Q2",
+      "dmi": 6.964442970274095,
+      "inflation": 2.7644429702740947,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-02",
+      "group_id": "Q3",
+      "dmi": 6.900248590601762,
+      "inflation": 2.7002485906017615,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-02",
+      "group_id": "Q4",
+      "dmi": 6.875227434959071,
+      "inflation": 2.675227434959071,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-02",
+      "group_id": "Q5",
+      "dmi": 6.811970237354844,
+      "inflation": 2.6119702373548437,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-03",
+      "group_id": "Q1",
+      "dmi": 6.705398293315109,
+      "inflation": 2.5053982933151087,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-03",
+      "group_id": "Q2",
+      "dmi": 6.648271870492946,
+      "inflation": 2.4482718704929463,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-03",
+      "group_id": "Q3",
+      "dmi": 6.519836069620407,
+      "inflation": 2.319836069620407,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-03",
+      "group_id": "Q4",
+      "dmi": 6.47529541146243,
+      "inflation": 2.27529541146243,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-03",
+      "group_id": "Q5",
+      "dmi": 6.388464794041534,
+      "inflation": 2.1884647940415336,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-04",
+      "group_id": "Q1",
+      "dmi": 6.5972968100916205,
+      "inflation": 2.3972968100916203,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-04",
+      "group_id": "Q2",
+      "dmi": 6.52923495678028,
+      "inflation": 2.3292349567802795,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-04",
+      "group_id": "Q3",
+      "dmi": 6.377620888125254,
+      "inflation": 2.1776208881252535,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-04",
+      "group_id": "Q4",
+      "dmi": 6.3207602049889475,
+      "inflation": 2.1207602049889474,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-04",
+      "group_id": "Q5",
+      "dmi": 6.223140068519092,
+      "inflation": 2.0231400685190915,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-05",
+      "group_id": "Q1",
+      "dmi": 6.747776879010188,
+      "inflation": 2.4477768790101884,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-05",
+      "group_id": "Q2",
+      "dmi": 6.68394951218841,
+      "inflation": 2.3839495121884102,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-05",
+      "group_id": "Q3",
+      "dmi": 6.538713535727865,
+      "inflation": 2.2387135357278654,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-05",
+      "group_id": "Q4",
+      "dmi": 6.484423545412173,
+      "inflation": 2.184423545412173,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-05",
+      "group_id": "Q5",
+      "dmi": 6.392825394268871,
+      "inflation": 2.0928253942688713,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-06",
+      "group_id": "Q1",
+      "dmi": 6.811980106263967,
+      "inflation": 2.711980106263967,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-06",
+      "group_id": "Q2",
+      "dmi": 6.770016781333761,
+      "inflation": 2.6700167813337616,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-06",
+      "group_id": "Q3",
+      "dmi": 6.6557794894558,
+      "inflation": 2.5557794894558006,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-06",
+      "group_id": "Q4",
+      "dmi": 6.6119961243286856,
+      "inflation": 2.511996124328686,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-06",
+      "group_id": "Q5",
+      "dmi": 6.5326473285594115,
+      "inflation": 2.432647328559412,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-07",
+      "group_id": "Q1",
+      "dmi": 7.043337794054823,
+      "inflation": 2.743337794054823,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-07",
+      "group_id": "Q2",
+      "dmi": 7.007005117548844,
+      "inflation": 2.707005117548844,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-07",
+      "group_id": "Q3",
+      "dmi": 6.89419663287006,
+      "inflation": 2.5941966328700605,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-07",
+      "group_id": "Q4",
+      "dmi": 6.853854723025184,
+      "inflation": 2.553854723025184,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-07",
+      "group_id": "Q5",
+      "dmi": 6.773676843705386,
+      "inflation": 2.4736768437053858,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-08",
+      "group_id": "Q1",
+      "dmi": 7.277072822909643,
+      "inflation": 2.9770728229096433,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-08",
+      "group_id": "Q2",
+      "dmi": 7.2545649676857575,
+      "inflation": 2.9545649676857577,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-08",
+      "group_id": "Q3",
+      "dmi": 7.162390043041873,
+      "inflation": 2.8623900430418736,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-08",
+      "group_id": "Q4",
+      "dmi": 7.129845996722224,
+      "inflation": 2.8298459967222245,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-08",
+      "group_id": "Q5",
+      "dmi": 7.047805773483858,
+      "inflation": 2.747805773483858,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-09",
+      "group_id": "Q1",
+      "dmi": 7.443161724885635,
+      "inflation": 3.0431617248856346,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-09",
+      "group_id": "Q2",
+      "dmi": 7.44094501814749,
+      "inflation": 3.0409450181474895,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-09",
+      "group_id": "Q3",
+      "dmi": 7.375509366591123,
+      "inflation": 2.9755093665911225,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-09",
+      "group_id": "Q4",
+      "dmi": 7.354335091768967,
+      "inflation": 2.954335091768967,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-09",
+      "group_id": "Q5",
+      "dmi": 7.294579084711824,
+      "inflation": 2.8945790847118236,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-11",
+      "group_id": "Q1",
+      "dmi": 7.226801532152923,
+      "inflation": 2.7268015321529226,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-11",
+      "group_id": "Q2",
+      "dmi": 7.217504889627431,
+      "inflation": 2.717504889627431,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-11",
+      "group_id": "Q3",
+      "dmi": 7.159458611114762,
+      "inflation": 2.6594586111147622,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-11",
+      "group_id": "Q4",
+      "dmi": 7.131136467519157,
+      "inflation": 2.6311364675191573,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-11",
+      "group_id": "Q5",
+      "dmi": 7.083203496413744,
+      "inflation": 2.583203496413744,
+      "slack": 4.5,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-12",
+      "group_id": "Q1",
+      "dmi": 7.182520631286057,
+      "inflation": 2.782520631286056,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-12",
+      "group_id": "Q2",
+      "dmi": 7.15442499576406,
+      "inflation": 2.75442499576406,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-12",
+      "group_id": "Q3",
+      "dmi": 7.060246136848632,
+      "inflation": 2.660246136848632,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-12",
+      "group_id": "Q4",
+      "dmi": 7.033687365172755,
+      "inflation": 2.6336873651727544,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2025-12",
+      "group_id": "Q5",
+      "dmi": 6.966200778890826,
+      "inflation": 2.566200778890826,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-02",
+      "group_id": "Q1",
+      "dmi": 7.009919860204779,
+      "inflation": 2.609919860204779,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-02",
+      "group_id": "Q2",
+      "dmi": 6.971894237028017,
+      "inflation": 2.5718942370280162,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-02",
+      "group_id": "Q3",
+      "dmi": 6.8540624815102555,
+      "inflation": 2.454062481510255,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-02",
+      "group_id": "Q4",
+      "dmi": 6.827775066923599,
+      "inflation": 2.4277750669235987,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-02",
+      "group_id": "Q5",
+      "dmi": 6.731927403009182,
+      "inflation": 2.331927403009182,
+      "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-03",
+      "group_id": "Q1",
+      "dmi": 7.453033315938103,
+      "inflation": 3.153033315938103,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-03",
+      "group_id": "Q2",
+      "dmi": 7.518253439275331,
+      "inflation": 3.2182534392753315,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-03",
+      "group_id": "Q3",
+      "dmi": 7.548009867181056,
+      "inflation": 3.2480098671810564,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-03",
+      "group_id": "Q4",
+      "dmi": 7.568528180256513,
+      "inflation": 3.2685281802565136,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-03",
+      "group_id": "Q5",
+      "dmi": 7.531984536577204,
+      "inflation": 3.2319845365772037,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-04",
+      "group_id": "Q1",
+      "dmi": 7.966776821635564,
+      "inflation": 3.6667768216355645,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-04",
+      "group_id": "Q2",
+      "dmi": 8.068948946689133,
+      "inflation": 3.7689489466891324,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-04",
+      "group_id": "Q3",
+      "dmi": 8.147922001766158,
+      "inflation": 3.8479220017661575,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-04",
+      "group_id": "Q4",
+      "dmi": 8.187267654664982,
+      "inflation": 3.887267654664983,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-04",
+      "group_id": "Q5",
+      "dmi": 8.16218006966963,
+      "inflation": 3.8621800696696296,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-05",
+      "group_id": "Q1",
+      "dmi": 8.27962051735674,
+      "inflation": 3.979620517356741,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-05",
+      "group_id": "Q2",
+      "dmi": 8.424097307411522,
+      "inflation": 4.124097307411523,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-05",
+      "group_id": "Q3",
+      "dmi": 8.563655970678015,
+      "inflation": 4.263655970678015,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-05",
+      "group_id": "Q4",
+      "dmi": 8.622421268243892,
+      "inflation": 4.322421268243892,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-05",
+      "group_id": "Q5",
+      "dmi": 8.631538722139872,
+      "inflation": 4.331538722139872,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q1",
+      "dmi": 7.618738948106381,
+      "inflation": 3.4187389481063812,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q2",
+      "dmi": 7.718077823316301,
+      "inflation": 3.5180778233163013,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q3",
+      "dmi": 7.793742264030375,
+      "inflation": 3.593742264030375,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q4",
+      "dmi": 7.83664036203053,
+      "inflation": 3.63664036203053,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-06",
+      "group_id": "Q5",
+      "dmi": 7.821114334337539,
+      "inflation": 3.6211143343375385,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q1",
+      "dmi": 7.37223863154078,
+      "inflation": 3.2722386315407803,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q2",
+      "dmi": 7.4526560644019595,
+      "inflation": 3.35265606440196,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q3",
+      "dmi": 7.516957462855907,
+      "inflation": 3.4169574628559074,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q4",
+      "dmi": 7.552376716747651,
+      "inflation": 3.4523767167476516,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-07",
+      "group_id": "Q5",
+      "dmi": 7.542015828238842,
+      "inflation": 3.4420158282388424,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q1",
+      "dmi": 7.315643530952072,
+      "inflation": 3.2156435309520726,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q2",
+      "dmi": 7.394220040487183,
+      "inflation": 3.2942200404871835,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q3",
+      "dmi": 7.478042628539956,
+      "inflation": 3.3780426285399567,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q4",
+      "dmi": 7.511155962964462,
+      "inflation": 3.4111559629644628,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-08",
+      "group_id": "Q5",
+      "dmi": 7.539984086018466,
+      "inflation": 3.439984086018466,
+      "slack": 4.1,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q1",
+      "dmi": 7.626129838737824,
+      "inflation": 3.4261298387378236,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q2",
+      "dmi": 7.736390968370906,
+      "inflation": 3.536390968370906,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q3",
+      "dmi": 7.861946038819308,
+      "inflation": 3.661946038819308,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q4",
+      "dmi": 7.906075798809905,
+      "inflation": 3.7060757988099047,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-09",
+      "group_id": "Q5",
+      "dmi": 7.958948294211506,
+      "inflation": 3.758948294211506,
+      "slack": 4.2,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q1",
+      "dmi": 7.561448022029223,
+      "inflation": 3.5614480220292233,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q2",
+      "dmi": 7.616880756522978,
+      "inflation": 3.6168807565229777,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q3",
+      "dmi": 7.676127297867526,
+      "inflation": 3.6761272978675263,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q4",
+      "dmi": 7.708234930830145,
+      "inflation": 3.7082349308301454,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-11",
+      "group_id": "Q5",
+      "dmi": 7.7405936645069415,
+      "inflation": 3.7405936645069415,
+      "slack": 4.0,
+      "weights_vintage": 2023
+    }
+  ],
+  "metadata": {
+    "created_at": "2025-12-17T14:22:09.959362Z",
+    "source": "BLS CPI-U + BLS CPS + BLS CE",
+    "methodology": "DMI v0.1.8 with vintage-appropriate CE weights"
+  }
+}

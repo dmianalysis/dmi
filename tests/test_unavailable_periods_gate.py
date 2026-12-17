@@ -93,9 +93,13 @@ def registry_doc(*entries):
 class TestRegistry(unittest.TestCase):
 
     def test_committed_registry_is_valid(self):
+        """Derived: reviewers add entries, and that is not a failure."""
+        document = json.loads(REGISTRY.read_text())
         entries, problems = load_registry(REGISTRY)
         self.assertEqual(problems, [])
-        self.assertEqual(set(entries), {"2026-10"})
+        self.assertEqual(set(entries),
+                         {e["release_id"] for e in document["periods"]})
+        self.assertTrue(entries, "the registry holds no reviewed entry")
 
     def test_october_2026_provenance(self):
         entry = load_registry(REGISTRY)[0]["2026-10"]
@@ -452,7 +456,11 @@ class TestFinalizationGate(unittest.TestCase):
     def test_rejected_when_the_registry_entry_is_invalid(self):
         with _November2026Tree() as t:
             doc = json.loads(t.registry.read_text())
-            doc["periods"][0]["sources"] = []
+            # By release_id, never by position: the registry grows, and
+            # a positional pick would silently mutate another entry.
+            entry = next(e for e in doc["periods"]
+                         if e["release_id"] == "2026-10")
+            entry["sources"] = []
             t.registry.write_text(json.dumps(doc))
             self._assert_rejected(t, "'sources' must list at least one source")
 

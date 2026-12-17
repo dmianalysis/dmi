@@ -2,7 +2,7 @@
 """The published series reconciled against the release manifest.
 
 January 2026 was published — release artifact, release note, manifest
-entry, all on 2026-01-16 — and its five time-series rows were never
+entry, all on 2026-02-15 — and its five time-series rows were never
 written. The omission survived nine subsequent releases because the two
 documents described the same releases from two directions and nothing
 compared them. ``docs/known-issues/TIMESERIES_CALENDAR_GAPS.md`` has the
@@ -18,26 +18,45 @@ Two things it must get right in opposite directions:
             Each deliberate mutation below breaks exactly one of those
             and must be reported.
 
-  permit    890 of the 945 observations predate the manifest and have no
-            entry in it; they are legitimate history. Two calendar
-            months are absent on purpose — October 2025 unclassified,
-            October 2026 a reviewed exception. None of that is a defect
-            and none of it may be reported as one.
+  permit    Most observations predate the manifest and have no entry
+            in it; they are legitimate history. Calendar months are
+            absent on purpose — one still unclassified, one a reviewed
+            exception. None of that is a defect and none of it may be
+            reported as one.
 
-Every destructive test runs against an isolated copy of the tree. The
-repository's own published data is read, never written. Offline: no
-network, no clock, no environment.
+Fixtures, and what is asserted against live data
+------------------------------------------------
+A scenario that needs *particular* counts, dates or months — the
+pre-repair series, the repair itself, the stale health count — runs
+against ``tests/fixtures/pre_repair_tree``, the repository's genuine
+published documents as they stood immediately before this change. It is
+frozen, so the numbers in those tests stay true however the published
+series grows. See ``tests/fixtures/README.md``.
+
+What is asserted against the live published documents is only what
+stays true across releases: that they reconcile, that every release the
+manifest publishes has five observations equal to its baseline
+artifact, that the declared and advertised counts agree, that
+pre-manifest history is present and unreported, and that every absent
+month the registry covers keeps its reviewed classification.
+
+Every destructive test runs against an isolated copy of a tree. Neither
+the repository's published data nor the frozen fixture is ever written.
+Offline: no network, no clock, no environment.
 """
 
 from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
 
+from scripts.health_endpoints import sync_observation_count
 from scripts.reconcile_timeseries import (
     DEPLOY_HEALTH_RELATIVE,
     MANIFEST_RELATIVE,
@@ -52,17 +71,47 @@ from scripts.reconcile_timeseries import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+#: The repository's published documents as they stood immediately before
+#: this change: 940 observations across 188 months, January 2026
+#: published in the manifest and absent from the series. Frozen; see
+#: tests/fixtures/README.md.
+PRE_REPAIR_TREE = ROOT / "tests" / "fixtures" / "pre_repair_tree"
 
 #: The month restored by this change, and the release that is its only
 #: economic source.
 RESTORED = "2026-01"
+#: The genuine pre-repair figures, read from the frozen fixture rather
+#: than written here, so the fixture and the expectation cannot drift.
+PRE_REPAIR_OBSERVATIONS = 940
+PRE_REPAIR_MONTHS = 188
+RESTORED_OBSERVATIONS = PRE_REPAIR_OBSERVATIONS + len(QUINTILES)
+RESTORED_MONTHS = PRE_REPAIR_MONTHS + 1
 #: Absent on purpose, and not defects: see the known-issues document.
+#: Whether 2025-10 stays unclassified is a reviewer's decision, so no
+#: test here requires it to.
 UNCLASSIFIED_GAP = "2025-10"
 APPROVED_GAP = "2026-10"
 
 
 def load(path: Path) -> dict:
     return json.loads(path.read_text())
+
+
+def without(mapping: dict, *fields: str) -> dict:
+    """A copy of `mapping` with `fields` removed."""
+    return {k: v for k, v in mapping.items() if k not in fields}
+
+
+def run_updater(tree: "_IsolatedTree", period: str) -> None:
+    """The canonical updater, inside an isolated tree. Nothing else."""
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.update_timeseries", period],
+        cwd=tree.root, capture_output=True, text=True,
+        env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin"},
+    )
+    if result.returncode:
+        raise AssertionError(
+            f"scripts.update_timeseries {period} failed: {result.stderr}")
 
 
 def repo_timeseries() -> dict:
@@ -84,11 +133,11 @@ class _IsolatedTree:
     cannot reach the real published data even by accident.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, source_root: Path = ROOT) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "tree"
         for relative in ("data/outputs", "registry", "web"):
-            source = ROOT / relative
+            source = Path(source_root) / relative
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(source, destination)
@@ -245,21 +294,126 @@ class TestRestoredJanuaryMatchesItsSource(unittest.TestCase):
 class TestJanuaryRestorationIsIdempotent(unittest.TestCase):
     """§2: running the updater again changes nothing."""
 
-    def test_rerunning_the_updater_is_a_no_op(self):
+    def test_rerunning_the_updater_on_the_published_series_is_a_no_op(self):
         tree = _IsolatedTree()
         self.addCleanup(tree.close)
-        import subprocess
-        import sys
-
         before = tree.timeseries_path.read_bytes()
-        result = subprocess.run(
-            [sys.executable, "-m", "scripts.update_timeseries", RESTORED],
-            cwd=tree.root, capture_output=True, text=True,
-            env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin"},
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        run_updater(tree, RESTORED)
         self.assertEqual(tree.timeseries_path.read_bytes(), before,
                          "a second restoration must change nothing")
+        self.assertEqual(tree.reconcile(), [])
+
+    def test_rerunning_the_updater_on_the_repaired_fixture_is_a_no_op(self):
+        """The repair replayed, then replayed again: byte-identical."""
+        tree = _IsolatedTree(PRE_REPAIR_TREE)
+        self.addCleanup(tree.close)
+        run_updater(tree, RESTORED)
+        once = tree.timeseries_path.read_bytes()
+        run_updater(tree, RESTORED)
+        self.assertEqual(tree.timeseries_path.read_bytes(), once)
+
+
+# -- the defect this change repaired, on frozen evidence ---------------------
+
+
+class TestThePreRepairTree(unittest.TestCase):
+    """``tests/fixtures/pre_repair_tree``: the state that was published.
+
+    The repository's own documents at commit 7ccdd07, verbatim. Every
+    figure this change is measured by lives here rather than in an
+    assertion, so a later release cannot make the record of the defect
+    wrong.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.timeseries = load(PRE_REPAIR_TREE / TIMESERIES_RELATIVE)
+        cls.manifest = load(PRE_REPAIR_TREE / MANIFEST_RELATIVE)
+        cls.health = load(PRE_REPAIR_TREE / REPO_HEALTH_RELATIVE)
+
+    def test_the_fixture_is_the_state_this_change_corrected(self):
+        observations = self.timeseries["observations"]
+        self.assertEqual(len(observations), PRE_REPAIR_OBSERVATIONS)
+        self.assertEqual(self.timeseries["observations_count"],
+                         PRE_REPAIR_OBSERVATIONS)
+        self.assertEqual(len({o["period"] for o in observations}),
+                         PRE_REPAIR_MONTHS)
+        self.assertEqual(self.health["observations_count"],
+                         PRE_REPAIR_OBSERVATIONS)
+        self.assertNotIn(RESTORED, {o["period"] for o in observations})
+        self.assertIn(RESTORED,
+                      {r["release_id"] for r in self.manifest["releases"]})
+
+    def test_it_would_have_failed_the_control(self):
+        """§4: the keystone. One discrepancy, naming January 2026."""
+        problems = reconcile(PRE_REPAIR_TREE, REPO_HEALTH_RELATIVE)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(RESTORED, problems[0])
+        self.assertIn("holds no observation for it", problems[0])
+
+    def test_the_control_exits_nonzero_on_it(self):
+        """The CLI, not only the function: CI must actually fail."""
+        result = subprocess.run(
+            [sys.executable, "-m", "scripts.reconcile_timeseries",
+             "--repo-root", str(PRE_REPAIR_TREE)],
+            cwd=ROOT, capture_output=True, text=True,
+            env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin"},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(RESTORED, result.stderr)
+        self.assertIn("never repaired automatically", result.stderr)
+
+    def test_the_fixture_is_not_written_by_reconciling_it(self):
+        before = {f: f.read_bytes() for f in PRE_REPAIR_TREE.rglob("*")
+                  if f.is_file()}
+        reconcile(PRE_REPAIR_TREE, REPO_HEALTH_RELATIVE)
+        after = {f: f.read_bytes() for f in PRE_REPAIR_TREE.rglob("*")
+                 if f.is_file()}
+        self.assertEqual(before, after)
+
+    def test_replaying_the_repair_produces_the_restored_state(self):
+        """§2: the repair itself, reproduced from frozen inputs."""
+        tree = _IsolatedTree(PRE_REPAIR_TREE)
+        self.addCleanup(tree.close)
+        pre = tree.timeseries()
+        run_updater(tree, RESTORED)
+        post = tree.timeseries()
+
+        self.assertEqual(len(post["observations"]), RESTORED_OBSERVATIONS)
+        self.assertEqual(post["observations_count"], RESTORED_OBSERVATIONS)
+        self.assertEqual(len({o["period"] for o in post["observations"]}),
+                         RESTORED_MONTHS)
+        self.assertEqual(post["start_period"], pre["start_period"])
+        self.assertEqual(post["end_period"], pre["end_period"])
+
+        # Every pre-existing observation survives untouched.
+        key = lambda o: (o["period"], o["group_id"])
+        before = {key(o): o for o in pre["observations"]}
+        after = {key(o): o for o in post["observations"]}
+        self.assertEqual(set(before) - set(after), set())
+        for k, observation in before.items():
+            self.assertEqual(after[k], observation, k)
+
+        # And the five new ones equal the frozen release artifact.
+        source = {g["group_id"]: g for g in load(
+            PRE_REPAIR_TREE / "data/outputs" /
+            release_artifact_name(RESTORED))["dmi_by_group"]}
+        restored = {o["group_id"]: o for o in post["observations"]
+                    if o["period"] == RESTORED}
+        self.assertEqual(sorted(restored), list(QUINTILES))
+        for group_id in QUINTILES:
+            for field in ("dmi", "inflation", "slack"):
+                with self.subTest(group=group_id, field=field):
+                    self.assertEqual(restored[group_id][field],
+                                     source[group_id][field])
+
+    def test_the_repaired_fixture_reconciles(self):
+        tree = _IsolatedTree(PRE_REPAIR_TREE)
+        self.addCleanup(tree.close)
+        run_updater(tree, RESTORED)
+        health = load(tree.health_path)
+        sync_observation_count(health, tree.timeseries_path)
+        tree.write_health(health)
         self.assertEqual(tree.reconcile(), [])
 
 
@@ -277,18 +431,10 @@ class TestAnEntirePublishedMonthRemoved(_MutationTest):
             f"{RESTORED}: the manifest publishes this release, but the time "
             f"series holds no observation for it")
 
-    def test_the_pre_repair_series_would_have_failed_the_control(self):
-        """§4: the exact state this repair corrected.
-
-        Built by removing January from the restored series, which is
-        what the published series held before this change: 940
-        observations across 188 months, January alone missing.
-        """
+    def test_removing_the_restored_month_is_caught_in_the_live_tree(self):
+        """The same defect, reintroduced into the published data."""
         self.tree.mutate_timeseries(
             lambda rows: [o for o in rows if o["period"] != RESTORED])
-        doc = self.tree.timeseries()
-        self.assertEqual(len(doc["observations"]), 940)
-        self.assertEqual(len({o["period"] for o in doc["observations"]}), 188)
         problems = self.tree.reconcile()
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(RESTORED, problems[0])
@@ -471,12 +617,13 @@ class TestIncorrectObservationCounts(_MutationTest):
         self.assertCaught("declares observations_count")
 
     def test_a_wrong_health_count_is_caught(self):
+        actual = len(self.tree.timeseries()["observations"])
         health = load(self.tree.health_path)
-        health["observations_count"] = 940
+        health["observations_count"] = actual - 5
         self.tree.write_health(health)
         self.assertCaught(
-            "health.json advertises observations_count 940 but the time "
-            "series holds 945 observations")
+            f"health.json advertises observations_count {actual - 5} but the "
+            f"time series holds {actual} observations")
 
     def test_a_missing_health_count_is_caught(self):
         health = load(self.tree.health_path)
@@ -484,10 +631,11 @@ class TestIncorrectObservationCounts(_MutationTest):
         self.tree.write_health(health)
         self.assertCaught("advertises observations_count None")
 
-    def test_the_stale_pre_repair_health_count_is_caught(self):
-        """940 against a 945-observation series: the repair's own risk."""
+    def test_a_stale_health_count_is_caught(self):
+        """A count left behind by a repair: the repair's own risk."""
+        actual = len(self.tree.timeseries()["observations"])
         health = load(self.tree.health_path)
-        health["observations_count"] = 940
+        health["observations_count"] = actual - len(QUINTILES)
         self.tree.write_health(health)
         problems = self.tree.reconcile()
         self.assertEqual(len(problems), 1, problems)
@@ -537,13 +685,19 @@ class TestLegitimateHistoryIsPreserved(_MutationTest):
     """The control must not condemn correct data."""
 
     def test_pre_manifest_observations_need_no_manifest_entry(self):
-        """890 of 945 observations predate the manifest and are correct."""
+        """Most observations predate the manifest and are correct.
+
+        Derived: the manifest-era share grows with every release, and
+        every one of those releases adds exactly five observations.
+        """
         manifest_ids = set(release_ids())
         observations = repo_timeseries()["observations"]
         pre_manifest = [o for o in observations
                         if o["period"] not in manifest_ids]
-        self.assertEqual(len(pre_manifest), 890)
-        self.assertEqual(len(observations) - len(pre_manifest), 55)
+        in_manifest = len(observations) - len(pre_manifest)
+        self.assertGreater(len(pre_manifest), 0,
+                           "the series holds no pre-manifest history")
+        self.assertEqual(in_manifest, len(manifest_ids) * len(QUINTILES))
         self.assertEqual(reconcile_repository(ROOT), [])
 
     def test_the_earliest_history_is_not_reported(self):
@@ -592,16 +746,23 @@ class TestLegitimateHistoryIsPreserved(_MutationTest):
         self.assertEqual(self.tree.reconcile(), [],
                          "an absent month with no manifest entry is not a defect")
 
-    def test_october_2025_keeps_its_classification(self):
-        registry = load(ROOT / REGISTRY_RELATIVE)
-        self.assertNotIn(UNCLASSIFIED_GAP,
-                         {p["release_id"] for p in registry["periods"]})
-
     def test_october_2026_keeps_its_classification(self):
         registry = load(ROOT / REGISTRY_RELATIVE)
         entry = next(p for p in registry["periods"]
                      if p["release_id"] == APPROVED_GAP)
         self.assertEqual(entry["approved_in"], "dmianalysis/dmi#40")
+
+    def test_every_reviewed_month_is_absent_and_unpublished(self):
+        """The registry's own months, whatever reviewers add to it."""
+        registry = load(ROOT / REGISTRY_RELATIVE)
+        reviewed = [p["release_id"] for p in registry["periods"]]
+        self.assertTrue(reviewed)
+        periods = {o["period"] for o in repo_timeseries()["observations"]}
+        published = set(release_ids())
+        for release_id in reviewed:
+            with self.subTest(period=release_id):
+                self.assertNotIn(release_id, periods)
+                self.assertNotIn(release_id, published)
 
 
 class TestReorderedSourceGroups(_MutationTest):
@@ -627,6 +788,542 @@ class TestReorderedSourceGroups(_MutationTest):
         release["dmi_by_group"] = list(reversed(list(rows.values())))
         self.tree.write_release("2026-02", release)
         self.assertCaught("2026-02 Q1: dmi is", "2026-02 Q5: dmi is")
+
+
+# -- the published set grows ------------------------------------------------
+
+
+def next_period(period: str) -> str:
+    """The calendar month after `period`."""
+    year, month = (int(part) for part in period.split("-"))
+    return f"{year + month // 12}-{month % 12 + 1:02d}"
+
+
+def next_release_id(tree: "_IsolatedTree" = None) -> str:
+    """The month after the newest release a tree publishes.
+
+    Derived, never named: a tree that already publishes 2026-12 must
+    get 2027-01, or these tests would collide with the published data
+    the moment it grew.
+    """
+    manifest = load(tree.manifest_path) if tree else repo_manifest()
+    newest = max(r["release_id"] for r in manifest["releases"])
+    return next_period(newest)
+
+
+def publish_another_month(tree: "_IsolatedTree", release_id: str = None,
+                          *, published_at: str = None) -> dict:
+    """Add one more release to an isolated tree, correctly.
+
+    A plausible next month: its own baseline release artifact, its own
+    manifest entry with its own publication date, and five observations
+    copied from that artifact. The values are invented — the point is
+    the shape of a release, not its economics — and nothing outside the
+    isolated tree is touched.
+    """
+    release_id = release_id or next_release_id(tree)
+    published_at = published_at or f"{next_period(release_id)}-15"
+    manifest_ids = [r["release_id"] for r in load(tree.manifest_path)["releases"]]
+    release = deepcopy(tree.release(max(manifest_ids)))
+    release["reference_period"] = release_id
+    for index, row in enumerate(release["dmi_by_group"]):
+        row["dmi"] = row["dmi"] + 0.05 + index * 0.001
+        row["inflation"] = row["inflation"] + 0.05 + index * 0.001
+    tree.write_release(release_id, release)
+
+    manifest = load(tree.manifest_path)
+    entry = deepcopy(manifest["releases"][0])
+    entry["release_id"] = release_id
+    entry["published_at"] = published_at
+    manifest["releases"].insert(0, entry)
+    tree.write_manifest(manifest)
+
+    doc = tree.timeseries()
+    for row in release["dmi_by_group"]:
+        doc["observations"].append({
+            "period": release_id,
+            "group_id": row["group_id"],
+            "dmi": row["dmi"],
+            "inflation": row["inflation"],
+            "slack": row["slack"],
+            "weights_vintage": release["parameters"]["weights_year"],
+        })
+    doc["observations_count"] = len(doc["observations"])
+    doc["end_period"] = release_id
+    tree.write_timeseries(doc)
+
+    health = load(tree.health_path)
+    sync_observation_count(health, tree.timeseries_path)
+    health["latest_period"] = release_id
+    health["last_updated"] = published_at
+    tree.write_health(health)
+    return release
+
+
+class TestAnotherPublishedMonth(_MutationTest):
+    """§1: the control must welcome the next release, not resist it.
+
+    Every assertion here is about a tree that has grown by one correct
+    release. None of them names a month the published data must or must
+    not hold.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.next_id = next_release_id(self.tree)
+
+    def test_a_correct_additional_release_reconciles(self):
+        self.assertClean()
+        publish_another_month(self.tree)
+        self.assertEqual(self.tree.reconcile(), [])
+
+    def test_the_additional_release_adds_exactly_five_observations(self):
+        before = len(self.tree.timeseries()["observations"])
+        publish_another_month(self.tree)
+        after = self.tree.timeseries()["observations"]
+        self.assertEqual(len(after) - before, len(QUINTILES))
+        added = [o for o in after if o["period"] == self.next_id]
+        self.assertEqual(sorted(o["group_id"] for o in added),
+                         list(QUINTILES))
+
+    def test_a_new_release_date_fails_no_historical_test(self):
+        """§1: advancing latest_period and last_updated is legitimate."""
+        before = load(self.tree.health_path)
+        publish_another_month(self.tree)
+        after = load(self.tree.health_path)
+        self.assertNotEqual(after["last_updated"], before["last_updated"])
+        self.assertNotEqual(after["latest_period"], before["latest_period"])
+        self.assertEqual(self.tree.reconcile(), [])
+
+    def test_removing_the_additional_month_is_still_caught(self):
+        publish_another_month(self.tree)
+        self.tree.mutate_timeseries(
+            lambda rows: [o for o in rows if o["period"] != self.next_id])
+        self.assertCaught(
+            f"{self.next_id}: the manifest publishes this release, but the "
+            f"time series holds no observation for it")
+
+    def test_removing_an_older_month_is_still_caught_after_growth(self):
+        """Growth must not shrink what the control looks at."""
+        publish_another_month(self.tree)
+        self.tree.mutate_timeseries(
+            lambda rows: [o for o in rows if o["period"] != RESTORED])
+        self.assertCaught(RESTORED, "holds no observation for it")
+
+    def test_a_wrong_value_in_the_additional_month_is_caught(self):
+        publish_another_month(self.tree)
+        self.tree.mutate_timeseries(lambda rows: [
+            dict(o, dmi=o["dmi"] + 0.25)
+            if (o["period"] == self.next_id and o["group_id"] == "Q2") else o
+            for o in rows])
+        self.assertCaught(f"{self.next_id} Q2: dmi is")
+
+    def test_an_additional_month_with_no_artifact_is_caught(self):
+        publish_another_month(self.tree)
+        (self.tree.root / "data/outputs" /
+         release_artifact_name(self.next_id)).unlink()
+        self.assertCaught(
+            f"{self.next_id}: its baseline release artifact "
+            f"{release_artifact_name(self.next_id)} is missing")
+
+    def test_several_further_releases_still_reconcile(self):
+        """Not one special case: the tree keeps growing."""
+        before = len(self.tree.timeseries()["observations"])
+        for _ in range(3):
+            publish_another_month(self.tree)
+        self.assertEqual(self.tree.reconcile(), [])
+        self.assertEqual(len(self.tree.timeseries()["observations"]),
+                         before + 3 * len(QUINTILES))
+
+
+class TestAnotherReviewedUnavailablePeriod(_MutationTest):
+    """§2: the registry grows too, and growing it is a human act."""
+
+    HYPOTHETICAL = "2024-03"
+
+    def add_reviewed_entry(self, release_id: str = None) -> dict:
+        """A valid reviewed entry for a month that has no observations."""
+        release_id = release_id or self.HYPOTHETICAL
+        path = self.tree.root / REGISTRY_RELATIVE
+        registry = load(path)
+        entry = deepcopy(registry["periods"][0])
+        entry["release_id"] = release_id
+        registry["periods"].append(entry)
+        registry["periods"].sort(key=lambda e: e["release_id"])
+        path.write_text(json.dumps(registry, indent=2))
+        return entry
+
+    def clear_month(self, release_id: str) -> None:
+        self.tree.mutate_timeseries(
+            lambda rows: [o for o in rows if o["period"] != release_id])
+        manifest = load(self.tree.manifest_path)
+        manifest["releases"] = [r for r in manifest["releases"]
+                                if r["release_id"] != release_id]
+        self.tree.write_manifest(manifest)
+
+    def test_a_second_reviewed_entry_reconciles(self):
+        self.assertClean()
+        self.clear_month(self.HYPOTHETICAL)
+        self.add_reviewed_entry()
+        self.assertEqual(self.tree.reconcile(), [])
+
+    def test_a_reviewed_entry_for_a_month_with_data_is_caught(self):
+        """The rule is unchanged however many entries there are."""
+        self.add_reviewed_entry("2026-09")
+        self.assertCaught("2026-09: listed in",
+                          "but the time series holds 5 observation(s) for it")
+
+    def test_a_reviewed_entry_for_a_published_month_is_caught(self):
+        self.tree.mutate_timeseries(
+            lambda rows: [o for o in rows if o["period"] != "2026-09"])
+        self.add_reviewed_entry("2026-09")
+        self.assertCaught("but the release manifest publishes it")
+
+    def test_several_reviewed_entries_are_each_checked(self):
+        before = len(load(self.tree.root / REGISTRY_RELATIVE)["periods"])
+        added = ("2024-03", "2024-07", "2025-04")
+        for release_id in added:
+            self.clear_month(release_id)
+            self.add_reviewed_entry(release_id)
+        registry = load(self.tree.root / REGISTRY_RELATIVE)
+        self.assertEqual(len(registry["periods"]), before + len(added))
+        self.assertEqual(self.tree.reconcile(), [])
+        # And one of them gaining data is still reported.
+        self.tree.mutate_timeseries(lambda rows: rows + [
+            {"period": "2024-07", "group_id": g, "dmi": 7.0,
+             "inflation": 2.0, "slack": 4.0, "weights_vintage": 2023}
+            for g in QUINTILES])
+        self.assertCaught("2024-07: listed in")
+
+    def test_an_unreviewed_entry_cannot_be_added_by_growth(self):
+        """§2: a valid entry is still only ever created by human review."""
+        path = self.tree.root / REGISTRY_RELATIVE
+        registry = load(path)
+        registry["periods"].append(
+            {"release_id": self.HYPOTHETICAL, "reason": "x"})
+        path.write_text(json.dumps(registry, indent=2))
+        self.assertCaught("did not validate")
+
+    def test_growth_and_a_new_release_together_reconcile(self):
+        """Scenario D: both at once."""
+        self.clear_month(self.HYPOTHETICAL)
+        self.add_reviewed_entry()
+        publish_another_month(self.tree)
+        self.assertEqual(self.tree.reconcile(), [])
+
+
+# -- the authorities must be present and usable ------------------------------
+
+
+class TestTheRegistryMustBeThere(_MutationTest):
+    """§3: a missing registry is not a clean bill of health.
+
+    ``scripts.unavailable_periods.load_registry`` treats a missing file
+    as an empty registry, which is right for a repository that has never
+    needed one, and is left alone for its other callers. It is wrong
+    here: without the registry nothing can show that no published month
+    is also a reviewed exception, so reconciliation says so.
+    """
+
+    def test_a_missing_registry_is_reported(self):
+        self.assertClean()
+        (self.tree.root / REGISTRY_RELATIVE).unlink()
+        self.assertCaught(
+            f"{REGISTRY_RELATIVE.as_posix()} is missing, so reviewed "
+            f"unavailable periods could not be reconciled")
+
+    def test_an_empty_registry_directory_is_reported(self):
+        shutil.rmtree(self.tree.root / REGISTRY_RELATIVE.parent)
+        self.assertCaught("is missing")
+
+    def test_an_unreadable_registry_is_reported(self):
+        (self.tree.root / REGISTRY_RELATIVE).write_text("{not json")
+        self.assertCaught("did not validate")
+
+    def test_an_unreviewed_entry_is_reported(self):
+        """The loader's own contract still applies, through this path."""
+        registry = load(self.tree.root / REGISTRY_RELATIVE)
+        registry["periods"] = [{"release_id": "2024-03", "reason": "x"}]
+        (self.tree.root / REGISTRY_RELATIVE).write_text(json.dumps(registry))
+        self.assertCaught("did not validate")
+
+    def test_the_shared_loader_still_permits_a_missing_file(self):
+        """§3: the change is local to reconciliation.
+
+        Other callers rely on an absent registry meaning "no reviewed
+        exceptions", and that is unchanged.
+        """
+        from scripts.unavailable_periods import load_registry
+        entries, problems = load_registry(
+            self.tree.root / "registry" / "does-not-exist.json")
+        self.assertEqual((entries, problems), ({}, []))
+
+
+class TestTheManifestMustPublishSomething(_MutationTest):
+    """§3: an empty manifest would reconcile anything at all."""
+
+    def test_an_empty_release_list_is_reported(self):
+        self.assertClean()
+        manifest = load(self.tree.manifest_path)
+        manifest["releases"] = []
+        self.tree.write_manifest(manifest)
+        self.assertCaught("publishes no releases, so nothing can be "
+                          "reconciled against it")
+
+    def test_an_empty_manifest_does_not_hide_a_missing_month(self):
+        """The defect and the empty manifest together: still reported."""
+        self.tree.mutate_timeseries(
+            lambda rows: [o for o in rows if o["period"] != RESTORED])
+        manifest = load(self.tree.manifest_path)
+        manifest["releases"] = []
+        self.tree.write_manifest(manifest)
+        problems = self.tree.reconcile()
+        self.assertTrue(problems)
+
+    def test_a_missing_manifest_is_reported(self):
+        self.tree.manifest_path.unlink()
+        self.assertCaught(f"{MANIFEST_RELATIVE.as_posix()} is missing")
+
+    def test_a_manifest_that_is_not_an_object_is_reported(self):
+        for document in (None, [], "releases", {"schema_version": "3.1.0"},
+                         {"releases": {}}, {"releases": "2026-11"}):
+            with self.subTest(document=document):
+                tree = _IsolatedTree()
+                try:
+                    tree.write_manifest(document)
+                    self.assertTrue(tree.reconcile())
+                finally:
+                    tree.close()
+
+
+class TestTheBaselineArtifactMustHoldOneRowPerQuintile(_MutationTest):
+    """§3: no group resolved by position, ever.
+
+    A duplicated group has no authoritative value. Taking the first
+    occurrence made the outcome depend on the order two entries happened
+    to appear in: a conflicting duplicate was caught when the wrong row
+    came first and accepted when the right one did. Both are reported
+    now, and neither is used.
+    """
+
+    RELEASE = "2026-05"
+
+    def duplicate(self, *, correct_first: bool, conflicting: bool):
+        release = self.tree.release(self.RELEASE)
+        rows = release["dmi_by_group"]
+        original = next(r for r in rows if r["group_id"] == "Q1")
+        extra = deepcopy(original)
+        if conflicting:
+            extra["dmi"] = extra["dmi"] + 1.0
+        rows.insert(rows.index(original) + (1 if correct_first else 0), extra)
+        self.tree.write_release(self.RELEASE, release)
+
+    def test_a_conflicting_duplicate_is_caught_whichever_comes_first(self):
+        for correct_first in (True, False):
+            tree = _IsolatedTree()
+            try:
+                self.tree = tree
+                self.duplicate(correct_first=correct_first, conflicting=True)
+                with self.subTest(correct_first=correct_first):
+                    self.assertCaught(
+                        f"{self.RELEASE} Q1: baseline release artifact holds "
+                        f"2 conflicting entries for it")
+            finally:
+                tree.close()
+
+    def test_an_identical_duplicate_is_caught(self):
+        """Harmless-looking, and still ambiguous: one row is expected."""
+        self.duplicate(correct_first=True, conflicting=False)
+        self.assertCaught(
+            f"{self.RELEASE} Q1: baseline release artifact holds 2 identical "
+            f"entries for it")
+
+    def test_a_duplicated_group_is_not_compared_against_either_row(self):
+        """Neither occurrence may be treated as authoritative."""
+        self.duplicate(correct_first=True, conflicting=True)
+        problems = self.tree.reconcile()
+        self.assertTrue(any("2 conflicting entries" in p for p in problems))
+        self.assertFalse(
+            any("dmi is" in p for p in problems),
+            f"a duplicated group was compared against one of its rows: "
+            f"{problems}")
+
+    def test_a_missing_group_is_caught(self):
+        release = self.tree.release(self.RELEASE)
+        release["dmi_by_group"] = [r for r in release["dmi_by_group"]
+                                   if r["group_id"] != "Q3"]
+        self.tree.write_release(self.RELEASE, release)
+        self.assertCaught(
+            f"{self.RELEASE}: baseline release artifact publishes no entry "
+            f"for Q3")
+
+    def test_every_group_can_go_missing(self):
+        for group_id in QUINTILES:
+            tree = _IsolatedTree()
+            try:
+                release = tree.release(self.RELEASE)
+                release["dmi_by_group"] = [
+                    r for r in release["dmi_by_group"]
+                    if r["group_id"] != group_id]
+                tree.write_release(self.RELEASE, release)
+                with self.subTest(group=group_id):
+                    self.assertTrue(any(group_id in p
+                                        for p in tree.reconcile()))
+            finally:
+                tree.close()
+
+    def test_an_unexpected_group_is_caught(self):
+        release = self.tree.release(self.RELEASE)
+        extra = deepcopy(release["dmi_by_group"][0])
+        extra["group_id"] = "Q6"
+        release["dmi_by_group"].append(extra)
+        self.tree.write_release(self.RELEASE, release)
+        self.assertCaught(
+            f"{self.RELEASE}: baseline release artifact publishes unexpected "
+            f"group 'Q6'")
+
+    def test_a_missing_comparison_field_is_caught(self):
+        for field in ("dmi", "inflation", "slack"):
+            tree = _IsolatedTree()
+            try:
+                release = tree.release(self.RELEASE)
+                for row in release["dmi_by_group"]:
+                    if row["group_id"] == "Q2":
+                        del row[field]
+                tree.write_release(self.RELEASE, release)
+                with self.subTest(field=field):
+                    problems = tree.reconcile()
+                    self.assertTrue(
+                        any(f"has no numeric {field}" in p for p in problems),
+                        problems)
+            finally:
+                tree.close()
+
+    def test_a_non_numeric_comparison_field_is_caught(self):
+        for value in ("8.6", None, True, [8.6], {"value": 8.6}):
+            tree = _IsolatedTree()
+            try:
+                release = tree.release(self.RELEASE)
+                for row in release["dmi_by_group"]:
+                    if row["group_id"] == "Q4":
+                        row["dmi"] = value
+                tree.write_release(self.RELEASE, release)
+                with self.subTest(value=value):
+                    self.assertTrue(
+                        any("has no numeric dmi" in p
+                            for p in tree.reconcile()))
+            finally:
+                tree.close()
+
+    def test_a_malformed_row_is_caught(self):
+        release = self.tree.release(self.RELEASE)
+        release["dmi_by_group"].append("Q1")
+        self.tree.write_release(self.RELEASE, release)
+        self.assertCaught("is not an object")
+
+    def test_a_row_without_a_group_id_is_caught(self):
+        release = self.tree.release(self.RELEASE)
+        extra = deepcopy(release["dmi_by_group"][0])
+        del extra["group_id"]
+        release["dmi_by_group"].append(extra)
+        self.tree.write_release(self.RELEASE, release)
+        self.assertCaught("has no string group_id")
+
+    def test_an_empty_group_list_is_caught(self):
+        release = self.tree.release(self.RELEASE)
+        release["dmi_by_group"] = []
+        self.tree.write_release(self.RELEASE, release)
+        problems = self.tree.reconcile()
+        for group_id in QUINTILES:
+            with self.subTest(group=group_id):
+                self.assertTrue(any(f"publishes no entry for {group_id}" in p
+                                    for p in problems), problems)
+
+    def test_a_correct_artifact_still_reconciles(self):
+        """The guard: none of the above fires on well-formed data."""
+        self.assertClean()
+
+
+class TestDiagnosticsAreActionable(unittest.TestCase):
+    """§3: a report must name the document, the month and the group."""
+
+    def mutations(self):
+        """`(name, mutate)` for one of each kind of discrepancy."""
+        def drop_month(tree):
+            tree.mutate_timeseries(
+                lambda rows: [o for o in rows if o["period"] != RESTORED])
+
+        def drop_quintile(tree):
+            tree.mutate_timeseries(lambda rows: [
+                o for o in rows
+                if not (o["period"] == "2026-09" and o["group_id"] == "Q3")])
+
+        def alter_value(tree):
+            tree.mutate_timeseries(lambda rows: [
+                dict(o, dmi=o["dmi"] + 0.5)
+                if (o["period"] == "2026-05" and o["group_id"] == "Q4") else o
+                for o in rows])
+
+        def duplicate_group(tree):
+            release = tree.release("2026-05")
+            release["dmi_by_group"].append(
+                deepcopy(release["dmi_by_group"][0]))
+            tree.write_release("2026-05", release)
+
+        def empty_manifest(tree):
+            manifest = load(tree.manifest_path)
+            manifest["releases"] = []
+            tree.write_manifest(manifest)
+
+        def no_registry(tree):
+            (tree.root / REGISTRY_RELATIVE).unlink()
+
+        return {
+            "month removed": drop_month,
+            "quintile removed": drop_quintile,
+            "value altered": alter_value,
+            "duplicated group": duplicate_group,
+            "empty manifest": empty_manifest,
+            "registry missing": no_registry,
+        }
+
+    def test_every_discrepancy_is_reported_and_exits_nonzero(self):
+        for name, mutate in self.mutations().items():
+            tree = _IsolatedTree()
+            try:
+                mutate(tree)
+                before = {f: f.read_bytes() for f in tree.root.rglob("*")
+                          if f.is_file()}
+                result = subprocess.run(
+                    [sys.executable, "-m", "scripts.reconcile_timeseries",
+                     "--repo-root", str(tree.root)],
+                    cwd=ROOT, capture_output=True, text=True,
+                    env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin"},
+                )
+                after = {f: f.read_bytes() for f in tree.root.rglob("*")
+                         if f.is_file()}
+                with self.subTest(case=name):
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("reconciliation FAILED", result.stderr)
+                    self.assertIn("Nothing has been changed", result.stderr)
+                    self.assertIn("never repaired automatically",
+                                  result.stderr)
+                    self.assertEqual(before, after,
+                                     "reconciliation wrote to its input")
+            finally:
+                tree.close()
+
+    def test_a_clean_tree_exits_zero(self):
+        tree = _IsolatedTree()
+        self.addCleanup(tree.close)
+        result = subprocess.run(
+            [sys.executable, "-m", "scripts.reconcile_timeseries",
+             "--repo-root", str(tree.root)],
+            cwd=ROOT, capture_output=True, text=True,
+            env={"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reconciliation passed", result.stdout)
 
 
 # -- the control is reachable where it must be -------------------------------
@@ -794,11 +1491,23 @@ class TestHealthCountMechanism(unittest.TestCase):
         source = inspect.getsource(update_health_json)
         self.assertIn("sync_observation_count", source)
 
-    def test_the_release_date_was_not_restated_by_the_repair(self):
-        """November 2026's publication date is untouched by this change."""
-        health = load(ROOT / REPO_HEALTH_RELATIVE)
-        self.assertEqual(health["latest_period"], "2026-11")
-        self.assertEqual(health["last_updated"], "2026-12-16")
+    def test_replaying_the_repair_restates_no_release_date(self):
+        """The mechanism itself, run against the frozen pre-repair tree."""
+        tree = _IsolatedTree(PRE_REPAIR_TREE)
+        self.addCleanup(tree.close)
+        before = load(tree.health_path)
+        sync_observation_count(before, tree.timeseries_path)
+        self.assertEqual(before["observations_count"],
+                         PRE_REPAIR_OBSERVATIONS)
+
+        run_updater(tree, RESTORED)
+        after = load(tree.health_path)
+        sync_observation_count(after, tree.timeseries_path)
+        self.assertEqual(after["observations_count"], RESTORED_OBSERVATIONS)
+        self.assertEqual(without(before, "observations_count"),
+                         without(after, "observations_count"))
+        self.assertEqual(after["latest_period"], before["latest_period"])
+        self.assertEqual(after["last_updated"], before["last_updated"])
 
 
 if __name__ == "__main__":

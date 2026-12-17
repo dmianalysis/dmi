@@ -870,7 +870,10 @@ class TestPublishedRegistryResource(unittest.TestCase):
             prepare_deployment(tree)
             staged = tree / PUBLISHED_REGISTRY_URL.lstrip("/")
             doc = json.loads(staged.read_text())
-            doc["periods"][0]["sources"] = []
+            # By release_id, never by position.
+            entry = next(e for e in doc["periods"]
+                         if e["release_id"] == "2026-10")
+            entry["sources"] = []
             staged.write_text(json.dumps(doc, indent=2))
             problems = verify_deployment(tree, REPO_ROOT)
             self.assertTrue(

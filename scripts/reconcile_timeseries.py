@@ -7,7 +7,7 @@ Why this exists
 ``data/outputs/releases.json`` describe the same published releases from
 two directions, and nothing compared them. January 2026 fell through the
 gap that left: its release file, its release note and its manifest entry
-were all published on 2026-01-16, but a bulk backfill on 2026-03-22
+were all published on 2026-02-15, but a bulk backfill on 2026-03-22
 stopped at 2025-12 and the automation that took over on 2026-03-23
 started at 2026-02. The five time-series rows for January were never
 written, and the omission survived nine subsequent releases because no
@@ -15,10 +15,21 @@ check looked. See ``docs/known-issues/TIMESERIES_CALENDAR_GAPS.md``.
 
 What it checks
 --------------
+The manifest must exist, parse, and publish at least one release: an
+empty ``releases`` list would otherwise make every other check vacuous.
+The reviewed unavailable-period registry must exist and validate, for
+the same reason.
+
 For every release named in the manifest:
 
 - its authoritative baseline release artifact exists and parses;
 - that artifact's ``reference_period`` is the release id;
+- that artifact holds **exactly one** well-formed entry for each of
+  Q1-Q5 and no other group: no duplicate (identical or conflicting), no
+  missing group, no unexpected group, and a numeric ``dmi``,
+  ``inflation`` and ``slack`` in each. A group with more than one entry
+  has no authoritative value, so nothing is compared against it and
+  neither occurrence is preferred to the other;
 - the series holds exactly one observation for each of Q1-Q5;
 - every observation equals the baseline artifact on ``dmi``,
   ``inflation``, ``slack`` and the applicable weights vintage;
@@ -109,6 +120,96 @@ def _observation_key(observation: dict) -> tuple:
     return (observation.get("period"), observation.get("group_id"))
 
 
+
+def _is_number(value: object) -> bool:
+    """A JSON number, not a bool (``True`` is an ``int`` in Python)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _baseline_groups(
+    label: str,
+    groups: list,
+) -> tuple[dict[str, dict], set[str], list[str]]:
+    """The authoritative row per quintile in a baseline release artifact.
+
+    Returns ``(source, published_groups, problems)``. ``source`` holds a
+    row only for a quintile the artifact publishes exactly once, with a
+    numeric value in every comparison field; ``published_groups`` names
+    every group the artifact mentions at all, so a caller can tell a
+    group that is absent from one that is present but unusable.
+
+    A group with more than one entry is **not** resolved by position.
+    Neither occurrence is authoritative — taking the first would make the
+    outcome depend on the order the entries happen to appear in, so that
+    reversing two conflicting duplicates changed whether the discrepancy
+    was found at all. Both are reported and neither is used.
+    """
+    problems: list[str] = []
+    occurrences: dict[str, list[tuple[int, dict]]] = {}
+
+    for index, row in enumerate(groups):
+        if not isinstance(row, dict):
+            problems.append(
+                f"{label}: baseline release artifact dmi_by_group[{index}] "
+                f"is not an object"
+            )
+            continue
+        group_id = row.get("group_id")
+        if not isinstance(group_id, str):
+            problems.append(
+                f"{label}: baseline release artifact dmi_by_group[{index}] "
+                f"has no string group_id (got {group_id!r})"
+            )
+            continue
+        occurrences.setdefault(group_id, []).append((index, row))
+
+    source: dict[str, dict] = {}
+    for group_id in sorted(occurrences):
+        rows = occurrences[group_id]
+        positions = ", ".join(str(index) for index, _ in rows)
+        if group_id not in QUINTILES:
+            problems.append(
+                f"{label}: baseline release artifact publishes unexpected "
+                f"group {group_id!r} at dmi_by_group[{positions}]; expected "
+                f"exactly {', '.join(QUINTILES)}"
+            )
+            continue
+        if len(rows) > 1:
+            first = rows[0][1]
+            agreement = (
+                "identical"
+                if all(other == first for _, other in rows[1:])
+                else "conflicting"
+            )
+            problems.append(
+                f"{label} {group_id}: baseline release artifact holds "
+                f"{len(rows)} {agreement} entries for it at "
+                f"dmi_by_group[{positions}]; exactly one is expected, and "
+                f"none of them is authoritative"
+            )
+            continue
+        row = rows[0][1]
+        absent = [field for field in VALUE_FIELDS if not _is_number(row.get(field))]
+        if absent:
+            problems.append(
+                f"{label} {group_id}: baseline release artifact entry at "
+                f"dmi_by_group[{positions}] has no numeric "
+                f"{', '.join(absent)}, so the series cannot be verified "
+                f"against it"
+            )
+            continue
+        source[group_id] = row
+
+    for group_id in QUINTILES:
+        if group_id not in occurrences:
+            problems.append(
+                f"{label}: baseline release artifact publishes no entry for "
+                f"{group_id}"
+            )
+
+    return source, set(occurrences), problems
+
+
 def _check_manifest_release(
     release_id: str,
     release_dir: Path,
@@ -141,10 +242,8 @@ def _check_manifest_release(
         return problems + [
             f"{label}: baseline release artifact has no dmi_by_group list"
         ]
-    source: dict[str, dict] = {}
-    for row in groups:
-        if isinstance(row, dict) and isinstance(row.get("group_id"), str):
-            source.setdefault(row["group_id"], row)
+    source, published_groups, group_problems = _baseline_groups(label, groups)
+    problems.extend(group_problems)
 
     weights_year = (baseline.get("parameters") or {}).get("weights_year")
     if weights_year is None:
@@ -188,7 +287,10 @@ def _check_manifest_release(
         group_id = observation.get("group_id")
         row = source.get(group_id)
         if row is None:
-            if group_id in QUINTILES:
+            # A group the artifact publishes unusably — duplicated, or
+            # missing a comparison field — has already been reported with
+            # its own reason; saying it is "not published" would be wrong.
+            if group_id in QUINTILES and group_id not in published_groups:
                 problems.append(
                     f"{label}: the series holds {group_id}, which the "
                     f"baseline release artifact does not publish"
@@ -234,6 +336,15 @@ def reconcile(root: Path, health_relative: Path) -> list[str]:
         return [
             f"{MANIFEST_RELATIVE.as_posix()}: must be an object with a "
             f"'releases' list"
+        ]
+    if not manifest["releases"]:
+        # Every check below is driven by the releases the manifest names,
+        # so an empty list would reconcile anything at all. A published
+        # tree always has at least one release; a manifest that names
+        # none is a failure of the manifest, not a clean bill of health.
+        return [
+            f"{MANIFEST_RELATIVE.as_posix()}: publishes no releases, so "
+            f"nothing can be reconciled against it"
         ]
     if not isinstance(timeseries, dict) or not isinstance(
             timeseries.get("observations"), list):
@@ -328,6 +439,16 @@ def _check_unavailable_periods(
     from scripts.unavailable_periods import load_registry
 
     path = root / REGISTRY_RELATIVE
+    if not path.is_file():
+        # load_registry treats a missing file as an empty registry, which
+        # is right for a repository that has never needed one and is kept
+        # unchanged for its other callers. It is wrong here: a published
+        # tree carries the registry, and a tree without it cannot show
+        # that no published month is also a reviewed exception.
+        return [
+            f"{REGISTRY_RELATIVE.as_posix()} is missing, so reviewed "
+            f"unavailable periods could not be reconciled"
+        ]
     entries, registry_problems = load_registry(path)
     if registry_problems:
         return [

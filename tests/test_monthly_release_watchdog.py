@@ -499,7 +499,9 @@ class TestClassification(unittest.TestCase):
     def test_11b_an_invalid_registry_approves_nothing(self):
         fake = FakeGitHub()
         fake.registry = json.loads(json.dumps(REAL_REGISTRY))
-        fake.registry["periods"][0]["reason"] = "TODO"
+        october = next(e for e in fake.registry["periods"]
+                       if e["release_id"] == "2026-10")
+        october["reason"] = "TODO"
         fake.run(515, "2026-11-15T10:20:00Z", conclusion="failure", failed_step=wd.FETCH_STEP)
         fake.logs[5150] = october_log()
         ev, v = check(fake, NOV)
@@ -624,7 +626,9 @@ class TestSourceFailureEvidence(unittest.TestCase):
     def test_registry_entry_must_name_the_missing_base_month(self):
         fake = FakeGitHub()
         fake.registry = json.loads(json.dumps(REAL_REGISTRY))
-        entry = fake.registry["periods"][0]
+        # The entry under test is October 2026's, whatever its position.
+        entry = next(e for e in fake.registry["periods"]
+                     if e["release_id"] == "2026-10")
         entry["detail"] = entry["detail"].replace("October 2025", "the base month")
         fake.run(560, "2026-11-15T10:20:00Z", conclusion="failure", failed_step=wd.FETCH_STEP)
         fake.logs[5600] = october_log()
