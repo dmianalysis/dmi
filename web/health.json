@@ -5,7 +5,7 @@
   "git_sha": "production",
   "latest_period": "2026-11",
   "data_vintage": "2023",
-  "observations_count": 940,
+  "observations_count": 945,
   "last_updated": "2026-12-16",
   "endpoints": {
     "dashboard": "/dashboard.html",

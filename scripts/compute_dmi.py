@@ -966,7 +966,11 @@ def update_health_json(reference_period: str):
     is written back. This defeats the round-trip resurrection failure
     mode where a stale checkout re-blessed retired URLs.
     """
-    from scripts.health_endpoints import sanitize_health_endpoints
+    from scripts.health_endpoints import (
+        TIMESERIES_RELATIVE_PATH,
+        sanitize_health_endpoints,
+        sync_observation_count,
+    )
 
     health_path = Path("web/health.json")
 
@@ -997,12 +1001,11 @@ def update_health_json(reference_period: str):
     # Finalization updates the public timeseries before health.json.
     # Recount its actual observations; an existing health count is stale
     # as soon as a new month is added. Never invent a count if unavailable.
-    timeseries_path = Path("data/outputs/published/dmi_timeseries.json")
-    if timeseries_path.is_file():
-        timeseries = json.loads(timeseries_path.read_text())
-        health["observations_count"] = len(timeseries["observations"])
-    else:
-        health.pop("observations_count", None)
+    #
+    # The recount itself lives in scripts.health_endpoints, so a repair
+    # that changes the series without publishing a release reaches the
+    # same code rather than a second implementation of it.
+    sync_observation_count(health, Path(TIMESERIES_RELATIVE_PATH))
 
     # §8: strip any retired / unknown endpoint keys that the on-disk
     # health.json may have brought in via a stale checkout. This is the

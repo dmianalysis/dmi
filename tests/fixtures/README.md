@@ -48,3 +48,90 @@ extends `end_period`; the properties that *are* asserted against the live
 series are the ones that stay true as it grows — that every month in the span
 gets a slot, that a month with no observation is `null` for every quintile,
 and that no published value is altered.
+
+## Frozen pre-repair tree
+
+- `pre_repair_tree/`
+
+The repository's genuine published documents as they stood immediately
+before January 2026 was restored to the series, taken verbatim from commit
+`7ccdd07`:
+
+```
+pre_repair_tree/
+  data/outputs/published/dmi_timeseries.json   940 observations, 188 months
+  data/outputs/releases.json                   11 releases, 2025-12 … 2026-11
+  data/outputs/dmi_release_{id}.json           the 11 baseline artifacts
+  registry/unavailable_periods.json
+  web/health.json                              observations_count 940
+```
+
+January 2026 is published in the manifest and absent from the series: the
+defect itself, as it was served.
+
+It is **frozen**. Do not regenerate it from `data/outputs/`, and do not
+edit a value in it.
+
+It exists because `tests/test_timeseries_reconciliation.py` has to assert
+particular figures — 940 observations, 188 months, January alone missing,
+`last_updated` 2026-12-16 — and the published series grows every month.
+Asserting them against `data/outputs/` would mean rewriting the record of
+the defect after every release, and the figures would stop being the ones
+the defect actually had.
+
+`TestThePreRepairTree` reconciles this tree and requires exactly one
+discrepancy, naming 2026-01; runs the CLI against it and requires exit
+status 1 with nothing written; and replays the repair against an isolated
+copy with `scripts.update_timeseries`, asserting the restored counts, the
+five values against the frozen January release artifact, idempotence, and
+that `latest_period` and `last_updated` do not move. The tree itself is
+never written.
+
+What is asserted against the *live* published documents in that module is
+only what stays true as they grow: that they reconcile, that every release
+the manifest publishes has five observations equal to its baseline
+artifact, that the declared and advertised counts agree, that pre-manifest
+history is present and unreported, and that every month the registry
+covers is absent from the series and unpublished.
+
+## Registry and calendar fixtures, built in the tests
+
+`tests/test_dashboard_calendar.py` builds its registry and gap scenarios
+from `VALID_ENTRY` rather than reading
+`registry/unavailable_periods.json`, through `registry_fixture()` and
+`gap_fixture()`. They use hypothetical months — never a month the
+published series is missing — because a test fixture must not read as a
+classification of a real gap, and whether October 2025 is ever classified
+is a reviewer's decision, not a test's.
+
+That lets the suite cover registries holding zero, one and several valid
+entries, and spans holding an approved gap, a published-but-absent month
+and an uncovered absence at once, without depending on which months the
+published series happens to be missing today. The live registry and the
+live series are still checked directly, for the properties that stay true
+as reviewers add entries and releases are published.
+
+## Synthetic releases, built in the tests
+
+`tests/test_timeseries_reconciliation.py` grows an isolated copy of a
+tree with `publish_another_month()`. The month it publishes comes from
+`next_release_id()`, which derives the next *eligible* reference period
+from `scripts.unavailable_periods` — the first month after the newest
+release that the reviewed registry does not list — rather than taking
+the next calendar month. The months stepped over are exactly those a
+reviewer has approved as unavailable, which is what makes stepping over
+them legitimate; `test_the_derivation_agrees_with_the_gate` holds the
+derivation and `gap_problems()` together.
+
+Each synthetic release carries its own comparison reference, generated
+by `scripts.compute_dmi.build_release_summary` against the most recent
+earlier published release and the tree's own reviewed reasons, so an
+entry published across reviewed unavailable months names them in
+`unavailable_release_ids` as `schemas/releases.schema.json` requires.
+
+Reviewed entries are added with `add_reviewed_entry()`, modelled on the
+registry's own first entry so they are valid by the registry's real
+contract. Nothing here writes the repository's registry, and nothing
+here classifies a real month: `TestTheNextEligibleReferencePeriod`
+builds each scenario from the tree in front of it, and only ever
+approves months *after* that tree's latest published release.

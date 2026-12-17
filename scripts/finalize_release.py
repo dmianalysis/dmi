@@ -31,7 +31,11 @@ The order this enforces
 7. only now: publish CSV/Parquet, releases.json, latest.json,
    specifications.json, the release note, the timeseries, health.json,
    and deployment staging
-8. re-validate the finalized public tree
+8. re-validate the finalized public tree, which now also reconciles
+   the published time series against the release manifest, the baseline
+   release artifacts, health.json and the reviewed unavailable periods
+   (``scripts.reconcile_timeseries``, reached through
+   ``prepare_deployment.verify_deployment``)
 
 Steps 1 and 2 are inputs here, not actions: this module never computes a
 DMI. It reads what computation produced, decides whether it may be
@@ -363,7 +367,26 @@ def publish(period: str, output_dir: Path, repo_root: Path = REPO_ROOT) -> None:
 # ---------------------------------------------------------------------------
 
 def verify_published(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Re-validate the finalized public tree (step 8)."""
+    """Re-validate the finalized public tree (step 8).
+
+    This is where reconciliation belongs, and not among the gates.
+
+    The gates in ``run_gates`` judge *this* release's candidate
+    artifacts before anything is written. Reconciliation judges the
+    published set as a whole, and before publication the release being
+    finalized is in neither the manifest nor the series — so run as a
+    gate it would answer a different question, and would block a new
+    month because of a historical defect elsewhere that the release has
+    nothing to do with.
+
+    Run here it checks the tree that would actually be uploaded, after
+    the series and the manifest have both been written. A discrepancy
+    raises inside the publication try-block, so ``finalize`` restores
+    every snapshotted path and the public tree is left byte-identical to
+    its pre-run state. Nothing is repaired, and no publication authority
+    or human-review requirement changes: a failure means nothing is
+    published.
+    """
     from scripts.prepare_deployment import verify_deployment
     return verify_deployment(repo_root / "deploy", repo_root=repo_root)
 

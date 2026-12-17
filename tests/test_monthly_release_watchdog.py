@@ -499,7 +499,9 @@ class TestClassification(unittest.TestCase):
     def test_11b_an_invalid_registry_approves_nothing(self):
         fake = FakeGitHub()
         fake.registry = json.loads(json.dumps(REAL_REGISTRY))
-        fake.registry["periods"][0]["reason"] = "TODO"
+        october = next(e for e in fake.registry["periods"]
+                       if e["release_id"] == "2026-10")
+        october["reason"] = "TODO"
         fake.run(515, "2026-11-15T10:20:00Z", conclusion="failure", failed_step=wd.FETCH_STEP)
         fake.logs[5150] = october_log()
         ev, v = check(fake, NOV)
@@ -509,11 +511,20 @@ class TestClassification(unittest.TestCase):
         self.assertIn("registry is not valid", v.reason)
 
     def test_12_future_missing_month_with_no_approved_exception(self):
+        period = "2027-03"
         fake = FakeGitHub()
+        # The classification under test is the one for a month the
+        # registry does not cover, so the month is removed from the copy
+        # this run reads rather than assumed absent from it: whether
+        # reviewers ever approve this month is their decision, and the
+        # test must not depend on them never having made it.
+        fake.registry = {**REAL_REGISTRY,
+                         "periods": [e for e in REAL_REGISTRY["periods"]
+                                     if e["release_id"] != period]}
         fake.run(516, "2027-04-15T10:20:00Z", conclusion="failure", failed_step=wd.FETCH_STEP)
-        fake.logs[5160] = actions_log("2027-03", *fetch_output("2027-03", {"2026-03"}))
+        fake.logs[5160] = actions_log(period, *fetch_output(period, {"2026-03"}))
         ev, v = check(fake, "2027-04-17T16:37:00Z")
-        self.assertEqual(ev.period, "2027-03")
+        self.assertEqual(ev.period, period)
         self.assertEqual(v.classification, wd.SCHEDULED_RUN_FAILED)
         self.assertIn("no approved exception", v.reason)
         self.assertEqual(fake.log_requests, [])
@@ -624,7 +635,9 @@ class TestSourceFailureEvidence(unittest.TestCase):
     def test_registry_entry_must_name_the_missing_base_month(self):
         fake = FakeGitHub()
         fake.registry = json.loads(json.dumps(REAL_REGISTRY))
-        entry = fake.registry["periods"][0]
+        # The entry under test is October 2026's, whatever its position.
+        entry = next(e for e in fake.registry["periods"]
+                     if e["release_id"] == "2026-10")
         entry["detail"] = entry["detail"].replace("October 2025", "the base month")
         fake.run(560, "2026-11-15T10:20:00Z", conclusion="failure", failed_step=wd.FETCH_STEP)
         fake.logs[5600] = october_log()

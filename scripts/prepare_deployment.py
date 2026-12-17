@@ -812,6 +812,26 @@ def verify_wp_plugins(deploy_dir: Path, repo_root: Path = REPO_ROOT) -> list[str
     return problems
 
 
+def _reconcile_staged_tree(deploy_dir: Path) -> list[str]:
+    """Reconcile the staged series against the staged manifest.
+
+    Byte-identity proves the tree matches the repository; it cannot
+    prove the repository is self-consistent. January 2026 was published
+    as a release artifact, a release note and a manifest entry while its
+    five time-series rows were missing, and every byte of that
+    inconsistent set copied faithfully into the deploy tree for nine
+    releases. This is the check that would have stopped it, run on what
+    is about to be uploaded.
+
+    It reads only the staged tree, so it validates the candidate rather
+    than the sources it came from.
+    """
+    from scripts.reconcile_timeseries import reconcile_deploy_tree
+
+    return [f"reconciliation: {problem}"
+            for problem in reconcile_deploy_tree(deploy_dir)]
+
+
 def verify_deployment(
     deploy_dir: Path,
     repo_root: Path = REPO_ROOT,
@@ -822,10 +842,14 @@ def verify_deployment(
       - every URL in the full closure is present and byte-identical
         to its repository source;
       - no Core-named artifact has slipped in;
-      - every recognized JSON validates against its schema.
+      - every recognized JSON validates against its schema;
+      - the staged time series reconciles with the staged release
+        manifest, baseline release artifacts, health manifest and
+        reviewed unavailable periods
+        (``scripts.reconcile_timeseries``).
 
-    Empty list means the tree is consistent with the manifests and
-    the shipped schemas.
+    Empty list means the tree is consistent with the manifests, the
+    shipped schemas and itself.
     """
     problems: list[str] = []
 
@@ -876,6 +900,7 @@ def verify_deployment(
             )
 
     problems.extend(_validate_staged_json(deploy_dir))
+    problems.extend(_reconcile_staged_tree(deploy_dir))
     return problems
 
 
