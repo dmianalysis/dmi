@@ -207,6 +207,13 @@ status, so an internal error with a green report counted as a pass. And
 four controls named their test with a file path where JUnit uses a
 dotted module path, matching nothing at all.
 
+Both runs write their JUnit report to a fresh directory **outside** the
+tree, created for that invocation and removed afterwards. A fixed path
+inside the tree could be read back from an earlier invocation if pytest
+died before rewriting it, which would score one run from another's
+outcomes — and with two runs per control there are now two invocations
+in the same tree.
+
 ### Isolation, and what the fingerprint covers
 
 A simulation writes only into a directory it created itself. Three rules

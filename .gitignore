@@ -51,7 +51,6 @@ data/raw/*.csv
 # this marker into the throwaway copies of the repository it builds; the
 # repository itself must never carry one.
 .dmi-synthetic-tree
-.pytest-report.xml
 
 # Spec packages (already in repo, no need to track duplicates)
 dmi_v0.1_spec_package_v0.1.7/
