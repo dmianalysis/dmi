@@ -223,6 +223,13 @@ class ScenarioResult:
             return False
         return True if self.expects_failure else self.suite.ok
 
+    @property
+    def status_label(self) -> str:
+        """How the run reports this. CAUGHT only when the checks held."""
+        if not self.ok:
+            return "FAIL"
+        return "CAUGHT" if self.expects_failure else "PASS"
+
 
 # -- running the repository's own tests inside a tree -------------------
 
@@ -852,7 +859,8 @@ def build_registry_growth(root: Path, note: Recorder) -> dict:
 
 def build_nonconsecutive(root: Path, note: Recorder) -> dict:
     """G — publish across documented unavailable months."""
-    from scripts.unavailable_periods import intervening_months
+    from scripts.unavailable_periods import (
+        intervening_months, month_index, release_id_for)
 
     base = _snapshot(root)
     _reconciles(root, note, "before")
@@ -863,8 +871,28 @@ def build_nonconsecutive(root: Path, note: Recorder) -> dict:
     added = [approve_unavailable(root, next_period(root))["release_id"]]
     added.append(approve_unavailable(root, next_period(root))["release_id"])
     run = pending_run(root)
-    note("the pending run holds every month, found and added",
-         run == existing + added, f"{run} vs {existing} + {added}")
+
+    # The run is not `existing + added`. Where the base reviewed a month
+    # that an *eligible* month separated from the latest release, the
+    # run started empty, and approving the eligible month joined that
+    # entry on: November latest with January reviewed gives a run of
+    # December, January, February once December and February are added.
+    # So the claim is about coverage and contiguity, derived from the
+    # whole registry restricted to the gap, not about which months this
+    # scenario happened to write.
+    reviewed_now = set(reviewed_ids(root))
+    note("every month this scenario approved is in the pending run",
+         set(added) <= set(run), f"{added} vs {run}")
+    note("every month already pending is still in the run",
+         set(existing) <= set(run), f"{existing} vs {run}")
+    note("the run is reviewed throughout, and nothing else",
+         set(run) <= reviewed_now and bool(run),
+         ", ".join(sorted(set(run) - reviewed_now)) or "reviewed")
+    note("the run is contiguous from the month after the latest release",
+         run == calendar_months_between(
+             base["latest_release_id"],
+             release_id_for(month_index(run[-1]) + 1)) if run else False,
+         f"{run} after {base['latest_release_id']}")
 
     released = publish_release(root)
 
@@ -1237,10 +1265,35 @@ def _prepare_requires_still_isolated(root: Path) -> None:
     which is the PR #47 failure exactly.
     """
     require_synthetic(root)
-    approve_unavailable(root, next_period(root))
-    isolated = publish_release(root)
+    from scripts.unavailable_periods import month_index, release_id_for
+
+    # The scenario connects the point by publishing the next eligible
+    # month, so the isolation is only a demonstration if that month is
+    # the immediate successor. Where the base reviewed a month just
+    # beyond the gap, the scenario's release lands past it instead and
+    # the point stays isolated, so the control would report a failure to
+    # break something rather than a brittle test. Keep going until the
+    # successor is publishable.
+    bound = len(reviewed_ids(root)) + 6
+    for _ in range(bound):
+        approve_unavailable(root, next_period(root))
+        isolated = publish_release(root)
+        successor = release_id_for(month_index(isolated) + 1)
+        if successor not in reviewed_ids(root):
+            break
+    else:
+        raise RuntimeError(
+            "no isolated observation with a publishable successor within "
+            f"{bound} attempts")
+
+    if next_period(root) != successor:
+        raise RuntimeError(
+            f"the scenario would publish {next_period(root)}, not {successor}, "
+            f"so {isolated} would stay isolated")
+
     base = _snapshot(root)
     base["isolated_period"] = isolated
+    base["successor_period"] = successor
     _inject(root, '''
 import shutil
 
@@ -1545,14 +1598,15 @@ def control_checks(control: NegativeControl, before: SuiteResult,
             f"the failure says {needle!r}", needle in text,
             (text[:160] + "...") if text else "no failure text"))
 
+    # By name, not by count, and in both phases: a break that silenced
+    # one test while another started skipping would otherwise balance
+    # out and read as a clean demonstration.
+    identity = suite_identity_problems(before, after)
     checks.append(Check(
-        "nothing was skipped instead of failing",
-        after.skipped == before.skipped,
-        f"{after.skipped} skipped, {before.skipped} before"))
-    checks.append(Check(
-        "the same tests ran before and after",
-        after.collected == before.collected and before.collected > 0,
-        f"{before.collected} then {after.collected}"))
+        "the same tests ran, and the same ones skipped, before and after",
+        not identity and before.collected > 0,
+        "; ".join(identity) or f"{before.collected} tests, "
+        f"{before.skipped} skipped, unchanged"))
     return checks
 
 
@@ -1572,14 +1626,46 @@ def skip_baseline_problems(results: list) -> list:
     for result in results:
         if result.key == "B" or not result.suite.collected:
             continue
-        if result.suite.skipped != baseline.suite.skipped:
-            problems.append(
-                f"{result.key}: {result.suite.skipped} skipped, but the "
-                f"untouched state skips {baseline.suite.skipped}")
-        if result.suite.collected != baseline.suite.collected:
-            problems.append(
-                f"{result.key}: {result.suite.collected} collected, but the "
-                f"untouched state collects {baseline.suite.collected}")
+        problems.extend(f"{result.key}: {problem}" for problem
+                        in suite_identity_problems(baseline.suite,
+                                                   result.suite))
+    return problems
+
+
+def suite_identity_problems(baseline: SuiteResult,
+                            other: SuiteResult) -> list:
+    """Which tests ran and which skipped, by name rather than by count.
+
+    Counts alone accept a substitution: one test starts skipping while
+    another stops, and the total is unchanged. The names close that, and
+    there is no legitimate variation to allow for — every scenario runs
+    the same selection over the same tree layout, with no parametrised
+    identifiers, so the two sets must be equal. The one conditional skip
+    in the suite is the advanced-base sweep, which every scenario skips
+    alike because the recursion guard is set in all of them.
+    """
+    problems = []
+    for label, pick in (("collected", lambda r: set(r.outcomes)),
+                        ("skipped", lambda r: {node for node, outcome
+                                               in r.outcomes.items()
+                                               if outcome == "skipped"})):
+        expected, actual = pick(baseline), pick(other)
+        if expected == actual:
+            continue
+        gained = sorted(actual - expected)
+        lost = sorted(expected - actual)
+        detail = []
+        if gained:
+            detail.append(f"newly {label}: {', '.join(gained[:3])}"
+                          + (f" (+{len(gained) - 3} more)"
+                             if len(gained) > 3 else ""))
+        if lost:
+            detail.append(f"no longer {label}: {', '.join(lost[:3])}"
+                          + (f" (+{len(lost) - 3} more)"
+                             if len(lost) > 3 else ""))
+        problems.append(
+            f"{len(actual)} {label} against the untouched state's "
+            f"{len(expected)} — " + "; ".join(detail))
     return problems
 
 
@@ -1596,9 +1682,7 @@ def modules_run_in_scenarios(root: Path = REPO_ROOT) -> set:
 def _summarise(results: list[ScenarioResult], stream=sys.stdout) -> bool:
     ok = True
     for result in results:
-        status = "PASS" if result.ok else "FAIL"
-        if result.ok and result.expects_failure:
-            status = "CAUGHT"
+        status = result.status_label
         ok = ok and result.ok
         print(f"\n[{status}] {result.key} — {result.title} "
               f"({result.duration:.1f}s)", file=stream)

@@ -119,13 +119,13 @@ checks, and then runs **the whole test suite** inside the copy.
 
 | Key | Scenario | What it establishes |
 | --- | --- | --- |
-| A | Pending reviewed unavailability | consecutive reviewed months immediately after the latest release, nothing published after them; the next eligible period steps over them; the calendar year turns; nothing is observed for an approved month; the dashboard calls it a reviewed exception and not a delay; the next eligible release then publishes and reconciles |
+| A | Pending reviewed unavailability | a pending run of at least two consecutive reviewed months immediately after the latest release, crossing a year boundary, counting any the base already held; the first eligible period derived three ways and agreeing; the pending state verified in full — dashboard freshness for the **whole run in one evaluation**, latest release unmoved, no observation for any month of it, clean reconciliation; then that month published and its comparison checked completely |
 | B | Current published state | the starting point is valid and reconciled, and sets the skip baseline |
 | C | Next consecutive monthly release | one legitimate publication: five observations, manifest, health metadata, deployment tree, chart |
 | D | Multiple consecutive releases | four consecutive observations end the series, so a trend refused for want of a window becomes available, with the unchanged arithmetic |
 | E | Calendar-year rollover | a December and the January after it, published consecutively and compared month over month |
 | F | Registry expansion | several valid reviewed entries, written **out of order**, so nothing depends on the registry's size or the order of its array |
-| G | Nonconsecutive publication | a release published across documented unavailable months: calendar positions kept, no interpolation, no bridging, isolated observations visible, comparison reference correct |
+| G | Nonconsecutive publication | a release published across documented unavailable months: the gap derived from the calendar and from the whole registry rather than from the months the scenario itself approved, so an entry an eligible month had separated from the latest release is covered too; calendar positions kept, no interpolation, no bridging, isolated observations visible, comparison reference correct |
 | H | Combined evolution | a release, registry growth and a calendar transition together |
 | I | Supported schema compatibility | the accepted `releases.schema.json` versions, against the frozen 3.0.0 fixtures; no future version is invented |
 
@@ -141,14 +141,21 @@ makes its result another's starting point. That leaves a gap the runner
 cannot see by itself: a builder may hold on today's state and fail on
 next year's, which is the very failure it exists to catch, one level up.
 
-A review found seven such failures. Scenario A approved zero months
+Two reviews found eight such failures. Scenario A approved zero months
 whenever the next eligible period was already in a later year, and
 reported a year transition it had not caused. D asserted that the trend
 window was *already* incomplete, which is a statement about the base. E
 expected a month-over-month comparison from a January whose December was
 reviewed, where nonconsecutive is the correct answer. G took its
 expected gap from the months it had itself approved, so a month already
-pending on the base made it call a correct release wrong.
+pending on the base made it call a correct release wrong. G was wrong a
+second way for the same reason: where the base reviewed a month that an
+*eligible* month separated from the latest release — November latest
+with January reviewed — the pending run began empty, and approving
+December joined January on, so the run was three months where the
+scenario expected the two it had written. Coverage is now derived from
+the complete registry restricted to the actual calendar gap, and
+contiguity is asserted against the calendar.
 
 `TestEveryScenarioHoldsOnAnAdvancedBase` closes it: every builder
 against every one of five derived bases — a December latest release,
@@ -162,6 +169,44 @@ where deriving bases on top of an advanced base would be nine times the
 work for nothing. That is sound because scenario B — the skip baseline —
 skips them too, so every scenario's count still matches and nothing has
 quietly stopped running.
+
+#### A derivation must advance, not agree
+
+A derivation that returns the tree it was handed is worse than useless:
+its forty-five cases keep passing while every assertion they make is
+about the checkout rather than about an advanced state, and
+`test_each_base_differs_from_the_checkout` fails without saying why.
+That is not hypothetical — both publishing derivations were `while`
+loops over a condition, so on a checkout whose latest release was
+already a December, or whose last four months were already consecutive,
+they published nothing at all.
+
+Each derivation therefore **publishes or reviews at least once**, then
+establishes what it was asked for, with a bound taken from the tree and
+the next eligible month chosen by the production helper, and asserts its
+own target property before returning.
+`TestADerivationAdvancesEvenWhereItsPropertyHolds` starts each one from
+a tree where its property already holds and requires the state to change
+anyway.
+
+The historical derivation needs a second path. It rehearses the shape
+the registry takes once an interior month is classified, and it finds
+that month by derivation: the only one the series is missing that the
+registry does not list. Once that decision is actually taken there is no
+such month, and the derivation used to raise `SkipTest` — taking all
+nine of its builder cases with it, silently, on the day the registry
+grew. So where the checkout still has an unclassified gap, classifying
+it remains the rehearsal; where it has none, the same shape is built in
+the synthetic future instead — review the next eligible month, publish
+past it, and the reviewed month ends up interior. Either way the base is
+asserted to hold an interior month that is reviewed, carries no
+observation, and reconciles. Nothing is ever un-approved and no
+observation is removed: a derivation that deleted published history
+would be testing a state the repository must never reach.
+
+`test_every_base_was_derived` and `test_the_whole_grid_is_present`
+require all five bases and all forty-five combinations to exist in the
+ordinary suite, so coverage cannot quietly shrink to a green subset.
 
 ### Negative controls
 
@@ -196,7 +241,8 @@ Each control requires all of:
 * the named test, **by JUnit node id**, failed;
 * no other test failed or errored;
 * the failure text says what it should;
-* the same tests ran before and after, and none was skipped instead.
+* the same tests ran before and after, **by name**, and the same ones
+  skipped.
 
 Three of those exist because the earlier version lacked them. It
 required only that *some* test in the right class failed, which
@@ -206,6 +252,36 @@ unnoticed. It read the JUnit report without checking pytest's exit
 status, so an internal error with a green report counted as a pass. And
 four controls named their test with a file path where JUnit uses a
 dotted module path, matching nothing at all.
+
+#### Why identity, and not counts
+
+Comparing how many tests ran and how many skipped accepts a
+substitution: one test starts skipping while another stops, and every
+total is unchanged. `suite_identity_problems` compares the two **sets of
+node ids** instead — collected and skipped — and is applied in both
+places the question arises: across scenarios against the baseline, and
+across a control's two phases. There is no legitimate variation to allow
+for, because every scenario runs the same selection over the same tree
+layout with no parametrised identifiers; the suite's one
+guard-conditional skip is the advanced-base sweep, which every scenario
+skips alike.
+
+#### The verdict is a pure function
+
+`control_checks(control, before, after)` holds the whole judgement and
+touches nothing: no subprocess, no filesystem. `run_negative_control`
+does the building, mutating and running and then calls it. That split is
+what makes the case the mechanism rests on testable at all — **a break
+that changes nothing must be rejected**. Both runs green, both exits 0,
+the named assertion passing twice: the control must report `FAIL`, must
+not be labelled `CAUGHT`, and must say that the assertion it named
+still passed.
+`TestTheRunnerCannotPassVacuously::test_a_break_that_changes_nothing_is_rejected`
+pins exactly that, using the real `altered-historical-observation`
+control and its real expected node id, with two independently built
+results over the same collected tests and the same skip identities. Its
+pair, `test_a_break_that_works_is_accepted`, requires the same control
+to be accepted when the mutation does bite. Neither starts pytest.
 
 Both runs write their JUnit report to a fresh directory **outside** the
 tree, created for that invocation and removed afterwards. A fixed path

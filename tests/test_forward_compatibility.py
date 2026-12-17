@@ -496,6 +496,59 @@ class TestReviewedUnavailabilityIsNotADelay(_DashboardTest):
         self.assertEqual(result["documentedPending"], [])
         self.assertIn("not an approved exception", result["detail"])
 
+    def test_a_whole_pending_run_reads_as_reviewed_in_one_evaluation(self):
+        """The run as the page would see it, not a month at a time.
+
+        Checking each month alone cannot catch a run the page handles
+        wrongly only together — several consecutive reviewed months, one
+        of them across a year boundary, with the first eligible month as
+        today. That is the state scenario A builds, so the page is asked
+        about it exactly once, in full.
+
+        Every run is recovered from the manifest rather than named: each
+        pair of consecutive manifest entries the calendar separates is
+        one, evaluated with the earlier release as the latest published
+        period and the later one as today — the moment the whole run was
+        pending at once. Deliberately not a skip when a tree has no such
+        pair: a skip here would be true in some scenario trees and false
+        in others, which is precisely what the skip baseline cannot
+        tolerate.
+        """
+        published = manifest_ids()
+        self.assertGreaterEqual(len(published), 2, "two releases are needed")
+        reviewed = reviewed_ids()
+        runs = 0
+        for previous, latest in zip(published, published[1:]):
+            run = [release_id_for(index) for index
+                   in range(month_index(previous) + 1, month_index(latest))]
+            if not run:
+                continue
+            runs += 1
+            with self.subTest(gap=f"{previous}..{latest}"):
+                result = self.freshness(previous, latest)
+                self.assertEqual(result["pendingPeriods"], run,
+                                 "the page's pending run is not the calendar's")
+                self.assertEqual(result["documentedPending"], run,
+                                 "every pending month must be documented, "
+                                 "in order")
+                self.assertEqual(result["undocumentedPending"], [])
+                self.assertEqual(result["status"], "documented_gap")
+                self.assertFalse(result["stale"],
+                                 "a reviewed run is not a late release")
+                self.assertIn("reviewed exception", result["detail"])
+                for release_id in run:
+                    self.assertIn(release_id, reviewed,
+                                  f"{release_id} is pending but not reviewed")
+                self.assertEqual(
+                    [entry["period"] for entry
+                     in result["documentedUnavailable"]
+                     if entry["period"] in run], [],
+                    "a pending month is not yet inside the published span")
+        self.assertGreater(
+            runs, 0,
+            "the manifest shows no documented gap, so the page's handling of "
+            "a whole pending run went unchecked")
+
 
 # -- schema compatibility ----------------------------------------------
 
@@ -584,57 +637,119 @@ NOT_INSIDE_A_SCENARIO = unittest.skipIf(
     "scenario tree (see INSIDE_A_SCENARIO)")
 
 
-def advance_to_a_december(root: Path) -> str:
-    """Publish until the latest release is a December."""
-    while not sr.latest_release_id(root).endswith("-12"):
+def _publish_until(root: Path, reached, description: str) -> None:
+    """Publish at least one release, then until `reached` holds.
+
+    At least one, always. A derivation that returns the tree it was
+    given tests nothing, and the condition it is asked for may already
+    hold where it starts — which is exactly what happens on a checkout
+    whose latest release is already a December. The month published is
+    always the next eligible one, so reviewed months are stepped over
+    rather than overwritten, and the bound comes from the tree.
+    """
+    bound = len(sr.reviewed_ids(root)) + 18
+    for _ in range(bound):
         sr.publish_release(root)
+        if reached(root):
+            return
+    raise AssertionError(
+        f"{description} was not reached within {bound} releases")
+
+
+def advance_to_a_december(root: Path) -> str:
+    """Publish forward to a December, publishing at least one release."""
+    _publish_until(root, lambda tree: sr.latest_release_id(tree).endswith("-12"),
+                   "a December latest release")
+    assert sr.latest_release_id(root).endswith("-12")
     return f"latest release is {sr.latest_release_id(root)}"
 
 
 def advance_to_four_consecutive(root: Path) -> str:
-    """Publish until four consecutive calendar months end the series."""
-    while not fc._q1_window_complete(root, sr.latest_release_id(root)):
-        sr.publish_release(root)
+    """Publish forward to four consecutive months, at least one release."""
+    _publish_until(
+        root,
+        lambda tree: fc._q1_window_complete(tree, sr.latest_release_id(tree)),
+        "a complete four-month trend window")
+    assert fc._q1_window_complete(root, sr.latest_release_id(root))
     return (f"latest release is {sr.latest_release_id(root)}, with a "
             f"complete trend window")
 
 
 def review_the_month_after_the_latest(root: Path) -> str:
     """Mark the month immediately after the latest release unavailable."""
+    latest = sr.latest_release_id(root)
     month = sr.next_period(root)
     sr.approve_unavailable(root, month)
-    return f"{month} reviewed, nothing published after {sr.latest_release_id(root)}"
+    assert month in sr.reviewed_ids(root)
+    assert sr.latest_release_id(root) == latest
+    return f"{month} reviewed, nothing published after {latest}"
 
 
 def review_the_two_months_after_the_latest(root: Path) -> str:
+    latest = sr.latest_release_id(root)
     first = sr.next_period(root)
     sr.approve_unavailable(root, first)
     second = sr.next_period(root)
     sr.approve_unavailable(root, second)
+    assert {first, second} <= sr.reviewed_ids(root)
+    # Both land in the pending run, but not necessarily at its start or
+    # its end: an entry the base already held may sit either side of
+    # them, and joining up with one is a state worth deriving.
+    assert {first, second} <= set(fc.pending_run(root))
+    assert sr.latest_release_id(root) == latest
     return f"{first} and {second} reviewed"
 
 
-def review_an_unclassified_historical_month(root: Path) -> str:
-    """Classify a month the series is missing but the registry does not list.
+def _series_periods(root: Path) -> set:
+    return {observation["period"] for observation
+            in sr.load(Path(root) / sr.TIMESERIES)["observations"]}
 
-    Derived, not named: the only such month today is October 2025, and a
-    rehearsal of classifying it is the point — two historical entries,
-    one of them inside the series rather than after it. It happens in a
-    throwaway tree. The real registry is not touched and this decides
-    nothing about that month.
-    """
-    present = {o["period"] for o in
-               sr.load(Path(root) / sr.TIMESERIES)["observations"]}
+
+def _unclassified_series_gaps(root: Path) -> list:
+    """Months inside the series that are neither published nor reviewed."""
+    present = _series_periods(root)
     span = sorted(present)
-    missing = [month for month in fc.calendar_months_between(span[0], span[-1])
-               if month not in present
-               and month not in sr.reviewed_ids(root)]
-    if not missing:
-        raise unittest.SkipTest("the series has no unclassified gap to use")
-    for month in missing:
+    return [month for month in fc.calendar_months_between(span[0], span[-1])
+            if month not in present and month not in sr.reviewed_ids(root)]
+
+
+def review_an_unclassified_historical_month(root: Path) -> str:
+    """Classify a gap that sits inside the series rather than after it.
+
+    Two reviewed entries, one of them interior: the shape the registry
+    takes once October 2025 is classified. Derived, never named.
+
+    Where the checkout still has such a gap, classifying it is the
+    rehearsal and is worth keeping. Where it has none — because that
+    decision has since been taken — the same shape is made in the
+    synthetic future instead: review the next eligible month, then
+    publish past it, so the reviewed month ends up interior. Nothing is
+    ever un-approved and no observation is removed, because a derivation
+    that deleted published history would be testing a state the
+    repository must never reach.
+    """
+    natural = _unclassified_series_gaps(root)
+    if natural:
+        for month in natural:
+            sr.approve_unavailable(root, month)
+        created, how = natural, "the series' own unclassified gap"
+    else:
+        month = sr.next_period(root)
         sr.approve_unavailable(root, month)
-    return (f"{len(sr.reviewed_ids(root))} reviewed entries, including the "
-            f"historical {', '.join(missing)}")
+        sr.publish_release(root)
+        created, how = [month], "a reviewed month published past"
+
+    present = _series_periods(root)
+    span = sorted(present)
+    reviewed = sr.reviewed_ids(root)
+    for month in created:
+        assert span[0] < month < span[-1], f"{month} is not interior"
+        assert month in reviewed, f"{month} is not reviewed"
+        assert month not in present, f"{month} still has an observation"
+    assert len(reviewed) >= 2, "a single entry is not the shape being tested"
+    assert reconcile_repository(root) == [], "the derived base does not reconcile"
+    return (f"{len(reviewed)} reviewed entries, including the historical "
+            f"{', '.join(created)} ({how})")
 
 
 #: Each derives a valid published state from whatever the tree holds. No
@@ -751,6 +866,168 @@ class TestTheDerivedBasesAreValid(_AdvancedBases):
                 self.assertNotRegex(
                     source, r"[\"']\d{4}-(0[1-9]|1[0-2])[\"']",
                     f"{derive.__name__} names a reference period")
+
+    def test_every_base_was_derived(self):
+        """No case may be dropped because a derivation gave up.
+
+        A derivation that skips takes its nine builder cases with it, so
+        the suite stays green while a ninth of the coverage stops
+        running. In the ordinary suite every base must exist.
+        """
+        missing = {name: reason for name, (tree, reason)
+                   in self._bases.items() if tree is None}
+        self.assertEqual(missing, {}, "a derivation produced no base")
+
+    def test_the_whole_grid_is_present(self):
+        expected = len(ADVANCED_BASES) * len(fc.SCENARIOS)
+        cases = [name for name in dir(TestEveryScenarioHoldsOnAnAdvancedBase)
+                 if name.startswith("test_scenario_")]
+        self.assertEqual(len(cases), expected,
+                         f"{expected} builder-and-base combinations expected")
+
+
+@NOT_INSIDE_A_SCENARIO
+class TestADerivationAdvancesEvenWhereItsPropertyHolds(unittest.TestCase):
+    """A derivation must advance, not merely agree with where it starts.
+
+    Each of these starts from a tree where the thing the derivation asks
+    for is already true. Returning immediately would leave the base
+    identical to its source, and every assertion drawn from it would be
+    about the source instead — which is how
+    test_each_base_differs_from_the_checkout came to fail on a checkout
+    whose latest release was already a December.
+
+    Light copies and no deployment rebuild, so the whole class is
+    seconds rather than minutes.
+    """
+
+    def tree(self, **advance) -> Path:
+        """A throwaway tree advanced by publishing or reviewing."""
+        workspace = Path(tempfile.mkdtemp(prefix="dmi-fc-entry-"))
+        self.addCleanup(shutil.rmtree, workspace, ignore_errors=True)
+        root = sr.materialise(workspace / "tree", exclude=LIGHT_COPY)
+        for month in advance.get("approve", ()):
+            sr.approve_unavailable(root, month)
+        for _ in range(advance.get("publish", 0)):
+            sr.publish_release(root)
+        return root
+
+    def state(self, root: Path) -> tuple:
+        return (sr.latest_release_id(root), tuple(sorted(sr.reviewed_ids(root))),
+                sr.observation_count(root))
+
+    def advanced(self, root: Path, derive) -> tuple:
+        before = self.state(root)
+        description = derive(root)
+        after = self.state(root)
+        self.assertNotEqual(before, after,
+                            f"{derive.__name__} left the tree unchanged")
+        return after, description
+
+    def test_a_december_base_advances_from_a_december(self):
+        root = self.tree()
+        advance_to_a_december(root)          # reach one
+        first = sr.latest_release_id(root)
+        (latest, _, _), _ = self.advanced(root, advance_to_a_december)
+        self.assertTrue(latest.endswith("-12"), latest)
+        self.assertNotEqual(latest, first, "it stayed on the same December")
+
+    def test_a_trend_window_base_advances_from_a_complete_window(self):
+        root = self.tree()
+        # Reaching the premise by publishing a fixed four releases is
+        # itself a checkout assumption: where a month just ahead is
+        # reviewed, four publications step over it and the last four
+        # months are not consecutive. The derivation under test is the
+        # bounded, correct way to get there, so it establishes its own
+        # premise before being asked to advance past it.
+        advance_to_four_consecutive(root)
+        self.assertTrue(fc._q1_window_complete(root, sr.latest_release_id(root)),
+                        "the premise of this test is a complete window")
+        before = sr.latest_release_id(root)
+        (latest, _, _), _ = self.advanced(root, advance_to_four_consecutive)
+        self.assertTrue(fc._q1_window_complete(root, latest))
+        self.assertNotEqual(latest, before, "it stayed on the same window")
+
+    def test_the_pending_derivations_advance_from_a_pending_run(self):
+        for derive in (review_the_month_after_the_latest,
+                       review_the_two_months_after_the_latest):
+            with self.subTest(derive=derive.__name__):
+                root = self.tree()
+                review_the_month_after_the_latest(root)   # already pending
+                self.advanced(root, derive)
+
+    def unclassified_gap(self, root: Path) -> None:
+        """Make sure the tree has an interior month nobody has classified.
+
+        The checkout has one today, and while it does that is the
+        premise. Once it is classified there is none, and asserting the
+        checkout still has one would be this PR's own mistake over
+        again. So the premise is constructed instead: approve a month,
+        publish past it so it becomes interior, then drop that entry
+        from the copy's registry, leaving a month inside the series with
+        no observation and no classification.
+
+        That last step is the inverse of what the repository must never
+        do, done to a throwaway copy in order to test the code that
+        reacts to it. `write_registry` refuses any tree that is not
+        synthetic, so it cannot touch a checkout.
+        """
+        if _unclassified_series_gaps(root):
+            return
+        month = sr.next_period(root)
+        sr.approve_unavailable(root, month)
+        sr.publish_release(root)
+        document = sr.registry_document(root)
+        document["periods"] = [entry for entry in document["periods"]
+                               if entry["release_id"] != month]
+        sr.write_registry(root, document)
+        assert month in _unclassified_series_gaps(root), month
+
+    def test_the_historical_derivation_uses_a_natural_gap_when_there_is_one(self):
+        root = self.tree()
+        self.unclassified_gap(root)
+        gaps = _unclassified_series_gaps(root)
+        self.assertTrue(gaps, "the premise of this test is an unclassified gap")
+        _, description = self.advanced(
+            root, review_an_unclassified_historical_month)
+        self.assertIn("the series' own unclassified gap", description)
+        self.assertEqual(_unclassified_series_gaps(root), [])
+        for month in gaps:
+            self.assertIn(month, sr.reviewed_ids(root))
+
+    def test_the_historical_derivation_makes_a_gap_when_there_is_none(self):
+        """The fallback, and the reason the rehearsal cannot be lost.
+
+        Once the remaining gap is classified the natural rehearsal is
+        gone for good. Without a fallback all nine historical builder
+        cases would skip from that day on, silently.
+        """
+        root = self.tree()
+        for month in _unclassified_series_gaps(root):
+            sr.approve_unavailable(root, month)
+        self.assertEqual(_unclassified_series_gaps(root), [],
+                         "the premise of this test is a fully classified series")
+        reviewed_before = sr.reviewed_ids(root)
+        published_before = set(sr.published_ids(root))
+        observations_before = _series_periods(root)
+
+        _, description = self.advanced(
+            root, review_an_unclassified_historical_month)
+
+        self.assertIn("a reviewed month published past", description)
+        self.assertTrue(reviewed_before < sr.reviewed_ids(root),
+                        "no approval may be removed")
+        self.assertTrue(published_before < set(sr.published_ids(root)))
+        self.assertTrue(observations_before < _series_periods(root),
+                        "no observation may be removed")
+        self.assertEqual(reconcile_repository(root), [])
+
+        interior = sorted(sr.reviewed_ids(root) - reviewed_before)
+        span = sorted(_series_periods(root))
+        self.assertEqual(len(interior), 1, interior)
+        self.assertLess(span[0], interior[0])
+        self.assertLess(interior[0], span[-1])
+        self.assertNotIn(interior[0], _series_periods(root))
 
 
 class TestTheSimulatorIsIsolated(unittest.TestCase):
@@ -974,18 +1251,33 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         self.assertFalse(checks[0].ok)
 
     def test_a_scenario_that_skips_more_than_the_baseline_fails(self):
-        baseline = fc.ScenarioResult(key="B", title="b")
-        baseline.suite = self.result(collected=100, passed=95, skipped=5)
-        moved = fc.ScenarioResult(key="C", title="c")
-        moved.suite = self.result(collected=100, passed=93, skipped=7)
-        shrunk = fc.ScenarioResult(key="D", title="d")
-        shrunk.suite = self.result(collected=90, passed=85, skipped=5)
-        same = fc.ScenarioResult(key="E", title="e")
-        same.suite = self.result(collected=100, passed=95, skipped=5)
-        problems = fc.skip_baseline_problems([baseline, moved, shrunk, same])
-        self.assertEqual(len(problems), 2, problems)
-        self.assertTrue(any(p.startswith("C:") for p in problems))
-        self.assertTrue(any(p.startswith("D:") for p in problems))
+        def scenario(key, outcomes):
+            result = fc.ScenarioResult(key=key, title=key.lower())
+            result.suite = self.suite(outcomes, fc.PYTEST_ALL_PASSED)
+            return result
+
+        passing = {f"tests.test_x.TestA::test_{n}": "passed" for n in range(8)}
+        baseline = dict(passing, **{"tests.test_x.TestA::test_net": "skipped"})
+
+        problems = fc.skip_baseline_problems([
+            scenario("B", baseline),
+            # one more skipped
+            scenario("C", dict(baseline, **{"tests.test_x.TestA::test_0":
+                                            "skipped"})),
+            # one fewer collected
+            scenario("D", {k: v for k, v in baseline.items()
+                           if k != "tests.test_x.TestA::test_1"}),
+            # the same skip count, a different test skipped
+            scenario("E", dict(baseline,
+                               **{"tests.test_x.TestA::test_net": "passed",
+                                  "tests.test_x.TestA::test_2": "skipped"})),
+            scenario("F", dict(baseline)),
+        ])
+        self.assertTrue(any(p.startswith("C:") for p in problems), problems)
+        self.assertTrue(any(p.startswith("D:") for p in problems), problems)
+        self.assertTrue(any(p.startswith("E:") for p in problems),
+                        f"an equal-count swap must be caught: {problems}")
+        self.assertFalse(any(p.startswith("F:") for p in problems), problems)
 
     def control(self, **kwargs) -> fc.NegativeControl:
         kwargs.setdefault("kind", "mutation")
@@ -1006,31 +1298,149 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
 
     NODE = "tests.test_x.TestA::test_the_thing"
 
+    #: The real control for the historical-observation mutation, and the
+    #: test it names. Constructing a stand-in would test the harness
+    #: rather than the thing shipped, and this is the control whose
+    #: no-op the review demonstrated by hand.
+    HISTORICAL = next(c for c in fc.NEGATIVE_CONTROLS
+                      if c.key == "altered-historical-observation")
+
+    def two_runs(self, after_outcomes: dict, returncode: int, **extra):
+        """Two independently built results over the same tests.
+
+        Built separately rather than by reusing one object, so that
+        passing the same result twice cannot be what makes the check
+        fire.
+        """
+        node = self.HISTORICAL.expect_failing[0]
+        skipped = "tests.test_ce_weights.TestWeights::test_downloaded_table"
+        before = self.suite({node: "passed", skipped: "skipped",
+                             "tests.test_x.TestA::test_other": "passed"},
+                            fc.PYTEST_ALL_PASSED)
+        after = self.suite({skipped: "skipped",
+                            "tests.test_x.TestA::test_other": "passed",
+                            **after_outcomes},
+                           returncode, **extra)
+        return before, after
+
+    def test_the_historical_control_names_one_real_test(self):
+        """The premise of the two tests below."""
+        self.assertEqual(len(self.HISTORICAL.expect_failing), 1)
+        self.assertIn(
+            "TestPublishedHistoryIsImmutable::"
+            "test_every_frozen_observation_is_still_published_unchanged",
+            self.HISTORICAL.expect_failing[0])
+
     def test_a_break_that_changes_nothing_is_rejected(self):
         """The case the whole mechanism rests on.
 
         If the mutation has no effect, the suite is green both times and
-        the control must fail — otherwise a control that stopped
-        breaking anything would keep reporting CAUGHT for ever. Verified
-        end to end during review against a real tree; pinned here so it
-        costs nothing to keep verifying.
+        the control must be rejected — otherwise a control that had
+        stopped breaking anything would keep reporting CAUGHT for ever,
+        and the protection would be gone with nothing to show for it.
+
+        Two independently constructed results over the same collected
+        tests and the same skip identities; both exit 0; the control's
+        own expected assertion passes in both. Demonstrated end to end
+        against a real tree during review, and pinned here so it costs
+        no subprocess to keep verifying.
         """
-        green = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
-        checks = fc.control_checks(
-            self.control(expect_failing=(self.NODE,)), green, green)
-        failed = [c.name for c in checks if not c.ok]
+        node = self.HISTORICAL.expect_failing[0]
+        before, after = self.two_runs({node: "passed"}, fc.PYTEST_ALL_PASSED)
+        self.assertEqual(set(before.outcomes), set(after.outcomes),
+                         "the premise is two runs over the same tests")
+        self.assertEqual(before.skipped, after.skipped)
+
+        checks = fc.control_checks(self.HISTORICAL, before, after)
+        failed = {check.name: check.detail for check in checks if not check.ok}
+
+        # ok=False, and it cannot be reported as caught.
+        result = fc.ScenarioResult(key=self.HISTORICAL.key,
+                                   title=self.HISTORICAL.title,
+                                   expects_failure=True)
+        result.suite, result.checks = after, checks
+        self.assertFalse(result.ok, "a no-op mutation must not pass")
+        self.assertNotEqual(result.status_label, "CAUGHT")
+
+        # And it says why: the expected assertion still passed.
         self.assertIn("pytest reports failing tests, not an error", failed)
-        self.assertIn("test_the_thing fails", failed)
+        self.assertIn(
+            f"{node.rsplit('::', 1)[-1]} fails", failed,
+            "the rejection must name the assertion that stayed green")
+        self.assertEqual(
+            failed[f"{node.rsplit('::', 1)[-1]} fails"], "passed",
+            "the explanation must say the assertion passed")
 
     def test_a_break_that_works_is_accepted(self):
-        before = self.suite({self.NODE: "passed"}, fc.PYTEST_ALL_PASSED)
-        after = self.suite({self.NODE: "failure"}, fc.PYTEST_TESTS_FAILED,
-                           failures=["the thing is wrong"])
-        checks = fc.control_checks(
-            self.control(expect_failing=(self.NODE,),
-                         expect_message=("the thing is wrong",)),
-            before, after)
-        self.assertEqual([c.name for c in checks if not c.ok], [])
+        """The pair: the same control, with a mutation that bites."""
+        node = self.HISTORICAL.expect_failing[0]
+        message = self.HISTORICAL.expect_message or ()
+        before, after = self.two_runs(
+            {node: "failure"}, fc.PYTEST_TESTS_FAILED,
+            failures=["\n".join(message) or "a published value changed"])
+
+        checks = fc.control_checks(self.HISTORICAL, before, after)
+        self.assertEqual([c.name for c in checks if not c.ok], [],
+                         "a mutation that works must be accepted")
+        result = fc.ScenarioResult(key=self.HISTORICAL.key,
+                                   title=self.HISTORICAL.title,
+                                   expects_failure=True)
+        result.suite, result.checks = after, checks
+        self.assertTrue(result.ok)
+        self.assertEqual(result.status_label, "CAUGHT")
+
+    def test_an_equal_count_substitution_is_rejected(self):
+        """Counts that balance while the names change.
+
+        One test starts skipping and another stops, so every total is
+        the same. Identity is the only thing that sees it.
+        """
+        node = self.HISTORICAL.expect_failing[0]
+        before, after = self.two_runs({node: "failure"},
+                                      fc.PYTEST_TESTS_FAILED)
+        swapped = dict(after.outcomes)
+        was_skipped = next(n for n, o in swapped.items() if o == "skipped")
+        swapped[was_skipped] = "passed"
+        swapped["tests.test_x.TestA::test_other"] = "skipped"
+        substituted = self.suite(swapped, fc.PYTEST_TESTS_FAILED)
+        self.assertEqual(substituted.skipped, after.skipped,
+                         "the premise is an unchanged skip count")
+        self.assertEqual(substituted.collected, after.collected)
+
+        failed = [c.name for c in fc.control_checks(
+            self.HISTORICAL, before, substituted) if not c.ok]
+        self.assertIn("the same tests ran, and the same ones skipped, "
+                      "before and after", failed)
+
+    def test_an_equal_count_collection_substitution_is_rejected(self):
+        """A test that vanished while another appeared."""
+        node = self.HISTORICAL.expect_failing[0]
+        before, after = self.two_runs({node: "failure"},
+                                      fc.PYTEST_TESTS_FAILED)
+        swapped = {("tests.test_x.TestA::test_renamed" if name
+                    == "tests.test_x.TestA::test_other" else name): outcome
+                   for name, outcome in after.outcomes.items()}
+        substituted = self.suite(swapped, fc.PYTEST_TESTS_FAILED)
+        self.assertEqual(substituted.collected, after.collected)
+        self.assertIn("the same tests ran, and the same ones skipped, "
+                      "before and after",
+                      [c.name for c in fc.control_checks(
+                          self.HISTORICAL, before, substituted)
+                       if not c.ok])
+
+    def test_scenarios_are_calibrated_by_identity_too(self):
+        """The same rule, applied across scenarios rather than phases."""
+        node, other = self.NODE, "tests.test_x.TestA::test_other"
+        baseline = self.suite({node: "skipped", other: "passed"},
+                              fc.PYTEST_ALL_PASSED)
+        swapped = self.suite({node: "passed", other: "skipped"},
+                             fc.PYTEST_ALL_PASSED)
+        self.assertEqual(baseline.skipped, swapped.skipped,
+                         "the premise is an unchanged count")
+        problems = fc.suite_identity_problems(baseline, swapped)
+        self.assertTrue(problems, "a swap must be reported")
+        self.assertTrue(any("skipped" in problem for problem in problems))
+        self.assertEqual(fc.suite_identity_problems(baseline, baseline), [])
 
     def test_a_named_test_that_was_already_failing_is_rejected(self):
         """Red before and red after is not a demonstration either."""
@@ -1078,7 +1488,8 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         failed = [c.name for c in fc.control_checks(
             self.control(expect_failing=(self.NODE,)), before, after)
             if not c.ok]
-        self.assertIn("nothing was skipped instead of failing", failed)
+        self.assertIn("the same tests ran, and the same ones skipped, "
+                      "before and after", failed)
 
     def test_a_negative_control_needs_its_checks_not_just_a_red_suite(self):
         control = fc.ScenarioResult(key="x", title="x", expects_failure=True)
@@ -1467,9 +1878,9 @@ class TestForwardCoverageIsComplete(unittest.TestCase):
         # earlier in this branch.
         decorated = [line for line in source.splitlines()
                      if line.strip() == "@NOT_INSIDE_A_SCENARIO"]
-        self.assertEqual(len(decorated), 2,
-                         "only the two advanced-base classes may skip inside "
-                         "a scenario tree")
+        self.assertEqual(len(decorated), 3,
+                         "only the advanced-base classes and the derivation "
+                         "entry tests may skip inside a scenario tree")
 
         # No *other* skip may depend on where the tests are running.
         # A condition that is the same in a checkout and in a scenario
