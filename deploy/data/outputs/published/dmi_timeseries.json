@@ -4,7 +4,7 @@
   "end_period": "2026-11",
   "geography": "US",
   "grouping": "quintile",
-  "observations_count": 940,
+  "observations_count": 945,
   "observations": [
     {
       "period": "2011-01",
@@ -7164,6 +7164,46 @@
       "dmi": 6.966200778890826,
       "inflation": 2.566200778890826,
       "slack": 4.4,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-01",
+      "group_id": "Q1",
+      "dmi": 6.860113040349798,
+      "inflation": 2.5601130403497985,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-01",
+      "group_id": "Q2",
+      "dmi": 6.814249580758609,
+      "inflation": 2.5142495807586096,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-01",
+      "group_id": "Q3",
+      "dmi": 6.68309620289141,
+      "inflation": 2.3830962028914104,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-01",
+      "group_id": "Q4",
+      "dmi": 6.649030491430137,
+      "inflation": 2.3490304914301374,
+      "slack": 4.3,
+      "weights_vintage": 2023
+    },
+    {
+      "period": "2026-01",
+      "group_id": "Q5",
+      "dmi": 6.564329411910726,
+      "inflation": 2.264329411910726,
+      "slack": 4.3,
       "weights_vintage": 2023
     },
     {

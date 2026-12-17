@@ -1,12 +1,16 @@
 # Published Time-Series Calendar Gaps
 
-**Status:** Diagnosed. One gap (2026-01) has a proposed remedy awaiting review;
-one (2025-10) needs a reviewer decision; one (2026-10) is a reviewed exception
-and is correct as it stands.
+**Status:** 2026-01 **repaired** on 2026-12-17 (§2.4), with a standing
+reconciliation control to prevent recurrence (§6); 2025-10 still needs a
+reviewer decision (§3); 2026-10 is a reviewed exception and is correct as it
+stands (§4).
 **Record date:** 2026-12-16
+**Repair date:** 2026-12-17
 **Scope:** `data/outputs/published/dmi_timeseries.json` only. No published DMI
 value, release manifest or calculation is implicated.
 **Related:** `registry/unavailable_periods.json`,
+`scripts/reconcile_timeseries.py`,
+`tests/test_timeseries_reconciliation.py`,
 `tests/test_dashboard_calendar.py`
 
 ---
@@ -14,20 +18,22 @@ value, release manifest or calculation is implicated.
 ## 1. Summary
 
 The published quintile time series declares `start_period` 2011-01 and
-`end_period` 2026-11 — a span of 191 calendar months — and holds 940
-observations across 188 distinct months, 5 per month with no month
-over- or under-filled.
+`end_period` 2026-11 — a span of 191 calendar months. It held 940
+observations across 188 distinct months; it now holds **945 across 189**,
+5 per month with no month over- or under-filled.
 
-Three calendar months in the span carry no observation:
+Three calendar months in the span carried no observation. One was a defect
+and has been repaired; two are not defects:
 
 | Month | Release published? | Registry entry? | Classification |
 | --- | --- | --- | --- |
 | 2025-10 | No | No | Absent, unclassified — needs review (§3) |
-| 2026-01 | **Yes** | No | Dataset gap — remedy proposed (§2) |
+| 2026-01 | **Yes** | No | Dataset gap — **repaired 2026-12-17** (§2.4) |
 | 2026-10 | No | **Yes** (`dmianalysis/dmi#40`) | Reviewed exception; correct |
 
-These are three different things and the dashboard now labels them as three
+These are three different things and the dashboard labels them as three
 different things. Only 2026-10 is an approved unavailable reference period.
+Two calendar months remain absent, both correctly.
 
 ---
 
@@ -78,7 +84,9 @@ The gap has therefore been present in every published series since
 compared the series' calendar against the release manifest. That check now
 exists (§5).
 
-### 2.3 Recommended reconciliation
+### 2.3 The remedy, as proposed
+
+Recorded as it stood before the repair; §2.4 is what was done.
 
 The release file is the authority for the observations, and the existing
 updater already extracts exactly the fields the series holds. The remedy is
@@ -88,7 +96,7 @@ therefore an append, not a recomputation:
 python -m scripts.update_timeseries 2026-01
 ```
 
-Verified in an isolated copy of the tree, not committed:
+Verified at the time in an isolated copy of the tree, not committed:
 
 - 940 → 945 observations; `observations_count` updated accordingly.
 - Five observations for 2026-01, one per quintile.
@@ -102,13 +110,71 @@ Verified in an isolated copy of the tree, not committed:
 Nothing is estimated, interpolated or recomputed: the numbers already exist
 in a published artifact and are copied verbatim.
 
-**This repair is deliberately not included in the dashboard correction.**
-Appending to a published dataset changes a public artifact and belongs in
+**This repair was deliberately not included in the dashboard correction.**
+Appending to a published dataset changes a public artifact and belonged in
 its own reviewed pull request, with its own provenance note and regression
-tests — including a test that the appended values equal the release file and
-a standing test that every release id in `releases.json` has observations in
-the series. Until that happens the dashboard reports January 2026 as a
-dataset gap under review, which is what it is.
+tests. That is §2.4.
+
+### 2.4 The repair, as performed
+
+Performed 2026-12-17 on branch `fix/restore-2026-01-and-reconcile`.
+
+**Provenance.** The sole economic source is
+`data/outputs/dmi_release_2026-01.json`, published 2026-01-16 and unchanged
+by this repair. Nothing was recalculated, retrieved, estimated or
+substituted: `scripts/update_timeseries.py` copies `dmi`, `inflation` and
+`slack` out of the release's `dmi_by_group` rows and takes the weights
+vintage from its `parameters.weights_year`.
+
+```
+python -m scripts.update_timeseries 2026-01
+```
+
+**The five restored observations**, each equal to its source exactly:
+
+| group | dmi | inflation | slack | weights_vintage |
+| --- | --- | --- | --- | --- |
+| Q1 | 6.860113040349798 | 2.5601130403497985 | 4.3 | 2023 |
+| Q2 | 6.814249580758609 | 2.5142495807586096 | 4.3 | 2023 |
+| Q3 | 6.68309620289141 | 2.3830962028914104 | 4.3 | 2023 |
+| Q4 | 6.649030491430137 | 2.3490304914301374 | 4.3 | 2023 |
+| Q5 | 6.564329411910726 | 2.264329411910726 | 4.3 | 2023 |
+
+**Verification.**
+
+| Check | Result |
+| --- | --- |
+| Observations | 940 → 945 |
+| Distinct months | 188 → 189 |
+| `observations_count` | 945, equal to the actual count |
+| New observations | exactly 5, one per quintile, all `period` 2026-01 |
+| Value agreement with the release file | exact, every field |
+| Weights vintage | 2023, from `parameters.weights_year` |
+| `start_period` / `end_period` | 2011-01 / 2026-11, unchanged |
+| The 940 pre-existing observations | byte-identical; SHA-256 of the sorted set unchanged at `81a47cd4…00b8cd50` |
+| Duplicate `period`/`group_id` keys | none |
+| Schema | validates against `schemas/dmi_timeseries_schema.json` |
+| Idempotence | a second run leaves the file byte-identical |
+| Remaining gaps | 2025-10 and 2026-10 only |
+
+**`web/health.json`.** `observations_count` 940 → 945 and nothing else.
+`latest_period` (2026-11), `last_updated` (2026-12-16) and
+`build_timestamp` are untouched: this is a repair to the series, not a new
+monthly release, and restating November's publication date would say
+otherwise. The recount runs through
+`scripts.health_endpoints.sync_observation_count`, which the release writer
+in `scripts.compute_dmi.update_health_json` now also calls, so there is one
+implementation rather than two.
+
+**The deployment tree** was regenerated only through the canonical builder,
+`python -m scripts.prepare_deployment --output-dir deploy --verify`.
+
+**The dashboard**, rebuilt and loaded in a browser: 189 monthly Q1
+observations, Q1 vs Q1 average −0.58, Q1 percentile 53rd, November DMI
+median 7.68 unchanged, January 2026 drawn as an ordinary connected point
+and gone from the missing-month notes, October 2025 and October 2026 still
+listed with their existing classifications, and November's three-month
+trend still unavailable because October 2026 breaks the window.
 
 ---
 
@@ -204,6 +270,100 @@ a hand-edited or truncated published copy cannot excuse a month on the
 strength of two fields. `tests/test_dashboard_calendar.py` asserts the two
 implementations agree, so strengthening one without the other fails there.
 
-A standing test that every published release id appears in the time series
-belongs with the January repair in §2.3, where its failure would be
-actionable.
+That is all presentation. The control that would have caught the January
+omission itself is §6.
+
+---
+
+## 6. The reconciliation control
+
+`scripts/reconcile_timeseries.py`. Offline, deterministic, and it never
+writes: it reports discrepancies and fails closed. Repairing published data
+is a human decision, as §2.4 was, and `--help` offers no fix-it flag
+because there is none to offer.
+
+### 6.1 What it requires
+
+For every release named in `data/outputs/releases.json`:
+
+- its authoritative baseline release artifact
+  (`data/outputs/dmi_release_{id}.json`) exists and parses;
+- that artifact's `reference_period` is the release id;
+- the series holds exactly one observation for each of Q1–Q5;
+- every observation equals the baseline artifact on `dmi`, `inflation`,
+  `slack` and the applicable weights vintage;
+- no observation is duplicated.
+
+And across the documents:
+
+- the series' declared `observations_count` equals its actual count, and
+  `health.json` advertises the same number;
+- no month listed in `registry/unavailable_periods.json` is also a
+  published release or carries observations.
+
+Values are compared **exactly**. The series is a verbatim copy of the
+release artifact — nothing in the control recomputes a DMI — so any
+difference at all means the copy diverged from its source, and a tolerance
+would hide precisely the corruption this is looking for.
+
+### 6.2 What it deliberately does not require
+
+**Observations may legitimately predate the manifest.** The series starts
+at 2011-01; the manifest starts at 2025-12. 890 of the 945 observations
+have no manifest entry and are correct. Requiring one would condemn
+fourteen years of legitimate history.
+
+**An absent calendar month is not a defect.** October 2025 is absent and
+unclassified pending a reviewer's decision; October 2026 is an approved
+unavailable period. Neither is an error and the control infers nothing from
+a gap. What it checks is the inverse: a month the manifest says was
+*published* must be in the series.
+
+### 6.3 Where it runs
+
+| Path | How it is reached |
+| --- | --- |
+| PR CI | an explicit `python -m scripts.reconcile_timeseries` step in `pr_ci.yml`, mandatory |
+| Deployment verification | `prepare_deployment.verify_deployment`, which every `--verify` invocation already calls — including `deploy_production.yml`, `deploy_web_dashboard.yml` and `monthly_dmi.yml`, before any upload |
+| Release finalization | step 8, `verify_published()`, through the same `verify_deployment` |
+
+Deployment verification reconciles the **staged** tree, so it validates the
+candidate that is about to be uploaded rather than the sources it came
+from. Byte-identity with the repository proves the copy is faithful; it
+cannot prove the repository is self-consistent, and for nine releases it
+faithfully copied an inconsistent set.
+
+### 6.4 Why it is not a release gate
+
+The gates in `finalize_release.run_gates` judge *this* release's candidate
+artifacts before anything is written. Reconciliation judges the published
+set as a whole, and before publication the release being finalized is in
+neither the manifest nor the series — so run as a gate it would answer a
+different question, and would block a new month because of a historical
+defect elsewhere that the release has nothing to do with.
+
+Run at step 8 it checks the tree that would actually be uploaded, after the
+series and the manifest have both been written. A discrepancy raises inside
+the publication try-block, so `finalize` restores every snapshotted path
+and the public tree is left byte-identical to its pre-run state. No
+publication authority, rollback behaviour or human-review requirement
+changes: a failure means nothing is published.
+
+### 6.5 Coverage
+
+`tests/test_timeseries_reconciliation.py` — 59 cases. Positive coverage
+that the repository, the committed deploy tree and a freshly staged tree
+all reconcile; deliberate mutations, each in an isolated copy of the tree,
+for an entire published month removed, one missing quintile, a duplicate
+quintile, altered `dmi`/`inflation`/`slack` (down to one ULP), an incorrect
+weights vintage, a missing or unreadable baseline artifact, an incorrect
+reference period, incorrect declared and advertised counts, observations
+for an approved unavailable period, and a published approved period. And
+the other direction: pre-manifest history, a further legitimate backfill,
+both October gaps, an absent month with no manifest entry, and reordered
+source groups must all pass.
+
+`test_the_pre_repair_series_would_have_failed_the_control` rebuilds the
+state this repair corrected — 940 observations across 188 months, January
+alone missing — and asserts the control reports exactly one discrepancy,
+naming 2026-01.

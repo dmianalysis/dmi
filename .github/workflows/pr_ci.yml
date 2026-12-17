@@ -208,6 +208,15 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
+      - name: Time-series reconciliation against the release manifest
+        run: |
+          # Every release the manifest publishes must be in the published
+          # time series, with five observations equal to its baseline
+          # release artifact. January 2026 was published and absent for
+          # nine releases because nothing compared the two.
+          # Offline, deterministic, and it never writes.
+          python -m scripts.reconcile_timeseries
+
       - name: QA outcome policy for the current release
         run: |
           # §1: schema validity is not an outcome. Enforce the policy.

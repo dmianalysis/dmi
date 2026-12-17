@@ -183,7 +183,20 @@ class TestRegistry(unittest.TestCase):
                                        # Publishes a read-only byte copy at
                                        # /registry/unavailable_periods.json; copies
                                        # out of the reviewed file, never into it.
-                                       "scripts/prepare_deployment.py"})
+                                       "scripts/prepare_deployment.py",
+                                       # Reads the reviewed entries to check that
+                                       # no listed month is also published or
+                                       # carries observations. Reports only.
+                                       "scripts/reconcile_timeseries.py"})
+        # The reconciliation validator reads the registry; like the module
+        # that owns it, it must not be able to write one.
+        reconcile = ast.parse(
+            (ROOT / "scripts" / "reconcile_timeseries.py").read_text())
+        reconcile_calls = {
+            n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+            for n in ast.walk(reconcile) if isinstance(n, ast.Call)
+        }
+        self.assertFalse(reconcile_calls & writers, reconcile_calls & writers)
         for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
             with self.subTest(workflow=workflow.name):
                 self.assertNotIn("unavailable_periods", workflow.read_text())

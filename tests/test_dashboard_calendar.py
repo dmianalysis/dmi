@@ -79,6 +79,9 @@ END_SENTINEL = "// ===== DMI-DASHBOARD-LOGIC-END ====="
 
 QUINTILES = ["Q1", "Q2", "Q3", "Q4", "Q5"]
 
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
+               "August", "September", "October", "November", "December"]
+
 #: Names the extracted block exposes to the tests.
 EXPORTED = (
     "dmiIsPeriod", "dmiMonthIndex", "dmiPeriodId", "dmiFormatPeriod",
@@ -180,7 +183,8 @@ PAGE_EXPORTS = (
     "displayData", "renderHistoricalContext", "renderTimeSeriesChart",
     "renderGapNotes", "updateFreshnessBanner", "fetchAvailabilityRegistry",
     "fetchReleaseManifest", "dmiIsolatedPointRadii", "dmiClassifyGaps",
-    "dmiHistoricalContext", "DMI_ISOLATED_POINT_RADIUS", "DMI_PRIMARY_GROUP",
+    "dmiHistoricalContext", "dmiBuildChartSeries",
+    "DMI_ISOLATED_POINT_RADIUS", "DMI_PRIMARY_GROUP",
 )
 
 _PAGE_DRIVER = r"""
@@ -793,6 +797,37 @@ def without(mapping: dict, *fields: str) -> dict:
     return {k: v for k, v in mapping.items() if k not in fields}
 
 
+#: A series carrying a published month whose observations are absent.
+#:
+#: January 2026 was that case in the live data until it was restored
+#: (dmianalysis/dmi, "Restore January 2026"). The classification is a real
+#: code path and must stay covered, so it is covered by a fixture rather
+#: than by whatever the production series happens to be missing today.
+#: Pinning a live month would make this suite fail the moment the data
+#: were corrected — which is exactly what happened.
+PUBLISHED_BUT_ABSENT = "2026-07"
+DATASET_GAP_MONTHS = ["2026-05", "2026-06", "2026-07", "2026-08"]
+
+
+def dataset_gap_fixture():
+    """``(timeseries, releases)``: four published months, one absent."""
+    timeseries = {
+        "start_period": DATASET_GAP_MONTHS[0],
+        "end_period": DATASET_GAP_MONTHS[-1],
+        "observations": [
+            {"period": period, "group_id": group, "dmi": 7.0 + index}
+            for index, period in enumerate(DATASET_GAP_MONTHS)
+            if period != PUBLISHED_BUT_ABSENT
+            for group in QUINTILES
+        ],
+    }
+    releases = {
+        "schema_version": "3.1.0",
+        "releases": [{"release_id": period} for period in DATASET_GAP_MONTHS],
+    }
+    return timeseries, releases
+
+
 class TestGapClassification(_LogicTest):
 
     def classify(self, timeseries=None, registry=_DEFAULT, registry_status="ok",
@@ -809,17 +844,37 @@ class TestGapClassification(_LogicTest):
     def by_period(self, **kwargs):
         return {e["period"]: e for e in self.classify(**kwargs)["entries"]}
 
-    def test_the_three_live_gaps_are_classified_distinctly(self):
-        """§3: three absences, three different statuses, no overlap."""
+    def test_the_live_gaps_are_classified_from_the_authorities(self):
+        """§3: each absence gets the status its sources support.
+
+        Derived from the registry, the manifest and the series rather
+        than pinned to the months absent today: the published data
+        change, and an expectation written as a list of months turns a
+        correction to the data into a test failure.
+        """
         entries = self.by_period()
-        self.assertEqual(
-            {p: e["status"] for p, e in entries.items()},
-            {
-                "2025-10": "unclassified",
-                "2026-01": "published_not_in_series",
-                "2026-10": "approved_unavailable",
-            },
-        )
+        approved = {p["release_id"] for p in self.registry()["periods"]}
+        published = set(self.release_ids())
+        expected = {}
+        for period in entries:
+            if period in approved:
+                expected[period] = "approved_unavailable"
+            elif period in published:
+                expected[period] = "published_not_in_series"
+            else:
+                expected[period] = "unclassified"
+        self.assertEqual({p: e["status"] for p, e in entries.items()}, expected)
+        # Whatever the data hold, no month may be published and approved
+        # at once, and every absence must land in exactly one bucket.
+        self.assertEqual(approved & published, set())
+        self.assertTrue(entries, "the live series has no calendar gap to classify")
+
+    def test_no_published_release_is_missing_from_the_live_series(self):
+        """The January defect, asserted against the published data."""
+        series = self.series(self.timeseries(LIVE_TIMESERIES))
+        absent = sorted(set(self.release_ids()) & set(series["missingPeriods"]))
+        self.assertEqual(absent, [],
+                         "a published release is absent from the series")
 
     def test_october_2026_carries_the_reviewed_reason_and_sources(self):
         """§3: an approved gap shows the authoritative text and a BLS link."""
@@ -835,17 +890,30 @@ class TestGapClassification(_LogicTest):
         self.assertTrue(all(u.startswith("https://www.bls.gov/") for u in urls),
                         urls)
 
-    def test_january_2026_is_a_dataset_gap_not_an_approved_exception(self):
-        """§7.11: a published release missing from the series is labelled so."""
-        entry = self.by_period()["2026-01"]
+    def dataset_gap(self, **kwargs):
+        """The published-but-absent entry from the fixture."""
+        timeseries, releases = dataset_gap_fixture()
+        kwargs.setdefault("timeseries", timeseries)
+        kwargs.setdefault("releases", releases)
+        return self.by_period(**kwargs)[PUBLISHED_BUT_ABSENT]
+
+    def test_a_published_month_absent_from_the_series_is_a_dataset_gap(self):
+        """§7.11: a published release missing from the series is labelled so.
+
+        The condition January 2026 was in before it was restored.
+        """
+        entry = self.dataset_gap()
         self.assertEqual(entry["status"], "published_not_in_series")
         self.assertNotEqual(entry["status"], "approved_unavailable")
-        self.assertIn("2026-01", self.release_ids())
-        self.assertNotIn("2026-01",
-                         {p["release_id"] for p in self.registry()["periods"]})
         self.assertIn("historical dataset", entry["detail"])
         self.assertIn("not estimated", entry["detail"])
         self.assertEqual(entry["sources"], [])
+        self.assertTrue(entry["publicationVerified"])
+
+    def test_a_dataset_gap_is_the_only_gap_in_that_fixture(self):
+        timeseries, releases = dataset_gap_fixture()
+        classified = self.classify(timeseries=timeseries, releases=releases)
+        self.assertEqual(classified["missingPeriods"], [PUBLISHED_BUT_ABSENT])
 
     def test_unclassified_gap_gets_no_invented_reason(self):
         """§7.12: October 2025 is reported as absent, with nothing asserted."""
@@ -889,6 +957,7 @@ class TestGapClassification(_LogicTest):
             "duplicate entry": ("ok", {"periods": [dict(VALID_ENTRY),
                                                    dict(VALID_ENTRY)]}),
         }
+        timeseries, releases = dataset_gap_fixture()
         for name, (status, doc) in cases.items():
             entries = self.by_period(registry=doc, registry_status=status)
             with self.subTest(case=name):
@@ -905,8 +974,11 @@ class TestGapClassification(_LogicTest):
                 self.assertTrue(entry["publicationVerified"])
                 self.assertIn("No DMI release was published", entry["detail"])
                 self.assertIn("could not be verified", entry["detail"])
-                # And the manifest alone still identifies the dataset gap.
-                self.assertEqual(entries["2026-01"]["status"],
+                # And the manifest alone still identifies a dataset gap:
+                # a classification the registry has no part in.
+                gap = self.by_period(registry=doc, registry_status=status,
+                                     timeseries=timeseries, releases=releases)
+                self.assertEqual(gap[PUBLISHED_BUT_ABSENT]["status"],
                                  "published_not_in_series")
 
     def test_a_valid_registry_is_accepted(self):
@@ -1296,17 +1368,21 @@ class TestReleaseManifestValidity(_LogicTest):
 
 
 class TestReleaseManifestFailureHandling(_LogicTest):
-    """§2: a failed manifest never becomes evidence of non-publication."""
+    """§2: a failed release manifest never becomes evidence of non-publication."""
 
     def classify(self, **kwargs):
         return TestGapClassification.classify(self, **kwargs)
+
+    def live_gap_months(self):
+        """The calendar months absent from the published series, as it is."""
+        return self.series(self.timeseries(LIVE_TIMESERIES))["missingPeriods"]
 
     def by_period(self, **kwargs):
         return {e["period"]: e for e in self.classify(**kwargs)["entries"]}
 
     def test_an_unreachable_manifest_leaves_publication_unverified(self):
         entries = self.by_period(releases=None, releases_status="unavailable")
-        entry = entries["2026-01"]
+        entry = entries["2025-10"]
         self.assertEqual(entry["status"], "status_unknown")
         self.assertFalse(entry["publicationVerified"])
         self.assertEqual(entry["unverified"], ["releases"])
@@ -1331,7 +1407,7 @@ class TestReleaseManifestFailureHandling(_LogicTest):
 
     def test_the_neutral_text_names_the_absence_and_nothing_else(self):
         entry = self.by_period(releases=None,
-                               releases_status="unavailable")["2026-01"]
+                               releases_status="unavailable")["2025-10"]
         self.assertIn("no observation in the published time series",
                       entry["detail"])
         self.assertIn("could not be read", entry["detail"])
@@ -1352,8 +1428,10 @@ class TestReleaseManifestFailureHandling(_LogicTest):
 
     def test_a_dataset_gap_survives_a_registry_failure(self):
         """§2: the mirror case, established by the manifest alone."""
-        entry = self.by_period(registry=None,
-                               registry_status="unavailable")["2026-01"]
+        timeseries, releases = dataset_gap_fixture()
+        entry = self.by_period(
+            registry=None, registry_status="unavailable",
+            timeseries=timeseries, releases=releases)[PUBLISHED_BUT_ABSENT]
         self.assertEqual(entry["status"], "published_not_in_series")
         self.assertTrue(entry["publicationVerified"])
         self.assertFalse(entry["approvalVerified"])
@@ -1365,7 +1443,7 @@ class TestReleaseManifestFailureHandling(_LogicTest):
         self.assertEqual(classified["registryStatus"], "unavailable")
         self.assertEqual(classified["releasesStatus"], "unavailable")
         self.assertEqual(sorted(classified["missingPeriods"]),
-                         ["2025-10", "2026-01", "2026-10"])
+                         sorted(self.live_gap_months()))
         for entry in classified["entries"]:
             with self.subTest(period=entry["period"]):
                 self.assertEqual(entry["status"], "status_unknown")
@@ -1391,17 +1469,27 @@ class TestReleaseManifestFailureHandling(_LogicTest):
         })
         self.assertEqual(classified["releasesStatus"], "invalid")
         statuses = {e["period"]: e["status"] for e in classified["entries"]}
-        self.assertEqual(statuses["2026-01"], "status_unknown")
+        self.assertEqual(statuses["2025-10"], "status_unknown")
         self.assertEqual(statuses["2026-10"], "approved_unavailable")
 
-    def test_both_sources_valid_still_classifies_all_three_months(self):
-        """The regression guard: the normal path is unchanged."""
+    def test_both_sources_valid_still_classifies_every_live_gap(self):
+        """The regression guard: the normal path is unchanged.
+
+        Derived, not pinned: the months absent from the published series
+        change when the data are corrected, and they just did.
+        """
+        approved = {p["release_id"] for p in self.registry()["periods"]}
+        published = set(self.release_ids())
         statuses = {p: e["status"] for p, e in self.by_period().items()}
-        self.assertEqual(statuses, {
-            "2025-10": "unclassified",
-            "2026-01": "published_not_in_series",
-            "2026-10": "approved_unavailable",
-        })
+        self.assertEqual(sorted(statuses), sorted(self.live_gap_months()))
+        for period, status in statuses.items():
+            with self.subTest(period=period):
+                if period in approved:
+                    self.assertEqual(status, "approved_unavailable")
+                elif period in published:
+                    self.assertEqual(status, "published_not_in_series")
+                else:
+                    self.assertEqual(status, "unclassified")
 
 
 class TestManifestFetchFailures(_PageTest):
@@ -1483,11 +1571,20 @@ class TestRenderedGapNotes(_PageTest):
         self.assertIn("not evidence that no DMI release", intro)
         self.assertIn("marked with a dot", intro)
 
-    def test_all_three_live_gaps_are_named_on_the_page(self):
+    def test_every_live_gap_is_named_on_the_page(self):
+        """Derived from the series: the months absent from it change."""
         html = self.gap_html()
-        for label in ("October 2025", "January 2026", "October 2026"):
+        series = self.page.run(
+            f"const t = {json.dumps(self.timeseries(LIVE_TIMESERIES))};\n"
+            "return __page.dmiBuildChartSeries(t, "
+            f"{json.dumps(QUINTILES)}).missingPeriods;")["result"]
+        self.assertTrue(series, "the live series has no calendar gap")
+        for period in series:
+            year, month = period.split("-")
+            label = f"{MONTH_NAMES[int(month) - 1]} {year}"
             with self.subTest(month=label):
                 self.assertIn(label, html)
+        self.assertEqual(html.count("<li>"), len(series))
 
     def test_the_reviewed_exception_shows_its_reason_and_sources(self):
         html = self.gap_html()
@@ -1524,10 +1621,14 @@ class TestRenderedGapNotes(_PageTest):
         self.assertNotIn("bls.gov", html)
         self.assertNotIn("No DMI release was published", html)
 
-    def test_a_failed_registry_still_names_the_dataset_gap(self):
-        html = self.gap_html(registry=None, registry_status="unavailable")
+    def test_a_failed_registry_still_names_a_dataset_gap(self):
+        """The manifest alone, on a fixture: no live month is pinned."""
+        timeseries, releases = dataset_gap_fixture()
+        run = self.display(timeseries=timeseries, releases=releases,
+                           registry=None, registry_status="unavailable")
+        html = run["elements"]["timeseries-gaps-list"]["innerHTML"]
         self.assertIn("Release published, but absent from this series", html)
-        self.assertIn("January 2026", html)
+        self.assertIn("July 2026", html)
         self.assertNotIn("appropriations", html)
 
 
@@ -2103,7 +2204,11 @@ class TestHistoricalContextIsAboutQ1(_LogicTest):
                       if r["group_id"] == "Q1")
         self.assertEqual(context["currentDMI"], q1_row["dmi"])
         self.assertTrue(context["stats"]["available"])
-        self.assertEqual(context["stats"]["count"], 188)
+        # Derived from the published series, not pinned: the count moves
+        # with every release and with any correction to the history.
+        expected = sum(1 for o in self.timeseries(LIVE_TIMESERIES)["observations"]
+                       if o["group_id"] == "Q1")
+        self.assertEqual(context["stats"]["count"], expected)
         self.assertFalse(context["trend"]["available"],
                          "October 2026 breaks the four-month window")
 
