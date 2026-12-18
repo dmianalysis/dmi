@@ -786,6 +786,12 @@ def review_a_month_beyond_an_eligible_one(root: Path) -> str:
     latest = sr.latest_release_id(root)
     eligible = sr.next_period(root)
     reviewed = sr.reviewed_ids(root)
+    # Whatever is already pending stays pending. Requiring an empty run
+    # here was a checkout assumption of its own: a base with reviewed
+    # months immediately after the latest release has a run, and the
+    # separated review neither adds to it nor takes from it, because the
+    # eligible month in between is what breaks the run.
+    run_before = fc.pending_run(root)
     index = month_index(eligible) + 1
     for _ in range(len(reviewed) + 14):
         separated = release_id_for(index)
@@ -802,11 +808,16 @@ def review_a_month_beyond_an_eligible_one(root: Path) -> str:
     assert separated in sr.reviewed_ids(root)
     assert eligible not in sr.reviewed_ids(root), (
         f"{eligible} must separate {latest} from {separated}")
-    assert fc.pending_run(root) == [], (
-        "the pending run must be empty, which is what made G wrong")
+    assert fc.pending_run(root) == run_before, (
+        f"the pending run changed: {run_before} became "
+        f"{fc.pending_run(root)}")
+    assert separated not in fc.pending_run(root), (
+        f"{separated} must sit beyond the run, not in it")
     assert reconcile_repository(root) == []
     return (f"{separated} reviewed, with {eligible} eligible between it and "
-            f"{latest}")
+            f"{latest}"
+            + (f", after a pending run of {', '.join(run_before)}"
+               if run_before else ""))
 
 
 #: Each derives a valid published state from whatever the tree holds. No
@@ -1098,6 +1109,24 @@ class TestADerivationAdvancesEvenWhereItsPropertyHolds(unittest.TestCase):
             marked.append(december)
         return marked
 
+    def next_free_december(self, root: Path, after: str) -> str:
+        """The first December after `after` that the registry does not list.
+
+        Derived here independently of `eligible_december`, from the
+        whole registry, so the expectation is not the implementation's
+        own answer repeated back. Inherited exceptions count: a checkout
+        that already reviewed the December this test was going to use
+        must give a later one, and asserting "a year on from the start"
+        would be wrong there.
+        """
+        reviewed = sr.reviewed_ids(root)
+        index = month_index(after) + 1
+        while True:
+            candidate = release_id_for(index)
+            if candidate.endswith("-12") and candidate not in reviewed:
+                return candidate
+            index += 1
+
     def test_a_reviewed_december_costs_a_whole_year(self):
         """One unavailable December, stepped over rather than stalled on.
 
@@ -1110,15 +1139,22 @@ class TestADerivationAdvancesEvenWhereItsPropertyHolds(unittest.TestCase):
         root = self.tree()
         advance_to_a_december(root)
         start = sr.latest_release_id(root)
+        # Before marking: afterwards it is reviewed, and the next free
+        # December is the one beyond it.
+        will_mark = self.next_free_december(root, start)
         [skipped] = self.reviewed_decembers(root, 1)
-        self.assertEqual(int(skipped[:4]), int(start[:4]) + 1, skipped)
+        self.assertEqual(skipped, will_mark,
+                         "the December marked is not the next free one")
+        self.assertGreater(skipped, start)
 
+        expected = self.next_free_december(root, skipped)
         reviewed_before = sr.reviewed_ids(root)
         observations_before = _series_periods(root)
         (latest, _, _), _ = self.advanced(root, advance_to_a_december)
 
-        self.assertEqual(latest, release_id_for(month_index(skipped) + 12),
-                         f"{latest} is not the December after {skipped}")
+        self.assertEqual(latest, expected,
+                         f"{latest} is not the next free December after "
+                         f"{skipped}")
         self.assertNotIn(skipped, sr.published_ids(root),
                          "a reviewed month must never be published")
         self.assertEqual(sr.reviewed_ids(root), reviewed_before,
@@ -1127,19 +1163,28 @@ class TestADerivationAdvancesEvenWhereItsPropertyHolds(unittest.TestCase):
         self.assertEqual(reconcile_repository(root), [])
 
     def test_several_reviewed_decembers_each_cost_a_year(self):
-        """Three in a row: the target is derived, so the count is free."""
+        """Three of them: the target is derived, so the count is free."""
         root = self.tree()
         advance_to_a_december(root)
+        start = sr.latest_release_id(root)
         skipped = self.reviewed_decembers(root, 3)
         self.assertEqual(len(set(skipped)), 3, skipped)
-        self.assertEqual([int(month[:4]) for month in skipped],
-                         [int(skipped[0][:4]) + n for n in range(3)],
-                         "the three must be consecutive Decembers")
 
+        # Each is the next free December after the one before it —
+        # which is not the same as three consecutive years once the base
+        # has an inherited exception among them.
+        previous = start
+        for december in skipped:
+            self.assertGreater(december, previous)
+            self.assertTrue(december.endswith("-12"), december)
+            previous = december
+
+        expected = self.next_free_december(root, skipped[-1])
         (latest, _, _), _ = self.advanced(root, advance_to_a_december)
 
-        self.assertEqual(latest, release_id_for(month_index(skipped[-1]) + 12),
-                         f"{latest} is not the December after {skipped[-1]}")
+        self.assertEqual(latest, expected,
+                         f"{latest} is not the next free December after "
+                         f"{skipped[-1]}")
         published = set(sr.published_ids(root))
         self.assertEqual(sorted(set(skipped) & published), [],
                          "no reviewed December may be published")
@@ -1155,17 +1200,30 @@ class TestADerivationAdvancesEvenWhereItsPropertyHolds(unittest.TestCase):
         root = self.tree()
         skipped = self.reviewed_decembers(root, 2)
         december, january = fc.eligible_year_boundary(root)
-        self.assertNotIn(december, sr.reviewed_ids(root))
-        self.assertNotIn(january, sr.reviewed_ids(root))
+        reviewed = sr.reviewed_ids(root)
+        self.assertNotIn(december, reviewed)
+        self.assertNotIn(january, reviewed)
         self.assertTrue(december.endswith("-12"), december)
         self.assertEqual(january, release_id_for(month_index(december) + 1))
         self.assertGreater(december, skipped[-1],
                            "the pair must lie past every reviewed December")
 
-        # And a reviewed January moves it on again.
+        # A reviewed January moves it on, to the next December whose
+        # January is also free — derived from the registry, since the
+        # year after may be spoken for too.
         sr.approve_unavailable(root, january)
-        later, _ = fc.eligible_year_boundary(root)
-        self.assertEqual(int(later[:4]), int(december[:4]) + 1, later)
+        later, later_january = fc.eligible_year_boundary(root)
+        reviewed = sr.reviewed_ids(root)
+        candidate = december
+        while True:
+            candidate = self.next_free_december(root, candidate)
+            if release_id_for(month_index(candidate) + 1) not in reviewed:
+                break
+        self.assertEqual(later, candidate,
+                         f"{later} is not the next pair with both months free")
+        self.assertEqual(later_january,
+                         release_id_for(month_index(later) + 1))
+        self.assertGreater(later, december)
 
     def test_a_trend_window_base_advances_from_a_complete_window(self):
         root = self.tree()
@@ -1532,14 +1590,40 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         """
         occurrences = dict(occurrences or {node: 1 for node in outcomes})
         counts = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+        skips = {}
         for node, outcome in outcomes.items():
             key = ("passed" if outcome == "passed"
                    else "failed" if outcome == "failure"
                    else "errors" if outcome == "error" else "skipped")
             counts[key] += occurrences.get(node, 1)
+            if key == "skipped":
+                skips[node] = occurrences.get(node, 1)
         return fc.SuiteResult(collected=sum(occurrences.values()),
                               returncode=returncode, outcomes=dict(outcomes),
-                              occurrences=occurrences, **counts, **extra)
+                              occurrences=occurrences, skip_occurrences=skips,
+                              **counts, **extra)
+
+    def junit(self, cases: list) -> fc.SuiteResult:
+        """A result parsed from real JUnit XML.
+
+        `cases` is a list of (node id, outcome) in report order, so a
+        node id may appear more than once with different outcomes —
+        which no dict of outcomes can express, and which is the state
+        this exists to test.
+        """
+        import xml.etree.ElementTree as ET
+
+        suite = ET.Element("testsuite")
+        for node, outcome in cases:
+            classname, name = node.split("::")
+            case = ET.SubElement(suite, "testcase", classname=classname,
+                                 name=name)
+            if outcome == "skipped":
+                ET.SubElement(case, "skipped", message="deliberate")
+            elif outcome in ("failure", "error"):
+                ET.SubElement(case, outcome, message="deliberate")
+        return fc.read_report(ET.ElementTree(suite).getroot(),
+                              fc.SuiteResult(returncode=fc.PYTEST_ALL_PASSED))
 
     NODE = "tests.test_x.TestA::test_the_thing"
 
@@ -1714,6 +1798,55 @@ class TestTheRunnerCannotPassVacuously(unittest.TestCase):
         problems = fc.suite_identity_problems(once, twice)
         self.assertTrue(any("skipped" in problem for problem in problems),
                         problems)
+
+    def test_a_skip_that_moves_between_repeated_tests_is_rejected(self):
+        """The case a derived skip multiset cannot see.
+
+        X and Y each run twice. In both reports four tests are collected
+        and one is skipped, and in both every node id's final outcome is
+        `passed`, because the second appearance overwrites the first.
+        All that differs is *which* id the skipped appearance belonged
+        to. Counting skips while the report is parsed is the only way to
+        tell, so `skip_occurrences` is recorded there and never inferred
+        from `outcomes`.
+        """
+        X, Y = "m.C::X", "m.C::Y"
+        first = self.junit([(X, "skipped"), (X, "passed"),
+                            (Y, "passed"), (Y, "passed")])
+        second = self.junit([(X, "passed"), (X, "passed"),
+                             (Y, "skipped"), (Y, "passed")])
+
+        # The premise: everything a count or an outcome can see is equal.
+        self.assertEqual(first.collected, 4)
+        self.assertEqual(second.collected, 4)
+        self.assertEqual(first.skipped, 1)
+        self.assertEqual(second.skipped, 1)
+        self.assertEqual(first.outcomes, second.outcomes)
+        self.assertEqual(first.outcomes, {X: "passed", Y: "passed"})
+        self.assertEqual(first.occurrences, second.occurrences)
+
+        # And the difference, which only the parsed skip counts hold.
+        self.assertEqual(first.skip_occurrences, {X: 1})
+        self.assertEqual(second.skip_occurrences, {Y: 1})
+        problems = fc.suite_identity_problems(first, second)
+        self.assertTrue(problems, "the substitution must be detected")
+        self.assertTrue(any("skipped" in problem for problem in problems),
+                        problems)
+        self.assertEqual(fc.suite_identity_problems(first, first), [])
+
+    def test_a_repeated_test_that_skips_twice_is_rejected(self):
+        """The multiplicity of a skip, not only its owner."""
+        X, Y = "m.C::X", "m.C::Y"
+        once = self.junit([(X, "passed"), (X, "skipped"), (Y, "skipped")])
+        twice = self.junit([(X, "skipped"), (X, "skipped"), (Y, "skipped")])
+        self.assertEqual(once.collected, twice.collected, "same collection")
+        self.assertEqual(once.outcomes, twice.outcomes,
+                         "the premise is identical final outcomes")
+        self.assertEqual(once.occurrences, twice.occurrences)
+        self.assertEqual(once.skip_occurrences, {X: 1, Y: 1})
+        self.assertEqual(twice.skip_occurrences, {X: 2, Y: 1})
+        self.assertNotEqual(once.skipped, twice.skipped)
+        self.assertTrue(fc.suite_identity_problems(once, twice))
 
     def test_a_duplicate_is_rejected_in_a_control_too(self):
         """Both phases of a control, not only across scenarios."""

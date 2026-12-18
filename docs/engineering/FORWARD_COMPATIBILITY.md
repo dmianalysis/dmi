@@ -209,6 +209,18 @@ would be testing a state the repository must never reach.
 require all six bases and all fifty-four combinations to exist in the
 ordinary suite, so coverage cannot quietly shrink to a green subset.
 
+A derivation must also leave alone what it did not come for. The
+separated-review base used to require the pending run to be **empty**
+before it began, which is a checkout assumption of exactly the kind this
+section exists to remove: a base whose latest release is followed by
+reviewed months has a run, and demanding none of it fails on the
+one-pending and two-pending bases. What is actually true is that the
+separated review neither adds to that run nor takes from it, because the
+eligible month in between is what breaks the run. So the derivation
+captures the run first and requires it to be **identical** afterwards,
+with the separated month outside it, and still requires the intervening
+month to be eligible.
+
 The separated-review base also carries its own class,
 `TestScenarioGCoversASeparatedReview`, which states the outcome from the
 tree G leaves behind rather than from G's own checks: the complete
@@ -237,6 +249,22 @@ reviewed January moves it a whole year.
 deriving its Decembers from the tree and naming no year. A bound
 expressed in months stays only where the distance is a month or two and
 comes from the tree.
+
+Those tests have a premise of their own: that the Decembers and
+Januaries they are about to use are free to begin with. On a checkout
+that already reviewed one of them they are not, and asserting "a year on
+from the start" is then wrong about a tree that is perfectly valid —
+with December 2027 inherited, the first eligible December is 2028's, not
+2027's. Rather than clear the calendar ahead of them, each test derives
+its expectation **independently from the complete registry**, inherited
+exceptions included: `next_free_december(root, after)` walks the
+calendar for the first December the registry does not list, and the
+rollover test walks on to the first whose January is free too. The
+expected value is captured **before** the controlled exception is
+introduced, since marking it changes the answer. That keeps the
+expectation independent of `eligible_december`, which is the
+implementation under test, and leaves every inherited approval in
+place.
 
 ### Negative controls
 
@@ -295,6 +323,21 @@ than once collapses in a dict of outcomes.
 `suite_identity_problems` therefore compares the counts, the two sets,
 and the **multiplicity** of each node id — `SuiteResult.occurrences`
 records how many times each appeared — for collected and skipped alike.
+
+For skips that multiplicity has to be **counted as the report is
+parsed**, not derived from the outcome stored against the id. A node id
+that ran twice keeps only its last outcome, so a test that skipped once
+and passed once reads as `passed`: derive from that and the skip
+disappears, and a skip that moved from one such id to another leaves
+every total, every set and every outcome identical. `read_report`
+therefore increments `SuiteResult.skip_occurrences` at each skipped
+appearance.
+`test_a_skip_that_moves_between_repeated_tests_is_rejected` builds that
+exact state as real JUnit XML — X and Y each twice, four collected and
+one skipped in both, both reading `passed` — and requires the
+substitution to be reported; its pair covers the multiplicity rather
+than the owner, the same skip counted once or twice against the same id.
+
 It is applied in both places the question arises: across scenarios
 against the baseline, and across a control's two phases. There is no
 legitimate variation to allow for, because every scenario runs the same

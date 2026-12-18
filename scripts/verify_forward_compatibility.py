@@ -180,6 +180,12 @@ class SuiteResult:
     #: there; multiplicity has to be kept separately or a report that
     #: ran a test twice looks exactly like one that ran it once.
     occurrences: dict[str, int] = field(default_factory=dict)
+    #: How many of those appearances were skips, counted as the report
+    #: is parsed rather than inferred from the outcome kept for the id.
+    #: A node id that ran twice, once skipped and once passed, keeps
+    #: "passed" — so inferring would report no skip at all, and a skip
+    #: that moved from one such id to another would be invisible.
+    skip_occurrences: dict[str, int] = field(default_factory=dict)
     #: pytest's exit status. ``None`` means the process never ran.
     returncode: Optional[int] = None
 
@@ -303,6 +309,9 @@ def read_report(tree, result: SuiteResult, stdout: str = "",
                 outcome = "skipped"
         result.outcomes[node] = outcome
         result.occurrences[node] = result.occurrences.get(node, 0) + 1
+        if outcome == "skipped":
+            result.skip_occurrences[node] = (
+                result.skip_occurrences.get(node, 0) + 1)
         result.collected += 1
         if outcome == "passed":
             result.passed += 1
@@ -1729,14 +1738,14 @@ def suite_identity_problems(baseline: SuiteResult,
                 f"{count(other)} {label} against the untouched state's "
                 f"{count(baseline)}")
 
-    def multiset(result: SuiteResult, skipped_only: bool) -> dict:
-        return {node: times for node, times in result.occurrences.items()
-                if not skipped_only
-                or result.outcomes.get(node) == "skipped"}
-
-    for label, skipped_only in (("collected", False), ("skipped", True)):
-        expected, actual = (multiset(baseline, skipped_only),
-                            multiset(other, skipped_only))
+    for label, multiset in (
+            ("collected", lambda r: dict(r.occurrences)),
+            # Counted while parsing, never derived from `outcomes`: a
+            # node id that ran twice keeps only its last outcome, so a
+            # skip that moved from one such id to another leaves every
+            # total and every outcome unchanged.
+            ("skipped", lambda r: dict(r.skip_occurrences))):
+        expected, actual = multiset(baseline), multiset(other)
         if expected == actual:
             continue
         gained = sorted(set(actual) - set(expected))
