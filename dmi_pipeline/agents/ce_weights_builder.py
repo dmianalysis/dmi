@@ -34,8 +34,12 @@ Nothing here guesses, and nothing here writes to a default path.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -69,6 +73,16 @@ STRUCTURAL_LABELS = ("Mean", "Share", "SE", "RSE")
 #: Paths that a persisted research build must never touch, matched after
 #: resolving symlinks. ``data/curated`` holds the active weights; ``deploy``
 #: and ``web`` are published surfaces.
+#: Trust levels for the workbook a build is parsed from.
+#:
+#: ``pinned`` is the only level a candidate export may use: the bytes must hash
+#: to the workbook the reviewed rules were written against. ``test-only`` lets
+#: the offline tests parse generated and deliberately malformed workbooks
+#: through the real parser; such a build is stamped as test-only so it can
+#: never be mistaken for, or presented as, the reviewed export.
+SOURCE_TRUST_PINNED = "pinned"
+SOURCE_TRUST_TEST_ONLY = "test-only-unverified"
+
 PROTECTED_SUBTREES = (
     Path("data/curated"),
     Path("data/outputs"),
@@ -143,14 +157,93 @@ def candidate_ids(candidates: Dict) -> List[str]:
     return [v["candidate_id"] for v in candidates["variants"]]
 
 
+def rules_fingerprint(rules: Dict) -> str:
+    """Canonical digest of the shared rules, excluding the pin that names it.
+
+    Bound into every export so a changed recipe, transfer or reconciliation
+    rule cannot be presented under a reviewed mapping identifier.
+    """
+    excluded = {"reviewed_variants", "reviewed_variants_note"}
+    body = {k: v for k, v in rules.items() if k not in excluded}
+    payload = json.dumps(body, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _variant(candidates: Dict, candidate_id: str) -> Dict:
-    for variant in candidates["variants"]:
-        if variant["candidate_id"] == candidate_id:
-            return variant
-    raise CandidateError(
-        f"unknown candidate_id {candidate_id!r}; "
-        f"known candidates: {candidate_ids(candidates)}"
-    )
+    """Resolve one variant and require it to be the reviewed definition.
+
+    Selecting by label alone is not enough: an artifact whose variant labels
+    were swapped would answer a request for C with A's recipe, and the export
+    would carry C's name over A's numbers. The reviewed pin in
+    ``common_rules.reviewed_variants`` is the authority for what each label
+    means, and every part of the variant that changes a number is checked
+    against it.
+    """
+    matches = [v for v in candidates["variants"]
+               if v.get("candidate_id") == candidate_id]
+    if not matches:
+        raise CandidateError(
+            f"unknown candidate_id {candidate_id!r}; "
+            f"known candidates: {candidate_ids(candidates)}"
+        )
+    if len(matches) > 1:
+        raise CandidateError(
+            f"candidate_id {candidate_id!r} is declared {len(matches)} times; "
+            "an ambiguous candidate definition is refused rather than resolved."
+        )
+    variant = matches[0]
+
+    rules = candidates["common_rules"]
+    reviewed = rules.get("reviewed_variants")
+    if not isinstance(reviewed, dict) or not reviewed:
+        raise CandidateError(
+            "common_rules declares no reviewed_variants, so no candidate label "
+            "can be bound to a reviewed recipe. Refusing to build."
+        )
+    if sorted(reviewed) != sorted(candidate_ids(candidates)):
+        raise CandidateError(
+            f"the reviewed candidate labels {sorted(reviewed)} do not match the "
+            f"variants present {sorted(candidate_ids(candidates))}; a variant "
+            "has been added, removed or relabelled."
+        )
+    pin = reviewed.get(candidate_id)
+    if not isinstance(pin, dict):
+        raise CandidateError(
+            f"candidate {candidate_id!r} has no reviewed definition in "
+            "common_rules.reviewed_variants"
+        )
+    if variant.get("mapping_id") != pin.get("mapping_id"):
+        raise CandidateError(
+            f"candidate {candidate_id!r} is reviewed as mapping_id="
+            f"{pin.get('mapping_id')!r} but this artifact declares "
+            f"{variant.get('mapping_id')!r}. A candidate label, its mapping "
+            "identifier and its recipe must agree; refusing to build."
+        )
+    declared_food = list((variant.get("food_numerator") or {}).get("add_ce_items", ()))
+    if declared_food != list(pin.get("food_numerator_add_ce_items", ())):
+        raise CandidateError(
+            f"candidate {candidate_id!r} is reviewed with food numerator "
+            f"{list(pin.get('food_numerator_add_ce_items', ()))} but this "
+            f"artifact declares {declared_food}. Refusing to build."
+        )
+    expected_rules_sha = pin.get("rules_sha256")
+    found_rules_sha = rules_fingerprint(rules)
+    if expected_rules_sha and found_rules_sha != expected_rules_sha:
+        raise CandidateError(
+            f"candidate {candidate_id!r} is reviewed against shared rules "
+            f"sha256 {expected_rules_sha}, found {found_rules_sha}. The recipe, "
+            "transfer or reconciliation rules have changed; a changed ruleset "
+            "needs its own review and its own identifiers."
+        )
+    expected_version = pin.get("artifact_version")
+    found_version = str(candidates.get("artifact_version"))
+    if expected_version and found_version != expected_version:
+        raise CandidateError(
+            f"candidate {candidate_id!r} is reviewed against artifact_version "
+            f"{expected_version!r}, found {found_version!r}"
+        )
+    return variant
 
 
 # --------------------------------------------------------------------------
@@ -179,6 +272,7 @@ class CELedger:
     sheet_name: str
     workbook_path: str
     workbook_sha256: str
+    source_trust: str
     table_number: int
     weights_year: int
     grouping: str
@@ -232,6 +326,7 @@ class CELedger:
                 "sheet_name": self.sheet_name,
                 "workbook_path": self.workbook_path,
                 "workbook_sha256": self.workbook_sha256,
+                "source_trust": self.source_trust,
                 "bls_table_number": self.table_number,
                 "weights_year": self.weights_year,
                 "grouping": self.grouping,
@@ -416,6 +511,8 @@ def extract_ce_ledger(
     weights_year: int,
     candidates: Optional[Dict] = None,
     candidates_path: Path = DEFAULT_CANDIDATES_PATH,
+    source_trust: str = SOURCE_TRUST_PINNED,
+    expect_source_sha256: Optional[str] = None,
 ) -> CELedger:
     """Parse and validate one CE published table into a source ledger.
 
@@ -439,12 +536,43 @@ def extract_ce_ledger(
         )
 
     path = Path(file_path)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    # One byte snapshot, hashed and parsed. Every view below — the digest, the
+    # values and the styles — therefore describes the same input; reading the
+    # file again per view would let them disagree.
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+
+    pinned = applies["workbook_sha256"]
+    if source_trust == SOURCE_TRUST_PINNED:
+        if digest != pinned:
+            raise UnsupportedCETable(
+                f"{path} is not the reviewed source workbook.\n"
+                f"  expected sha256 {pinned}\n"
+                f"  found    sha256 {digest}\n"
+                "The candidate export is defined against one independently "
+                "verified workbook. Pass source_trust='test-only-unverified' "
+                "to parse a generated or modified workbook; such a build is "
+                "marked as test-only and is not a candidate export."
+            )
+    elif source_trust != SOURCE_TRUST_TEST_ONLY:
+        raise CandidateError(
+            f"unknown source_trust {source_trust!r}; expected "
+            f"{SOURCE_TRUST_PINNED!r} or {SOURCE_TRUST_TEST_ONLY!r}"
+        )
+    # A caller-supplied digest is an additional check, never a substitute for
+    # the pin above.
+    if expect_source_sha256 is not None and digest != expect_source_sha256:
+        raise UnsupportedCETable(
+            f"{path} does not match the caller-supplied sha256.\n"
+            f"  expected {expect_source_sha256}\n"
+            f"  found    {digest}"
+        )
 
     # Styles are needed for the indentation that carries the hierarchy, so the
-    # workbook is opened twice: once for values, once for formatting.
-    values = openpyxl.load_workbook(path, data_only=True).worksheets[0]
-    styles = openpyxl.load_workbook(path).worksheets[0]
+    # snapshot is parsed twice: once for values, once for formatting.
+    values = openpyxl.load_workbook(io.BytesIO(raw), data_only=True).worksheets[0]
+    styles = openpyxl.load_workbook(io.BytesIO(raw)).worksheets[0]
     if values.title != styles.title:
         raise CETableError("value and style views disagree on the first sheet")
 
@@ -454,6 +582,22 @@ def extract_ce_ledger(
         raise UnsupportedCETable(
             f"sheet {values.title!r} cell A1 is {title[:80]!r}; "
             f"expected a table whose title starts with {prefix!r}"
+        )
+    # The prefix alone does not carry the period, so a table of another year
+    # with the same heading would pass it. Check the declared period too.
+    period_token = str(applies["weights_year"])
+    if not re.search(rf"(?<!\d){re.escape(period_token)}(?!\d)", title):
+        raise UnsupportedCETable(
+            f"sheet {values.title!r} cell A1 is {title[:120]!r}; it does not "
+            f"name the period {period_token} these rules apply to. A table for "
+            "another year must not be routed through this calculation."
+        )
+    expected_title = _norm(applies.get("table_title"))
+    if expected_title and title != expected_title:
+        raise UnsupportedCETable(
+            f"sheet {values.title!r} cell A1 is {title[:120]!r}; the reviewed "
+            f"table title is {expected_title[:120]!r}. Any other heading is a "
+            "different table and needs separate review."
         )
 
     header_row, group_columns, group_headers = _resolve_group_columns(values, rules)
@@ -598,6 +742,7 @@ def extract_ce_ledger(
         sheet_name=values.title,
         workbook_path=str(path),
         workbook_sha256=digest,
+        source_trust=source_trust,
         table_number=int(applies["bls_table_number"]),
         weights_year=int(applies["weights_year"]),
         grouping=applies["grouping"],
@@ -910,11 +1055,233 @@ def validate_candidate_documents(
                 f"{label}: {value!r} is not an RFC 3339 UTC date-time "
                 "(YYYY-MM-DDTHH:MM:SSZ)"
             )
+    # Cross-document checks assume both documents are shaped correctly; running
+    # them on a document that failed its schema would raise on a missing field
+    # instead of reporting the schema problem that explains it.
+    if not problems:
+        problems.extend(_cross_document_problems(weights_doc, ledger_doc))
     if problems:
         raise CandidateError(
-            "new candidate documents failed schema validation:\n  "
+            "new candidate documents failed validation:\n  "
             + "\n  ".join(problems)
         )
+
+
+def _cross_document_problems(weights_doc: Dict, ledger_doc: Dict) -> List[str]:
+    """Check the pair against each other and recompute the arithmetic.
+
+    Schema validation proves each document is shaped correctly; it cannot see
+    that one belongs to a different candidate than the other, that a weight was
+    edited, or that a reconciliation total no longer follows from the source
+    cells. Everything here is recomputed from the documents themselves, so it
+    holds for a pair read back from disk as well as for one just built. A
+    correct per-group sum is never accepted as evidence: a swap between two
+    categories leaves every sum intact.
+    """
+    problems: List[str] = []
+    wmeta = weights_doc.get("metadata")
+    wmeta = wmeta if isinstance(wmeta, dict) else {}
+
+    # --- the two documents must be the same build of the same candidate ----
+    for label, weights_value, ledger_value in (
+        ("candidate_id", wmeta.get("candidate_id"), ledger_doc.get("candidate_id")),
+        ("mapping_id", wmeta.get("mapping_id"), ledger_doc.get("mapping_id")),
+        ("numeric_digest", wmeta.get("numeric_digest"), ledger_doc.get("numeric_digest")),
+        ("build_run_id", wmeta.get("build_run_id"), ledger_doc.get("build_run_id")),
+        ("rules_sha256", wmeta.get("rules_sha256"), ledger_doc.get("rules_sha256")),
+    ):
+        if weights_value != ledger_value:
+            problems.append(
+                f"the weights document and its ledger disagree on {label}: "
+                f"{weights_value!r} vs {ledger_value!r}. These are two documents "
+                "from different builds and must not be persisted as a pair."
+            )
+    source = ledger_doc.get("source")
+    source = source if isinstance(source, dict) else {}
+    for label, weights_value, ledger_value in (
+        ("weights_year", weights_doc.get("weights_year"), source.get("weights_year")),
+        ("grouping", weights_doc.get("grouping"), source.get("grouping")),
+        ("source_checksum", wmeta.get("source_checksum"), source.get("workbook_sha256")),
+        ("source_file", wmeta.get("source_file"), source.get("workbook_path")),
+        ("source_trust", wmeta.get("source_trust"), source.get("source_trust")),
+        ("source_sheet_name", wmeta.get("source_sheet_name"), source.get("sheet_name")),
+        ("bls_table_number", wmeta.get("bls_table_number"), source.get("bls_table_number")),
+    ):
+        if weights_value != ledger_value:
+            problems.append(
+                f"the weights document and its ledger disagree on {label}: "
+                f"{weights_value!r} vs {ledger_value!r}"
+            )
+    if wmeta.get("authorized_for_publication") is not False:
+        problems.append(
+            "a candidate weights document must declare "
+            f"authorized_for_publication false, found "
+            f"{wmeta.get('authorized_for_publication')!r}"
+        )
+    if problems:
+        # Beyond this point the two documents are assumed to describe one build.
+        return problems
+
+    # --- the declared numerical identity must follow from the rows ---------
+    rows = weights_doc.get("rows") or []
+    try:
+        recomputed = numeric_digest(rows)
+    except (CandidateError, ValueError, TypeError, KeyError) as exc:
+        return [f"the weights rows cannot be hashed: {exc}"]
+    if recomputed != wmeta.get("numeric_digest"):
+        problems.append(
+            f"the declared numeric_digest {wmeta.get('numeric_digest')!r} is not "
+            f"the digest of these rows ({recomputed}). A weight has been changed "
+            "or the digest was copied from another build."
+        )
+
+    # --- the key set must be complete and exact ----------------------------
+    ledger_weights = ledger_doc.get("weights") or {}
+    group_ids = sorted(ledger_weights)
+    category_ids = sorted({cid for g in ledger_weights.values() for cid in g})
+    expected_keys = {(g, c) for g in group_ids for c in category_ids}
+    row_keys = [(str(r.get("group_id")), str(r.get("category_id"))) for r in rows]
+    if len(row_keys) != len(set(row_keys)):
+        problems.append("the weights rows contain duplicate group/category keys")
+    missing = sorted(expected_keys - set(row_keys))
+    extra = sorted(set(row_keys) - expected_keys)
+    if missing or extra:
+        problems.append(
+            f"the weights rows are not exactly the "
+            f"{len(group_ids)}x{len(category_ids)} expected keys: "
+            f"missing {missing}, unexpected {extra}"
+        )
+    for name, mapping in (("amounts_percentage_points",
+                           ledger_doc.get("amounts_percentage_points") or {}),
+                          ("weights", ledger_weights)):
+        for gid in group_ids:
+            observed = sorted((mapping.get(gid) or {}))
+            if observed != category_ids:
+                problems.append(
+                    f"ledger {name}[{gid}] covers {observed}, not the expected "
+                    f"{category_ids}"
+                )
+
+    # --- every source cell must have a disposition -------------------------
+    items = ledger_doc.get("items") or []
+    for item in items:
+        if not item.get("disposition"):
+            problems.append(
+                f"ledger item {item.get('ce_item_label')!r} has no disposition; "
+                "every source cell must state how it was used"
+            )
+    labels = [item.get("ce_item_label") for item in items]
+    if len(labels) != len(set(labels)):
+        problems.append("the ledger lists the same source item more than once")
+
+    if problems:
+        return problems
+
+    # --- recompute the arithmetic, per group, from the ledger's own cells --
+    shares = {item["ce_item_label"]: item.get("shares", {}) for item in items}
+    weight_tolerance = Decimal("1e-12")
+    for gid in group_ids:
+        try:
+            amounts = {cid: Decimal(str(v)) for cid, v
+                       in ledger_doc["amounts_percentage_points"][gid].items()}
+            parts = {k: Decimal(str(v)) for k, v
+                     in ledger_doc["reconciliation"][gid].items()}
+            denominator = Decimal(
+                str(ledger_doc["denominators_percentage_points"][gid]))
+        except (KeyError, TypeError, ArithmeticError, ValueError) as exc:
+            problems.append(f"{gid}: the ledger's arithmetic is unreadable ({exc})")
+            continue
+
+        total_mapped = sum(amounts.values())
+        if total_mapped != parts["I_included_total"]:
+            problems.append(
+                f"{gid}: the mapped amounts sum to {total_mapped}, but the ledger "
+                f"reports I_included_total={parts['I_included_total']}"
+            )
+        if denominator != parts["I_included_total"]:
+            problems.append(
+                f"{gid}: the normalization denominator is {denominator}, but "
+                f"I_included_total is {parts['I_included_total']}"
+            )
+        budget = (parts["I_included_total"] + parts["X_explicit_exclusions"]
+                  + parts["unmapped_spending"])
+        if budget != parts["T_parent_total"]:
+            problems.append(
+                f"{gid}: included {parts['I_included_total']} + excluded "
+                f"{parts['X_explicit_exclusions']} + unmapped "
+                f"{parts['unmapped_spending']} = {budget}, which is not the "
+                f"reported parent total T={parts['T_parent_total']}"
+            )
+        residual = parts["T_parent_total"] - Decimal("100")
+        if residual != parts["rounding_residual_T_minus_100"]:
+            problems.append(
+                f"{gid}: T-100 is {residual}, but the ledger reports a residual "
+                f"of {parts['rounding_residual_T_minus_100']}"
+            )
+
+        # Each source parent must be accounted for exactly once.
+        observed_T = sum(
+            Decimal(str(item["shares"][gid])) for item in items
+            if item.get("disposition") in CELedger.TOP_LEVEL_DISPOSITIONS
+            and gid in (item.get("shares") or {})
+        )
+        if observed_T != parts["T_parent_total"]:
+            problems.append(
+                f"{gid}: the ledger's own top-level source cells sum to "
+                f"{observed_T}, not the reported T={parts['T_parent_total']}"
+            )
+
+        # The transfer: the reported amount must be the telephone cell itself,
+        # bounded by its parent, not merely a number that keeps a sum intact.
+        transferred = parts.get("telephone_transferred")
+        nested = [item for item in items
+                  if item.get("disposition") == "nested_required"]
+        for item in nested:
+            cell = Decimal(str(item["shares"][gid]))
+            if transferred is not None and cell != transferred:
+                problems.append(
+                    f"{gid}: the ledger reports telephone_transferred="
+                    f"{transferred}, but the source cell for "
+                    f"{item['ce_item_label']!r} is {cell}"
+                )
+            parent = item.get("parent_label")
+            if parent in shares and gid in shares[parent]:
+                parent_share = Decimal(str(shares[parent][gid]))
+                if not (Decimal(0) < cell < parent_share):
+                    problems.append(
+                        f"{gid}: {item['ce_item_label']!r} is {cell}, which is not "
+                        f"inside its parent {parent!r} at {parent_share}"
+                    )
+
+        # Normalization, per key, not merely per group total.
+        if denominator <= 0:
+            problems.append(f"{gid}: the denominator {denominator} is not positive")
+            continue
+        total_weight = Decimal(0)
+        for cid in category_ids:
+            declared = Decimal(str(ledger_weights[gid][cid]))
+            expected = amounts[cid] / denominator
+            if abs(declared - expected) > weight_tolerance:
+                problems.append(
+                    f"{gid}/{cid}: the weight {declared} is not {amounts[cid]}/"
+                    f"{denominator} = {expected}"
+                )
+            total_weight += declared
+        if abs(total_weight - Decimal(1)) > weight_tolerance:
+            problems.append(f"{gid}: the ledger weights sum to {total_weight}, not 1")
+
+    # The weights document's rows must be the ledger's weights, key by key.
+    row_weight = {(str(r.get("group_id")), str(r.get("category_id"))): r.get("weight")
+                  for r in rows}
+    for gid in group_ids:
+        for cid in category_ids:
+            if row_weight.get((gid, cid)) != ledger_weights[gid][cid]:
+                problems.append(
+                    f"{gid}/{cid}: the weights document says "
+                    f"{row_weight.get((gid, cid))!r} and the ledger says "
+                    f"{ledger_weights[gid][cid]!r}"
+                )
+    return problems
 
 
 def _is_rfc3339_utc(value) -> bool:
@@ -955,6 +1322,7 @@ def build_weights_document(
     calculation_revision: str,
     builder_revision: str,
     candidates_artifact_version: str,
+    rules_sha256: str,
     git_sha: Optional[str] = None,
     created_at: Optional[str] = None,
 ) -> Dict:
@@ -988,6 +1356,8 @@ def build_weights_document(
             "builder_revision": builder_revision,
             "numeric_digest_algorithm": "sha256/group|category|float.hex",
             "numeric_digest": candidate.numeric_digest(),
+            "rules_sha256": rules_sha256,
+            "source_trust": ledger.source_trust,
             "authorized_for_publication": False,
         },
     }
@@ -997,6 +1367,7 @@ def build_ledger_document(
     candidate: CandidateWeights,
     *,
     build_run_id: str,
+    rules_sha256: str,
     created_at: Optional[str] = None,
 ) -> Dict:
     """The per-quintile audit ledger bound to this candidate."""
@@ -1005,6 +1376,7 @@ def build_ledger_document(
     doc["candidate_id"] = candidate.candidate_id
     doc["mapping_id"] = candidate.mapping_id
     doc["numeric_digest"] = candidate.numeric_digest()
+    doc["rules_sha256"] = rules_sha256
     doc["build_run_id"] = build_run_id
     doc["created_at"] = created_at or datetime.now(timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
@@ -1035,29 +1407,44 @@ def write_candidate_outputs(
     calculation_revision: str,
     builder_revision: str,
     candidates_artifact_version: str,
+    rules_sha256: str,
     git_sha: Optional[str] = None,
     created_at: Optional[str] = None,
 ) -> Dict[str, Path]:
-    """Persist a candidate to an explicit, empty, non-protected directory.
+    """Persist a candidate as a complete pair, to a destination that is new.
 
-    Refuses an existing destination file, any path resolving into a protected
-    subtree (including through a symlink), and leaves nothing behind if any
-    part of the write fails.
+    The destination directory must not already exist: a candidate export is a
+    fresh, distinct artifact, and writing into a directory that holds anything
+    else risks both clobbering files this operation does not own and leaving a
+    reader unable to tell which files belong to which build.
+
+    Both documents are written into a private staging directory on the same
+    filesystem, re-read from those bytes, and validated as a serialized pair.
+    Only then is the staging directory moved into place, in one rename. A
+    failure at any point — including a short write — leaves no destination and
+    touches nothing outside the staging directory.
     """
     output_dir = Path(output_dir)
     _reject_protected(output_dir, repo_root)
+    _reject_protected(output_dir.parent, repo_root)
 
-    suffix = f"weights_by_group_{candidate.ledger.weights_year}_candidate_{candidate.candidate_id}"
-    targets = {
-        "weights": output_dir / f"{suffix}.json",
-        "ledger": output_dir / f"{suffix}.ledger.json",
-    }
-    for kind, target in targets.items():
-        _reject_protected(target.parent, repo_root)
-        if target.exists() or target.is_symlink():
-            raise CandidateError(
-                f"refusing to overwrite an existing {kind} destination: {target}"
-            )
+    if output_dir.is_symlink() or output_dir.exists():
+        what = (
+            "a symlink" if output_dir.is_symlink()
+            else "a directory" if output_dir.is_dir() else "a file"
+        )
+        raise CandidateError(
+            f"refusing to write into an existing destination: {output_dir} is "
+            f"already {what}. Each candidate export needs its own new "
+            "directory, so that nothing it does not own can be overwritten and "
+            "every file present belongs to this build."
+        )
+
+    suffix = (
+        f"weights_by_group_{candidate.ledger.weights_year}"
+        f"_candidate_{candidate.candidate_id}"
+    )
+    names = {"weights": f"{suffix}.json", "ledger": f"{suffix}.ledger.json"}
 
     weights_doc = build_weights_document(
         candidate,
@@ -1067,28 +1454,65 @@ def write_candidate_outputs(
         calculation_revision=calculation_revision,
         builder_revision=builder_revision,
         candidates_artifact_version=candidates_artifact_version,
+        rules_sha256=rules_sha256,
         git_sha=git_sha,
         created_at=created_at,
     )
     ledger_doc = build_ledger_document(
-        candidate, build_run_id=build_run_id, created_at=created_at
+        candidate, build_run_id=build_run_id, rules_sha256=rules_sha256,
+        created_at=created_at,
     )
 
-    # Validate before anything is written, so a document that would not pass
-    # its contract never reaches disk. The historical files predate these
+    # Validate before anything is written, so a document that would not pass its
+    # contract never reaches disk at all. The historical files predate these
     # requirements and are preserved as they are; new documents are strict.
     validate_candidate_documents(weights_doc, ledger_doc, repo_root=repo_root)
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    written: List[Path] = []
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(
+        prefix=f".{output_dir.name}.staging-", dir=str(output_dir.parent)
+    ))
     try:
         for kind, doc in (("weights", weights_doc), ("ledger", ledger_doc)):
-            target = targets[kind]
-            target.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
-            written.append(target)
-    except Exception:
-        for target in written:
-            target.unlink(missing_ok=True)
+            target = staging / names[kind]
+            payload = json.dumps(doc, indent=2, sort_keys=True) + "\n"
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            written = target.read_text(encoding="utf-8")
+            if written != payload:
+                raise CandidateError(
+                    f"the {kind} document was not written completely: "
+                    f"{len(written)} of {len(payload)} characters reached "
+                    f"{target.name}"
+                )
+
+        # Validate what was actually serialized, not only what was in memory.
+        # A truncated or re-encoded file that still parses would pass the
+        # in-memory check above and fail here.
+        serialized = {
+            kind: json.loads((staging / names[kind]).read_text(encoding="utf-8"))
+            for kind in names
+        }
+        validate_candidate_documents(
+            serialized["weights"], serialized["ledger"], repo_root=repo_root
+        )
+        for kind in names:
+            if serialized[kind] != {"weights": weights_doc, "ledger": ledger_doc}[kind]:
+                raise CandidateError(
+                    f"the serialized {kind} document does not round-trip to the "
+                    "document that was validated"
+                )
+
+        if output_dir.is_symlink() or output_dir.exists():
+            raise CandidateError(
+                f"refusing to finalize: {output_dir} appeared while this export "
+                "was being staged"
+            )
+        os.replace(staging, output_dir)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
         raise
 
-    return targets
+    return {kind: output_dir / names[kind] for kind in names}

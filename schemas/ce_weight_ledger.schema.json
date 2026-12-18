@@ -6,54 +6,108 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "ledger_version",
-    "source",
+    "amounts_percentage_points",
+    "build_run_id",
+    "candidate_id",
+    "created_at",
+    "denominators_percentage_points",
     "groups",
     "items",
-    "candidate_id",
+    "ledger_version",
     "mapping_id",
     "numeric_digest",
-    "build_run_id",
-    "created_at",
-    "amounts_percentage_points",
-    "denominators_percentage_points",
     "reconciliation",
+    "rules_sha256",
+    "source",
     "weights"
   ],
   "properties": {
-    "ledger_version": { "type": "string" },
-    "candidate_id": { "type": "string", "minLength": 1 },
-    "mapping_id": { "type": "string", "minLength": 1 },
-    "numeric_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "build_run_id": { "type": "string", "minLength": 1 },
-    "created_at": { "type": "string", "format": "date-time" },
+    "ledger_version": {
+      "type": "string"
+    },
+    "candidate_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mapping_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "numeric_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "build_run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "sheet_name",
-        "workbook_path",
-        "workbook_sha256",
         "bls_table_number",
-        "weights_year",
+        "expenditure_block",
         "grouping",
-        "expenditure_block"
+        "sheet_name",
+        "source_trust",
+        "weights_year",
+        "workbook_path",
+        "workbook_sha256"
       ],
       "properties": {
-        "sheet_name": { "type": "string", "minLength": 1 },
-        "workbook_path": { "type": "string" },
-        "workbook_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "bls_table_number": { "type": "integer" },
-        "weights_year": { "type": "integer" },
-        "grouping": { "type": "string", "enum": ["quintile", "decile"] },
+        "sheet_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workbook_path": {
+          "type": "string"
+        },
+        "workbook_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bls_table_number": {
+          "type": "integer"
+        },
+        "weights_year": {
+          "type": "integer"
+        },
+        "grouping": {
+          "type": "string",
+          "enum": [
+            "quintile",
+            "decile"
+          ]
+        },
         "expenditure_block": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["first_row", "last_row"],
+          "required": [
+            "first_row",
+            "last_row"
+          ],
           "properties": {
-            "first_row": { "type": "integer", "minimum": 1 },
-            "last_row": { "type": "integer", "minimum": 1 }
+            "first_row": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "last_row": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
+        },
+        "source_trust": {
+          "type": "string",
+          "enum": [
+            "pinned",
+            "test-only-unverified"
+          ],
+          "description": "'pinned' means the workbook bytes hashed to the reviewed source. 'test-only-unverified' marks a build parsed from a generated or modified workbook; it is not a candidate export."
         }
       }
     },
@@ -63,12 +117,29 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["group_id", "column_index", "column", "header"],
+        "required": [
+          "group_id",
+          "column_index",
+          "column",
+          "header"
+        ],
         "properties": {
-          "group_id": { "type": "string", "minLength": 1 },
-          "column_index": { "type": "integer", "minimum": 1 },
-          "column": { "type": "string", "pattern": "^[A-Z]+$" },
-          "header": { "type": "string", "minLength": 1 }
+          "group_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "column_index": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "column": {
+            "type": "string",
+            "pattern": "^[A-Z]+$"
+          },
+          "header": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -89,11 +160,26 @@
           "shares"
         ],
         "properties": {
-          "ce_item_label": { "type": "string", "minLength": 1 },
-          "indent": { "type": "integer", "minimum": 0 },
-          "label_row": { "type": "integer", "minimum": 1 },
-          "mean_row": { "type": "integer", "minimum": 1 },
-          "share_row": { "type": "integer", "minimum": 1 },
+          "ce_item_label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "indent": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label_row": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mean_row": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "share_row": {
+            "type": "integer",
+            "minimum": 1
+          },
           "disposition": {
             "type": "string",
             "enum": [
@@ -103,7 +189,12 @@
               "nested_required"
             ]
           },
-          "parent_label": { "type": ["string", "null"] },
+          "parent_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "shares": {
             "type": "object",
             "minProperties": 1,
@@ -152,13 +243,34 @@
           "rounding_residual_T_minus_100"
         ],
         "properties": {
-          "T_parent_total": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-          "X_explicit_exclusions": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-          "B_alcoholic_beverages": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-          "unmapped_spending": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-          "telephone_transferred": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-          "I_included_total": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-          "rounding_residual_T_minus_100": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" }
+          "T_parent_total": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          },
+          "X_explicit_exclusions": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          },
+          "B_alcoholic_beverages": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          },
+          "unmapped_spending": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          },
+          "telephone_transferred": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          },
+          "I_included_total": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          },
+          "rounding_residual_T_minus_100": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+          }
         }
       }
     },
@@ -168,8 +280,17 @@
       "additionalProperties": {
         "type": "object",
         "minProperties": 1,
-        "additionalProperties": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+        "additionalProperties": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        }
       }
+    },
+    "rules_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Canonical sha256 of the reviewed shared rules this candidate was built from, excluding the reviewed_variants pin itself."
     }
   }
 }

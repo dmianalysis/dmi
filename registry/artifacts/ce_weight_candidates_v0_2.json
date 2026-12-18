@@ -1,20 +1,25 @@
 {
-  "artifact_version": "0.2.0",
+  "artifact_version": "0.3.0",
   "last_updated": "2026-12-18",
   "title": "CE expenditure weight candidates (C and A) for CPI major groups",
   "purpose": "Defines the one reviewed set of common extraction and accounting rules for building CPI major-group expenditure weights from a BLS Consumer Expenditure published table, and the two candidate variants that differ only in the Food and beverages numerator.",
   "status": "proposed_for_review",
   "authority": "Neither candidate is authorized for publication. Existing release paths continue to resolve only the approved legacy artifacts pinned in registry/policies/approved_weight_identities_v0_1.json.",
   "source_dataset_id": "BLS_CE_TABLES",
-  "target_cpi_series_set_name": "CPI-U National — Major groups (index levels)",
+  "target_cpi_series_set_name": "CPI-U National \u2014 Major groups (index levels)",
   "applies_to": {
     "bls_table_number": 1101,
     "table_title_prefix": "Table 1101. Quintiles of income before taxes",
+    "table_title": "Table 1101. Quintiles of income before taxes: Annual expenditure means, shares, standard errors, and relative standard errors, Consumer Expenditure Surveys, 2023",
     "weights_year": 2023,
     "grouping": "quintile",
     "income_definition": "income before taxes (BLS CE definition in published tables)",
     "source_url": "https://www.bls.gov/cex/tables/calendar-year/mean-item-share-average-standard-error/cu-income-quintiles-before-taxes-2023.xlsx",
     "workbook_sha256": "ae0b61ad8e61b3b39466dad03d4e62fb39c13b155d9743a9adc1e15a5e791647",
+    "source_trust": {
+      "pinned": "A candidate export must be parsed from bytes hashing to workbook_sha256. The hash is enforced by default, not on request.",
+      "test-only-unverified": "Reserved for the offline tests, which generate and deliberately corrupt workbooks to exercise the real parser. Such a build is stamped test-only-unverified in both documents and is not a candidate export."
+    },
     "notes": "These rules are derived from the structure of this table family. Any other table number, year or grouping must be rejected rather than routed through this calculation."
   },
   "common_rules": {
@@ -75,20 +80,62 @@
       "arithmetic": "All accounting is done in decimal at the source precision. Values are converted with Decimal(str(cell_value))."
     },
     "required_top_level_items": [
-      {"ce_item_label": "Food", "disposition": "mapped"},
-      {"ce_item_label": "Alcoholic beverages", "disposition": "variant_dependent"},
-      {"ce_item_label": "Housing", "disposition": "mapped"},
-      {"ce_item_label": "Apparel and services", "disposition": "mapped"},
-      {"ce_item_label": "Transportation", "disposition": "mapped"},
-      {"ce_item_label": "Healthcare", "disposition": "mapped"},
-      {"ce_item_label": "Entertainment", "disposition": "mapped"},
-      {"ce_item_label": "Personal care products and services", "disposition": "mapped"},
-      {"ce_item_label": "Reading", "disposition": "mapped"},
-      {"ce_item_label": "Education", "disposition": "mapped"},
-      {"ce_item_label": "Tobacco products and smoking supplies", "disposition": "mapped"},
-      {"ce_item_label": "Miscellaneous", "disposition": "mapped"},
-      {"ce_item_label": "Cash contributions", "disposition": "excluded_out_of_scope"},
-      {"ce_item_label": "Personal insurance and pensions", "disposition": "excluded_out_of_scope"}
+      {
+        "ce_item_label": "Food",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Alcoholic beverages",
+        "disposition": "variant_dependent"
+      },
+      {
+        "ce_item_label": "Housing",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Apparel and services",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Transportation",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Healthcare",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Entertainment",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Personal care products and services",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Reading",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Education",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Tobacco products and smoking supplies",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Miscellaneous",
+        "disposition": "mapped"
+      },
+      {
+        "ce_item_label": "Cash contributions",
+        "disposition": "excluded_out_of_scope"
+      },
+      {
+        "ce_item_label": "Personal insurance and pensions",
+        "disposition": "excluded_out_of_scope"
+      }
     ],
     "required_nested_items": [
       {
@@ -103,8 +150,16 @@
       "notes": "Bidirectional substring matching is what let 'Food' also claim 'Food at home', 'Food away from home' and 'Fish and seafood'. It is not permitted."
     },
     "transfer": {
-      "debit": {"from": "Housing", "ce_item_label": "Telephone services", "times": 1},
-      "credit": {"to": "CPI_EDU_COMM", "ce_item_label": "Telephone services", "times": 1},
+      "debit": {
+        "from": "Housing",
+        "ce_item_label": "Telephone services",
+        "times": 1
+      },
+      "credit": {
+        "to": "CPI_EDU_COMM",
+        "ce_item_label": "Telephone services",
+        "times": 1
+      },
       "checks": [
         "Telephone services must be a descendant of Housing in the worksheet hierarchy",
         "0 < telephone share < housing share for every group",
@@ -114,14 +169,69 @@
       ]
     },
     "recipe": [
-      {"category_id": "CPI_FOOD_BEVERAGES", "label": "Food and beverages", "add_ce_items": ["Food"]},
-      {"category_id": "CPI_HOUSING", "label": "Housing (ex telephone services)", "add_ce_items": ["Housing"], "subtract_ce_items": ["Telephone services"]},
-      {"category_id": "CPI_APPAREL", "label": "Apparel", "add_ce_items": ["Apparel and services"]},
-      {"category_id": "CPI_TRANSPORTATION", "label": "Transportation", "add_ce_items": ["Transportation"]},
-      {"category_id": "CPI_MEDICAL_CARE", "label": "Medical care", "add_ce_items": ["Healthcare"]},
-      {"category_id": "CPI_RECREATION", "label": "Recreation", "add_ce_items": ["Entertainment", "Reading"]},
-      {"category_id": "CPI_EDU_COMM", "label": "Education and communication", "add_ce_items": ["Education", "Telephone services"]},
-      {"category_id": "CPI_OTHER", "label": "Other goods and services", "add_ce_items": ["Personal care products and services", "Tobacco products and smoking supplies", "Miscellaneous"]}
+      {
+        "category_id": "CPI_FOOD_BEVERAGES",
+        "label": "Food and beverages",
+        "add_ce_items": [
+          "Food"
+        ]
+      },
+      {
+        "category_id": "CPI_HOUSING",
+        "label": "Housing (ex telephone services)",
+        "add_ce_items": [
+          "Housing"
+        ],
+        "subtract_ce_items": [
+          "Telephone services"
+        ]
+      },
+      {
+        "category_id": "CPI_APPAREL",
+        "label": "Apparel",
+        "add_ce_items": [
+          "Apparel and services"
+        ]
+      },
+      {
+        "category_id": "CPI_TRANSPORTATION",
+        "label": "Transportation",
+        "add_ce_items": [
+          "Transportation"
+        ]
+      },
+      {
+        "category_id": "CPI_MEDICAL_CARE",
+        "label": "Medical care",
+        "add_ce_items": [
+          "Healthcare"
+        ]
+      },
+      {
+        "category_id": "CPI_RECREATION",
+        "label": "Recreation",
+        "add_ce_items": [
+          "Entertainment",
+          "Reading"
+        ]
+      },
+      {
+        "category_id": "CPI_EDU_COMM",
+        "label": "Education and communication",
+        "add_ce_items": [
+          "Education",
+          "Telephone services"
+        ]
+      },
+      {
+        "category_id": "CPI_OTHER",
+        "label": "Other goods and services",
+        "add_ce_items": [
+          "Personal care products and services",
+          "Tobacco products and smoking supplies",
+          "Miscellaneous"
+        ]
+      }
     ],
     "reconciliation": {
       "symbols": {
@@ -131,9 +241,31 @@
         "I": "independently summed total of the eight mapped category amounts for the variant"
       },
       "identities": [
-        {"id": "C_BUDGET", "expression": "I_C + X + B == T", "tolerance": "exact at source precision", "variants": ["C"]},
-        {"id": "A_BUDGET", "expression": "I_A + X == T", "tolerance": "exact at source precision", "variants": ["A"]},
-        {"id": "A_MINUS_C", "expression": "I_A - I_C == B", "tolerance": "exact at source precision", "variants": ["C", "A"]}
+        {
+          "id": "C_BUDGET",
+          "expression": "I_C + X + B == T",
+          "tolerance": "exact at source precision",
+          "variants": [
+            "C"
+          ]
+        },
+        {
+          "id": "A_BUDGET",
+          "expression": "I_A + X == T",
+          "tolerance": "exact at source precision",
+          "variants": [
+            "A"
+          ]
+        },
+        {
+          "id": "A_MINUS_C",
+          "expression": "I_A - I_C == B",
+          "tolerance": "exact at source precision",
+          "variants": [
+            "C",
+            "A"
+          ]
+        }
       ],
       "rounding_residual": {
         "expression": "T - 100",
@@ -157,7 +289,29 @@
       "algorithm": "sha256",
       "encoding": "For each row, the line '<group_id>|<category_id>|<float.hex()>'. Rows are sorted by (group_id, category_id). Lines are joined with '\\n' and a trailing '\\n' is appended. The payload is encoded UTF-8.",
       "notes": "float.hex() is an exact, platform-independent rendering of the IEEE-754 double, so the digest is a numerical identity and not a formatting artifact. Duplicate (group_id, category_id) keys are rejected before hashing. Run metadata such as build_run_id and created_at is deliberately outside the digest so two clean builds agree."
-    }
+    },
+    "reviewed_variants": {
+      "C": {
+        "mapping_id": "ce_table_to_cpi_major_groups_corrected_v0_2",
+        "food_numerator_add_ce_items": [
+          "Food"
+        ],
+        "rules_sha256": "c92fddef52c0443e61178c80745c9ede335a46a7abe408f9f9c3ca45b61d7751",
+        "artifact_version": "0.3.0",
+        "note": "The technical correction. Its food numerator is the shared recipe's unchanged."
+      },
+      "A": {
+        "mapping_id": "ce_table_to_cpi_major_groups_alcohol_inclusive_v0_2",
+        "food_numerator_add_ce_items": [
+          "Food",
+          "Alcoholic beverages"
+        ],
+        "rules_sha256": "c92fddef52c0443e61178c80745c9ede335a46a7abe408f9f9c3ca45b61d7751",
+        "artifact_version": "0.3.0",
+        "note": "The separately proposed methodology revision. The only difference from C is the added Alcoholic beverages amount."
+      }
+    },
+    "reviewed_variants_note": "The authority for what each candidate label means. build_candidate_weights resolves a label here, not in 'variants', and refuses to build when the two disagree on the mapping identifier, the food numerator, the shared rules digest or the artifact version. rules_sha256 is the canonical sha256 of common_rules with reviewed_variants and reviewed_variants_note excluded, so changing any recipe, transfer or reconciliation rule invalidates every candidate label until the change is reviewed."
   },
   "variants": [
     {
@@ -166,7 +320,9 @@
       "name": "Corrected mapping",
       "purpose": "Repair duplicate counting and transfer Telephone services under the existing written recipe.",
       "food_numerator": {
-        "add_ce_items": ["Food"],
+        "add_ce_items": [
+          "Food"
+        ],
         "alcohol_disposition": "unmapped_intentionally",
         "notes": "Alcoholic beverages is top-level spending that this variant does not map into any CPI category. It is reported as B, separately from the explicit out-of-scope exclusions X."
       },
@@ -178,7 +334,10 @@
       "name": "Alcohol-inclusive",
       "purpose": "Add the CE Alcoholic beverages amount once to the corrected Food and beverages numerator and renormalize.",
       "food_numerator": {
-        "add_ce_items": ["Food", "Alcoholic beverages"],
+        "add_ce_items": [
+          "Food",
+          "Alcoholic beverages"
+        ],
         "alcohol_disposition": "mapped_to_CPI_FOOD_BEVERAGES",
         "notes": "This is the only difference from candidate C. Every other category amount is identical before normalization, so each non-food weight equals its C value times I_C / I_A."
       },

@@ -35,12 +35,15 @@ import json
 import time
 import tempfile
 import unittest
+from unittest.mock import patch
 from decimal import Decimal, getcontext
 from pathlib import Path
 
 from dmi_pipeline.agents.ce_weights_builder import (
     CETableError,
     CandidateError,
+    SOURCE_TRUST_PINNED,
+    SOURCE_TRUST_TEST_ONLY,
     UnsupportedCETable,
     build_candidate_weights,
     build_ledger_document,
@@ -49,6 +52,7 @@ from dmi_pipeline.agents.ce_weights_builder import (
     extract_ce_ledger,
     load_candidates_artifact,
     numeric_digest,
+    rules_fingerprint,
     validate_candidate_documents,
     write_candidate_outputs,
 )
@@ -83,10 +87,50 @@ class _Tmp:
         return False
 
 
-def build(path: Path, candidate_id: str = "C", *, artifact=None):
+def build(path: Path, candidate_id: str = "C", *, artifact=None, **kwargs):
+    """Parse a generated workbook through the real parser.
+
+    Generated workbooks are test-only inputs by construction: they do not hash
+    to the reviewed source, and a build from one is stamped
+    ``source_trust='test-only-unverified'`` so it can never be presented as the
+    candidate export. The export claim itself is covered separately by
+    :class:`TestTheRealSourceIsPinned`.
+    """
     art = artifact or candidates()
-    ledger = extract_ce_ledger(path, "quintile", weights_year=2023, candidates=art)
+    kwargs.setdefault("source_trust", SOURCE_TRUST_TEST_ONLY)
+    ledger = extract_ce_ledger(path, "quintile", weights_year=2023,
+                               candidates=art, **kwargs)
     return ledger, build_candidate_weights(ledger, candidate_id, candidates=art)
+
+
+#: Every candidate in this module is built from a generated workbook, so the
+#: shared rules digest is the one the committed artifact declares.
+RULES_SHA256 = rules_fingerprint(candidates()["common_rules"])
+
+
+def repin(artifact: dict) -> dict:
+    """Re-pin a deliberately altered ruleset so it describes itself truthfully.
+
+    ``build_candidate_weights`` refuses any artifact whose candidate labels do
+    not agree with ``common_rules.reviewed_variants``. A test that reduces the
+    recipe is writing a different, self-consistent ruleset on purpose, so the
+    pin is recomputed for it here. Tests that mean to break the binding mutate
+    the artifact *after* this, and :class:`TestCandidateBinding` checks that an
+    unre-pinned change is refused.
+    """
+    rules = artifact["common_rules"]
+    sha = rules_fingerprint(rules)
+    rules["reviewed_variants"] = {
+        variant["candidate_id"]: {
+            "mapping_id": variant["mapping_id"],
+            "food_numerator_add_ce_items":
+                list(variant["food_numerator"]["add_ce_items"]),
+            "rules_sha256": sha,
+            "artifact_version": str(artifact.get("artifact_version")),
+        }
+        for variant in artifact["variants"]
+    }
+    return artifact
 
 
 def valid_build(tmp: Path, candidate_id: str = "C", **kwargs):
@@ -376,6 +420,7 @@ class TestTelephoneTransfer(unittest.TestCase):
         for rule in artifact["common_rules"]["recipe"]:
             if rule["category_id"] == "CPI_HOUSING":
                 rule.pop("subtract_ce_items")
+        repin(artifact)
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(CandidateError) as caught:
@@ -387,6 +432,7 @@ class TestTelephoneTransfer(unittest.TestCase):
         for rule in artifact["common_rules"]["recipe"]:
             if rule["category_id"] == "CPI_EDU_COMM":
                 rule["add_ce_items"].append("Telephone services")
+        repin(artifact)
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(CandidateError) as caught:
@@ -398,6 +444,7 @@ class TestTelephoneTransfer(unittest.TestCase):
         for rule in artifact["common_rules"]["recipe"]:
             if rule["category_id"] == "CPI_OTHER":
                 rule["add_ce_items"].append("Telephone services")
+        repin(artifact)
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(CandidateError) as caught:
@@ -432,7 +479,7 @@ class TestArithmeticUnits(unittest.TestCase):
         for variant in artifact["variants"]:
             if variant["candidate_id"] == "C":
                 variant["food_numerator"]["add_ce_items"] = list(food_add)
-        return artifact
+        return repin(artifact)
 
     def _write(self, tmp, rows, name="unit.xlsx"):
         body = [Row("Average annual expenditures", 0), blank()]
@@ -582,6 +629,7 @@ class TestShippedRulesetDeclaresTheTransfer(unittest.TestCase):
     def test_a_transfer_that_claims_to_move_twice_is_refused(self):
         artifact = copy.deepcopy(candidates())
         artifact["common_rules"]["transfer"]["credit"]["times"] = 2
+        repin(artifact)
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(CandidateError) as caught:
@@ -600,7 +648,8 @@ class _Rejects(unittest.TestCase):
             path = write_workbook(tmp / "bad.xlsx", body, **write_kwargs)
             with self.assertRaises(exc) as caught:
                 extract_ce_ledger(path, "quintile", weights_year=2023,
-                                  candidates=candidates())
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
         message = str(caught.exception)
         self.assertIn(substring, message)
         return message
@@ -760,14 +809,16 @@ class TestUnsupportedTables(unittest.TestCase):
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(UnsupportedCETable):
                 extract_ce_ledger(path, "decile", weights_year=2023,
-                                  candidates=candidates())
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
 
     def test_another_vintage_is_refused(self):
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(UnsupportedCETable) as caught:
                 extract_ce_ledger(path, "quintile", weights_year=2024,
-                                  candidates=candidates())
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
         self.assertIn("separate human review", str(caught.exception))
 
     def test_another_table_title_is_refused(self):
@@ -778,14 +829,16 @@ class TestUnsupportedTables(unittest.TestCase):
             )
             with self.assertRaises(UnsupportedCETable):
                 extract_ce_ledger(path, "quintile", weights_year=2023,
-                                  candidates=candidates())
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
 
     def test_the_first_sheet_is_the_one_read(self):
         with _Tmp() as tmp:
             path = write_workbook(tmp / "ce.xlsx", factory.valid_2023_body(),
                                   extra_sheets=("Notes", "Technical"))
             ledger = extract_ce_ledger(path, "quintile", weights_year=2023,
-                                       candidates=candidates())
+                                       candidates=candidates(),
+                                       source_trust=SOURCE_TRUST_TEST_ONLY)
             self.assertEqual(ledger.sheet_name, "Table 1101")
 
 
@@ -814,7 +867,8 @@ class TestChecksumDoesNotMaskTheParser(unittest.TestCase):
             path = write_workbook(tmp / "bad.xlsx", body)
             with self.assertRaises(CETableError):
                 extract_ce_ledger(path, "quintile", weights_year=2023,
-                                  candidates=candidates())
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
 
 
 # --------------------------------------------------------------------------
@@ -831,21 +885,30 @@ class TestCandidateIdentities(unittest.TestCase):
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             ledger = extract_ce_ledger(path, "quintile", weights_year=2023,
-                                       candidates=candidates())
+                                       candidates=candidates(),
+                                       source_trust=SOURCE_TRUST_TEST_ONLY)
             with self.assertRaises(CandidateError):
                 build_candidate_weights(ledger, "B", candidates=candidates())
 
-    def test_swapped_candidate_labels_are_detected(self):
-        """If the artifact's variants were swapped, the digests would swap."""
+    def test_swapped_candidate_labels_are_refused(self):
+        """Swapping the labels must stop the build, not relabel the answer.
+
+        Observing that the digests swap is not coverage: the earlier version of
+        this test asserted exactly that, and passed, while a request for C
+        produced A's numbers under C's name and mapping id.
+        """
         artifact = copy.deepcopy(candidates())
         first, second = artifact["variants"]
         first["candidate_id"], second["candidate_id"] = (
             second["candidate_id"], first["candidate_id"])
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
-            _, swapped = build(path, "C", artifact=artifact)
-            self.assertEqual(swapped.numeric_digest(),
-                             FIXTURE["variants"]["A"]["numeric_digest"])
+            for requested in ("C", "A"):
+                with self.subTest(candidate=requested):
+                    with self.assertRaises(CandidateError) as caught:
+                        build(path, requested, artifact=artifact)
+                    self.assertIn("is reviewed as mapping_id",
+                                  str(caught.exception))
             _, correct = build(path, "C")
             self.assertEqual(correct.numeric_digest(),
                              FIXTURE["variants"]["C"]["numeric_digest"])
@@ -924,6 +987,7 @@ class TestRulesetConsistency(unittest.TestCase):
         for variant in artifact["variants"]:
             if variant["candidate_id"] == "A":
                 variant["food_numerator"]["add_ce_items"] = ["Alcoholic beverages"]
+        repin(artifact)   # reach the recipe check, not the binding check
         with _Tmp() as tmp:
             path = write_valid_2023(tmp / "ce.xlsx")
             with self.assertRaises(CandidateError) as caught:
@@ -983,10 +1047,11 @@ class TestPersistence(unittest.TestCase):
     WRITE_KWARGS = dict(
         source_release_id="BLS_CE_2023_TABLE_1101",
         build_run_id="TEST_RUN",
-        policy_revision="0.2.0",
+        policy_revision="0.3.0",
         calculation_revision="ce_candidate_calculation/0.2.0",
         builder_revision="ce_weights_builder/0.2.0",
-        candidates_artifact_version="0.2.0",
+        candidates_artifact_version="0.3.0",
+        rules_sha256=RULES_SHA256,
         created_at="2026-12-18T12:00:00Z",
     )
 
@@ -1028,6 +1093,7 @@ class TestPersistence(unittest.TestCase):
             built = self._built(tmp)
             weights = build_weights_document(built, **self.WRITE_KWARGS)
             ledger = build_ledger_document(built, build_run_id="TEST_RUN",
+                                           rules_sha256=RULES_SHA256,
                                            created_at="2026-12-18T12:00:00Z")
             ledger["reconciliation"]["Q1"].pop("I_included_total")
             with self.assertRaises(CandidateError) as caught:
@@ -1056,29 +1122,46 @@ class TestPersistence(unittest.TestCase):
                                         **self.WRITE_KWARGS)
         self.assertIn("protected subtree", str(caught.exception))
 
-    def test_an_existing_destination_file_is_refused(self):
+    def test_a_destination_that_already_exists_is_refused(self):
+        """A second export to the same directory must not touch the first."""
         with _Tmp() as tmp:
             built = self._built(tmp)
             out = tmp / "out"
             write_candidate_outputs(built, out, repo_root=REPO_ROOT,
                                     **self.WRITE_KWARGS)
-            before = (out / "weights_by_group_2023_candidate_C.json").read_bytes()
+            before = {path.name: path.read_bytes() for path in out.iterdir()}
             with self.assertRaises(CandidateError) as caught:
                 write_candidate_outputs(built, out, repo_root=REPO_ROOT,
                                         **self.WRITE_KWARGS)
-            self.assertIn("refusing to overwrite", str(caught.exception))
+            self.assertIn("existing destination", str(caught.exception))
             self.assertEqual(
-                (out / "weights_by_group_2023_candidate_C.json").read_bytes(), before)
+                {path.name: path.read_bytes() for path in out.iterdir()}, before)
 
-    def test_candidates_are_written_under_separate_names(self):
+    def test_a_directory_holding_someone_elses_files_is_refused(self):
         with _Tmp() as tmp:
+            built = self._built(tmp)
             out = tmp / "out"
+            out.mkdir()
+            (out / "notes.txt").write_text("not ours\n")
+            with self.assertRaises(CandidateError) as caught:
+                write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                        **self.WRITE_KWARGS)
+            self.assertIn("existing destination", str(caught.exception))
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["notes.txt"])
+            self.assertEqual((out / "notes.txt").read_text(), "not ours\n")
+
+    def test_candidates_are_written_under_separate_names_and_directories(self):
+        with _Tmp() as tmp:
+            written_names = []
             for candidate_id in ("C", "A"):
                 built = self._built(tmp / candidate_id, candidate_id)
+                out = tmp / "out" / candidate_id
                 written = write_candidate_outputs(built, out, repo_root=REPO_ROOT,
                                                   **self.WRITE_KWARGS)
                 self.assertIn(f"candidate_{candidate_id}", written["weights"].name)
-            self.assertEqual(len(sorted(out.iterdir())), 4)
+                self.assertEqual(len(sorted(out.iterdir())), 2)
+                written_names.extend(path.name for path in out.iterdir())
+        self.assertEqual(len(set(written_names)), 4)
 
     def test_two_clean_builds_agree_once_run_metadata_is_isolated(self):
         """Build twice from one workbook file, so the source really is identical.
@@ -1180,3 +1263,589 @@ class TestLegacyArtifactsPreserved(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------
+# regressions: the export claim, the candidate binding and the output pair
+# --------------------------------------------------------------------------
+
+
+PINNED_SHA256 = FIXTURE["attribution"]["workbook_sha256"]
+
+
+class TestTheRealSourceIsPinned(unittest.TestCase):
+    """A candidate export must come from the independently verified workbook.
+
+    The expected hash used to be an optional command-line argument, and the
+    title check was a prefix. A generated workbook titled '...2024' therefore
+    passed the default command and produced an artifact labelled 2023, carrying
+    the generated file's checksum as its provenance.
+
+    Nothing here needs the real workbook: the point is what happens to inputs
+    that are *not* it.
+    """
+
+    def _cli(self, args):
+        from scripts.test_ce_pipeline import main as build_candidate
+        return build_candidate(args)
+
+    def test_a_generated_workbook_is_refused_by_the_default_command(self):
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            out = tmp / "out"
+            code = self._cli(["--workbook", str(path), "--candidate", "C",
+                              "--output-dir", str(out)])
+        self.assertEqual(code, 2)
+        self.assertFalse(out.exists())
+
+    def test_a_mislabelled_year_in_the_title_is_refused_at_the_parser(self):
+        title = FIXTURE["attribution"]["table"].replace("2023", "2024")
+        self.assertIn("2024", title)
+        with _Tmp() as tmp:
+            path = write_workbook(tmp / "ce.xlsx", factory.valid_2023_body(),
+                                  title=title)
+            with self.assertRaises(UnsupportedCETable) as caught:
+                extract_ce_ledger(path, "quintile", weights_year=2023,
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
+        message = str(caught.exception)
+        self.assertIn("does not name the period 2023", message)
+
+    def test_a_title_that_names_no_period_is_refused(self):
+        title = "Table 1101. Quintiles of income before taxes: provisional"
+        with _Tmp() as tmp:
+            path = write_workbook(tmp / "ce.xlsx", factory.valid_2023_body(),
+                                  title=title)
+            with self.assertRaises(UnsupportedCETable) as caught:
+                extract_ce_ledger(path, "quintile", weights_year=2023,
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY)
+        self.assertIn("does not name the period 2023", str(caught.exception))
+
+    def test_the_pin_cannot_be_relaxed_by_a_caller_supplied_digest(self):
+        """Supplying the generated file's own hash must not admit it."""
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            own = hashlib.sha256(path.read_bytes()).hexdigest()
+            out = tmp / "out"
+            code = self._cli(["--workbook", str(path), "--candidate", "C",
+                              "--output-dir", str(out),
+                              "--expect-workbook-sha256", own])
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
+            with self.assertRaises(UnsupportedCETable) as caught:
+                extract_ce_ledger(path, "quintile", weights_year=2023,
+                                  candidates=candidates(),
+                                  expect_source_sha256=own)
+        self.assertIn("not the reviewed source workbook", str(caught.exception))
+
+    def test_a_caller_supplied_digest_adds_a_check(self):
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            with self.assertRaises(UnsupportedCETable) as caught:
+                extract_ce_ledger(path, "quintile", weights_year=2023,
+                                  candidates=candidates(),
+                                  source_trust=SOURCE_TRUST_TEST_ONLY,
+                                  expect_source_sha256="0" * 64)
+        self.assertIn("caller-supplied sha256", str(caught.exception))
+
+    def test_an_unknown_trust_level_is_refused(self):
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            with self.assertRaises(CandidateError) as caught:
+                extract_ce_ledger(path, "quintile", weights_year=2023,
+                                  candidates=candidates(),
+                                  source_trust="whatever")
+        self.assertIn("unknown source_trust", str(caught.exception))
+
+    def test_the_pinned_hash_is_the_one_the_fixture_attributes(self):
+        applies = candidates()["applies_to"]
+        self.assertEqual(applies["workbook_sha256"], PINNED_SHA256)
+        self.assertEqual(applies["table_title"], FIXTURE["attribution"]["table"])
+        self.assertEqual(applies["weights_year"],
+                         FIXTURE["attribution"]["calendar_year"])
+
+    def test_a_test_only_build_says_so_in_both_documents(self):
+        with _Tmp() as tmp:
+            ledger, built = valid_build(tmp)
+            self.assertEqual(ledger.source_trust, SOURCE_TRUST_TEST_ONLY)
+            weights = build_weights_document(
+                built, **TestPersistence.WRITE_KWARGS)
+            ledger_doc = build_ledger_document(
+                built, build_run_id="TEST_RUN", rules_sha256=RULES_SHA256,
+                created_at="2026-12-18T12:00:00Z")
+        self.assertEqual(weights["metadata"]["source_trust"],
+                         SOURCE_TRUST_TEST_ONLY)
+        self.assertEqual(ledger_doc["source"]["source_trust"],
+                         SOURCE_TRUST_TEST_ONLY)
+        validate_candidate_documents(weights, ledger_doc, repo_root=REPO_ROOT)
+
+    def test_a_workbook_matching_the_pin_is_accepted_under_pinned_trust(self):
+        """The pin is what admits a source, and it admits a matching one.
+
+        Proved without the real workbook, which is git-ignored and absent in
+        CI: the artifact's pin is moved to a generated file's own hash, and the
+        default trust level then accepts it and stamps it ``pinned``. Together
+        with :meth:`test_the_pinned_hash_is_the_one_the_fixture_attributes`,
+        which checks the shipped pin is the attributed 2023 digest, that covers
+        the export claim offline. The end-to-end build from the real workbook is
+        recorded in the review evidence, not here.
+        """
+        artifact = copy.deepcopy(candidates())
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            own = hashlib.sha256(path.read_bytes()).hexdigest()
+            artifact["applies_to"]["workbook_sha256"] = own
+            ledger = extract_ce_ledger(path, "quintile", weights_year=2023,
+                                       candidates=artifact)
+            built = build_candidate_weights(ledger, "C", candidates=artifact)
+        self.assertEqual(ledger.source_trust, SOURCE_TRUST_PINNED)
+        self.assertEqual(ledger.workbook_sha256, own)
+        self.assertEqual(built.numeric_digest(),
+                         FIXTURE["variants"]["C"]["numeric_digest"])
+
+
+class TestTheCommandCannotRedefineACandidate(unittest.TestCase):
+    """The reviewed definitions are not a command-line argument."""
+
+    def test_there_is_no_rules_override_option(self):
+        from scripts.test_ce_pipeline import parse_args
+
+        with _Tmp() as tmp, self.assertRaises(SystemExit):
+            parse_args(["--workbook", str(tmp / "x.xlsx"), "--candidate", "C",
+                        "--output-dir", str(tmp / "out"),
+                        "--candidates-artifact", str(tmp / "mine.json")])
+
+    def test_the_command_reads_the_committed_artifact(self):
+        import inspect
+        from scripts import test_ce_pipeline
+
+        source = inspect.getsource(test_ce_pipeline.main)
+        self.assertIn("REPO_ROOT / DEFAULT_CANDIDATES_PATH", source)
+
+
+class TestCandidateBinding(unittest.TestCase):
+    """A label, its mapping id and its recipe must agree, or nothing is built."""
+
+    def _artifact(self):
+        return copy.deepcopy(candidates())
+
+    def _refused(self, artifact, candidate_id="C"):
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            with self.assertRaises(CandidateError) as caught:
+                build(path, candidate_id, artifact=artifact)
+        return str(caught.exception)
+
+    def test_the_shipped_artifact_pins_both_candidates(self):
+        reviewed = candidates()["common_rules"]["reviewed_variants"]
+        self.assertEqual(sorted(reviewed), ["A", "C"])
+        for variant in candidates()["variants"]:
+            pin = reviewed[variant["candidate_id"]]
+            self.assertEqual(pin["mapping_id"], variant["mapping_id"])
+            self.assertEqual(pin["food_numerator_add_ce_items"],
+                             variant["food_numerator"]["add_ce_items"])
+            self.assertEqual(pin["rules_sha256"], RULES_SHA256)
+
+    def test_a_relabelled_mapping_id_is_refused(self):
+        artifact = self._artifact()
+        for variant in artifact["variants"]:
+            if variant["candidate_id"] == "C":
+                variant["mapping_id"] = (
+                    "ce_table_to_cpi_major_groups_alcohol_inclusive_v0_2")
+        self.assertIn("is reviewed as mapping_id", self._refused(artifact))
+
+    def test_a_changed_food_numerator_is_refused(self):
+        artifact = self._artifact()
+        for variant in artifact["variants"]:
+            if variant["candidate_id"] == "C":
+                variant["food_numerator"]["add_ce_items"] = [
+                    "Food", "Alcoholic beverages"]
+        self.assertIn("is reviewed with food numerator", self._refused(artifact))
+
+    def test_a_changed_recipe_invalidates_every_label(self):
+        artifact = self._artifact()
+        for rule in artifact["common_rules"]["recipe"]:
+            if rule["category_id"] == "CPI_OTHER":
+                rule["add_ce_items"].append("Reading")
+        for candidate_id in ("C", "A"):
+            with self.subTest(candidate=candidate_id):
+                self.assertIn("is reviewed against shared rules",
+                              self._refused(artifact, candidate_id))
+
+    def test_a_changed_transfer_invalidates_every_label(self):
+        artifact = self._artifact()
+        artifact["common_rules"]["transfer"]["credit"]["to"] = "CPI_OTHER"
+        self.assertIn("is reviewed against shared rules", self._refused(artifact))
+
+    def test_a_missing_pin_refuses_to_build(self):
+        artifact = self._artifact()
+        artifact["common_rules"].pop("reviewed_variants")
+        self.assertIn("declares no reviewed_variants", self._refused(artifact))
+
+    def test_an_added_variant_is_refused(self):
+        artifact = self._artifact()
+        extra = copy.deepcopy(artifact["variants"][0])
+        extra["candidate_id"] = "D"
+        artifact["variants"].append(extra)
+        self.assertIn("added, removed or relabelled", self._refused(artifact))
+
+    def test_a_duplicated_candidate_id_is_refused(self):
+        artifact = self._artifact()
+        artifact["variants"].append(copy.deepcopy(artifact["variants"][0]))
+        self.assertIn("is declared 2 times", self._refused(artifact))
+
+    def test_a_mismatched_artifact_version_is_refused(self):
+        artifact = self._artifact()
+        artifact["artifact_version"] = "9.9.9"
+        self.assertIn("reviewed against artifact_version", self._refused(artifact))
+
+
+class TestTheDocumentPairIsValidatedTogether(unittest.TestCase):
+    """Two schema-valid documents can still be an invalid pair.
+
+    Every case here was accepted when validation looked at each document alone.
+    A correct per-group sum is never treated as evidence: the swap case leaves
+    every sum at exactly one.
+    """
+
+    WRITE = TestPersistence.WRITE_KWARGS
+
+    def _pair(self, tmp, candidate_id="C"):
+        _, built = valid_build(tmp, candidate_id)
+        weights = build_weights_document(built, **self.WRITE)
+        ledger = build_ledger_document(
+            built, build_run_id=self.WRITE["build_run_id"],
+            rules_sha256=RULES_SHA256, created_at=self.WRITE["created_at"])
+        return built, weights, ledger
+
+    def _refused(self, weights, ledger, substring):
+        with self.assertRaises(CandidateError) as caught:
+            validate_candidate_documents(weights, ledger, repo_root=REPO_ROOT)
+        message = str(caught.exception)
+        self.assertIn(substring, message)
+        return message
+
+    def test_the_matching_pair_validates(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        validate_candidate_documents(weights, ledger, repo_root=REPO_ROOT)
+
+    def test_cross_paired_candidates_are_refused(self):
+        with _Tmp() as tmp:
+            _, weights_c, _ = self._pair(tmp / "c", "C")
+            _, _, ledger_a = self._pair(tmp / "a", "A")
+        self._refused(weights_c, ledger_a, "disagree on candidate_id")
+
+    def test_a_corrupted_included_total_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        before = ledger["reconciliation"]["Q1"]["I_included_total"]
+        self.assertEqual(before, "95.2")
+        ledger["reconciliation"]["Q1"]["I_included_total"] = "88.8"
+        self._refused(weights, ledger, "the mapped amounts sum to 95.2")
+
+    def test_a_corrupted_parent_total_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        ledger["reconciliation"]["Q3"]["T_parent_total"] = "101.0"
+        message = self._refused(weights, ledger, "Q3")
+        self.assertIn("which is not the reported parent total", message)
+
+    def test_a_tampered_denominator_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        ledger["denominators_percentage_points"]["Q2"] = "90.0"
+        self._refused(weights, ledger, "the normalization denominator is 90.0")
+
+    def test_a_changed_weight_with_the_old_digest_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["rows"][0]["weight"] += 1e-6
+        self._refused(weights, ledger, "is not the digest of these rows")
+
+    def test_a_changed_weight_with_a_freshly_computed_digest_is_refused(self):
+        """A digest that looks right because it was recomputed after the edit."""
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["rows"][0]["weight"] += 1e-6
+        fresh = numeric_digest(weights["rows"])
+        weights["metadata"]["numeric_digest"] = fresh
+        ledger["numeric_digest"] = fresh
+        self._refused(weights, ledger, "the ledger says")
+
+    def test_two_categories_swapped_with_every_sum_intact_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        left, right = "CPI_APPAREL", "CPI_OTHER"
+        for group in ledger["weights"]:
+            cells = ledger["weights"][group]
+            cells[left], cells[right] = cells[right], cells[left]
+        for row in weights["rows"]:
+            if row["category_id"] in (left, right):
+                row["weight"] = ledger["weights"][row["group_id"]][row["category_id"]]
+        fresh = numeric_digest(weights["rows"])
+        weights["metadata"]["numeric_digest"] = fresh
+        ledger["numeric_digest"] = fresh
+        # Every group still sums to one.
+        for group, cells in ledger["weights"].items():
+            self.assertAlmostEqual(sum(cells.values()), 1.0, places=12)
+        self._refused(weights, ledger, "is not 2.8/95.2")
+
+    def test_a_mismatched_build_run_id_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["metadata"]["build_run_id"] = "SOME_OTHER_RUN"
+        self._refused(weights, ledger, "disagree on build_run_id")
+
+    def test_a_mismatched_rules_digest_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        ledger["rules_sha256"] = "0" * 64
+        self._refused(weights, ledger, "disagree on rules_sha256")
+
+    def test_a_mismatched_source_checksum_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["metadata"]["source_checksum"] = "0" * 64
+        self._refused(weights, ledger, "disagree on source_checksum")
+
+    def test_a_document_claiming_publication_authority_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["metadata"]["authorized_for_publication"] = True
+        self._refused(weights, ledger, "must declare authorized_for_publication false")
+
+    def test_a_missing_key_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["rows"] = [row for row in weights["rows"]
+                           if not (row["group_id"] == "Q4"
+                                   and row["category_id"] == "CPI_HOUSING")]
+        weights["metadata"]["numeric_digest"] = numeric_digest(weights["rows"])
+        ledger["numeric_digest"] = weights["metadata"]["numeric_digest"]
+        self._refused(weights, ledger, "not exactly the 5x8 expected keys")
+
+    def test_an_extra_key_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        weights["rows"].append({"group_id": "Q6", "category_id": "CPI_HOUSING",
+                                "weight": 0.0})
+        weights["metadata"]["numeric_digest"] = numeric_digest(weights["rows"])
+        ledger["numeric_digest"] = weights["metadata"]["numeric_digest"]
+        self._refused(weights, ledger, "unexpected [('Q6', 'CPI_HOUSING')]")
+
+    def test_a_removed_disposition_is_refused(self):
+        """The schema catches this first, which is the stronger check.
+
+        The cross-document pass also requires a disposition on every item; that
+        is defence in depth for a document reaching the validator by some route
+        where the enum no longer applies, and is deliberately not claimed as the
+        reachable path here.
+        """
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        ledger["items"][0]["disposition"] = ""
+        self._refused(weights, ledger, "is not one of ['mapped'")
+
+    def test_a_tampered_transfer_amount_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        ledger["reconciliation"]["Q1"]["telephone_transferred"] = "9.9"
+        self._refused(weights, ledger, "the source cell for 'Telephone services' is 2.4")
+
+    def test_a_telephone_cell_outside_its_parent_is_refused(self):
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        for item in ledger["items"]:
+            if item["ce_item_label"] == "Telephone services":
+                item["shares"]["Q1"] = "99.0"
+        ledger["reconciliation"]["Q1"]["telephone_transferred"] = "99.0"
+        self._refused(weights, ledger, "is not inside its parent")
+
+    def test_an_altered_source_cell_is_refused(self):
+        """Changing a share must break the parent total it feeds."""
+        with _Tmp() as tmp:
+            _, weights, ledger = self._pair(tmp)
+        for item in ledger["items"]:
+            if item["ce_item_label"] == "Housing":
+                item["shares"]["Q5"] = "30.0"
+        self._refused(weights, ledger, "top-level source cells sum to")
+
+    def test_zero_alcohol_pairs_validate_despite_one_shared_digest(self):
+        """Identical numbers under two labels is a valid outcome, not an error."""
+        body = factory.valid_2023_body()
+        at = factory.find_row(body, "Alcoholic beverages")
+        alcohol = next(row for row in body[at:at + 5] if row.label == "Share")
+        at = factory.find_row(body, "Miscellaneous")
+        misc = next(row for row in body[at:at + 5] if row.label == "Share")
+        for group in GROUPS:
+            misc.values[group] = round(misc.values[group] + alcohol.values[group], 1)
+            alcohol.values[group] = 0.0
+        with _Tmp() as tmp:
+            path = write_workbook(tmp / "nob.xlsx", body)
+            documents = {}
+            for candidate_id in ("C", "A"):
+                _, built = build(path, candidate_id)
+                documents[candidate_id] = (
+                    build_weights_document(built, **self.WRITE),
+                    build_ledger_document(
+                        built, build_run_id=self.WRITE["build_run_id"],
+                        rules_sha256=RULES_SHA256,
+                        created_at=self.WRITE["created_at"]),
+                )
+        self.assertEqual(documents["C"][0]["metadata"]["numeric_digest"],
+                         documents["A"][0]["metadata"]["numeric_digest"])
+        self.assertNotEqual(documents["C"][0]["metadata"]["mapping_id"],
+                            documents["A"][0]["metadata"]["mapping_id"])
+        for candidate_id, (weights, ledger) in documents.items():
+            with self.subTest(candidate=candidate_id):
+                validate_candidate_documents(weights, ledger, repo_root=REPO_ROOT)
+        # ...and the pair still has to be its own pair.
+        self._refused(documents["C"][0], documents["A"][1],
+                      "disagree on candidate_id")
+
+
+class TestTheWriterRefusesTheSamePairs(unittest.TestCase):
+    """Validation at the writer, not only in the validation function."""
+
+    WRITE = TestPersistence.WRITE_KWARGS
+
+    def test_a_tampered_candidate_is_never_persisted(self):
+        """Corrupt the ledger the writer will build, through the candidate."""
+        import dmi_pipeline.agents.ce_weights_builder as builder
+
+        with _Tmp() as tmp:
+            _, built = valid_build(tmp)
+            out = tmp / "out"
+            real_builder = builder.build_ledger_document
+
+            def corrupt(candidate, **kwargs):
+                document = real_builder(candidate, **kwargs)
+                document["reconciliation"]["Q1"]["I_included_total"] = "88.8"
+                return document
+
+            with patch.object(builder, "build_ledger_document", corrupt):
+                with self.assertRaises(CandidateError) as caught:
+                    write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                            **self.WRITE)
+            self.assertIn("the mapped amounts sum to", str(caught.exception))
+            self.assertFalse(out.exists())
+            self.assertEqual(sorted(p.name for p in tmp.iterdir()), ["ce.xlsx"])
+
+    def test_a_swapped_mapping_id_is_never_persisted(self):
+        import dmi_pipeline.agents.ce_weights_builder as builder
+
+        with _Tmp() as tmp:
+            _, built = valid_build(tmp)
+            out = tmp / "out"
+            real_builder = builder.build_weights_document
+
+            def relabel(candidate, **kwargs):
+                document = real_builder(candidate, **kwargs)
+                document["metadata"]["mapping_id"] = "something_else"
+                return document
+
+            with patch.object(builder, "build_weights_document", relabel):
+                with self.assertRaises(CandidateError) as caught:
+                    write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                            **self.WRITE)
+            self.assertIn("disagree on mapping_id", str(caught.exception))
+            self.assertFalse(out.exists())
+
+
+class TestTheOutputPairIsCompleteOrAbsent(unittest.TestCase):
+    """A failure part-way through must leave no destination at all.
+
+    The first implementation recorded a file as written only after its write
+    returned, so a short write followed by an error left a ten-byte ledger in
+    place and no cleanup.
+    """
+
+    WRITE = TestPersistence.WRITE_KWARGS
+    NAMES = ("weights_by_group_2023_candidate_C.json",
+             "weights_by_group_2023_candidate_C.ledger.json")
+
+    def _short_write_on(self, target_name):
+        """Patch open() so writing *target_name* truncates and then fails."""
+        import builtins
+        real_open = builtins.open
+
+        def opener(file, mode="r", *args, **kwargs):
+            handle = real_open(file, mode, *args, **kwargs)
+            if str(file).endswith(target_name) and "w" in mode:
+                real_write = handle.write
+
+                def short(payload):
+                    real_write(payload[:10])
+                    raise OSError("no space left on device")
+
+                handle.write = short
+            return handle
+
+        return patch.object(builtins, "open", opener)
+
+    def test_a_short_write_on_either_file_leaves_nothing(self):
+        for name in self.NAMES:
+            with self.subTest(file=name), _Tmp() as tmp:
+                _, built = valid_build(tmp)
+                out = tmp / "out"
+                with self._short_write_on(name):
+                    with self.assertRaises((OSError, CandidateError)):
+                        write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                                **self.WRITE)
+                self.assertFalse(out.exists(), "a destination was left behind")
+                leftovers = sorted(p.name for p in tmp.iterdir()
+                                   if p.name != "ce.xlsx")
+                self.assertEqual(leftovers, [], f"staging left: {leftovers}")
+
+    def test_a_failure_during_finalization_leaves_nothing(self):
+        with _Tmp() as tmp:
+            _, built = valid_build(tmp)
+            out = tmp / "out"
+            with patch("os.replace", side_effect=OSError("cross-device link")):
+                with self.assertRaises(OSError):
+                    write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                            **self.WRITE)
+            self.assertFalse(out.exists())
+            self.assertEqual(sorted(p.name for p in tmp.iterdir()), ["ce.xlsx"])
+
+    def test_a_successful_write_produces_exactly_the_pair(self):
+        with _Tmp() as tmp:
+            _, built = valid_build(tmp)
+            out = tmp / "nested" / "out"
+            written = write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                              **self.WRITE)
+            self.assertEqual(sorted(p.name for p in out.iterdir()),
+                             sorted(self.NAMES))
+            for path in written.values():
+                self.assertTrue(path.is_file())
+                json.loads(path.read_text())
+
+    def test_the_serialized_pair_is_what_was_validated(self):
+        """A truncation that still parses must be caught after serialization."""
+        with _Tmp() as tmp:
+            _, built = valid_build(tmp)
+            out = tmp / "out"
+            written = write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                                              **self.WRITE)
+            weights = json.loads(written["weights"].read_text())
+            ledger = json.loads(written["ledger"].read_text())
+        validate_candidate_documents(weights, ledger, repo_root=REPO_ROOT)
+        self.assertEqual(weights["metadata"]["numeric_digest"],
+                         ledger["numeric_digest"])
+        self.assertEqual(weights["metadata"]["numeric_digest"],
+                         FIXTURE["variants"]["C"]["numeric_digest"])
+
+    def test_a_symlinked_destination_is_refused(self):
+        with _Tmp() as tmp:
+            _, built = valid_build(tmp)
+            real = tmp / "real"
+            real.mkdir()
+            link = tmp / "link"
+            link.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(CandidateError) as caught:
+                write_candidate_outputs(built, link, repo_root=REPO_ROOT,
+                                        **self.WRITE)
+            self.assertIn("existing destination", str(caught.exception))
+            self.assertEqual(sorted(real.iterdir()), [])

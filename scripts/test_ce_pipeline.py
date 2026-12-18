@@ -36,6 +36,8 @@ from dmi_pipeline.agents.ce_weights_builder import (
     candidate_ids,
     extract_ce_ledger,
     load_candidates_artifact,
+    rules_fingerprint,
+    UnsupportedCETable,
     write_candidate_outputs,
 )
 
@@ -63,11 +65,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--table-type", default="quintile", choices=["quintile", "decile"])
     parser.add_argument("--weights-year", type=int, default=2023)
     parser.add_argument(
-        "--candidates-artifact", type=Path, default=REPO_ROOT / DEFAULT_CANDIDATES_PATH,
-    )
-    parser.add_argument(
         "--expect-workbook-sha256", default=None,
-        help="Refuse to build unless the workbook has this SHA-256.",
+        help=(
+            "An additional SHA-256 the workbook must also have. The reviewed "
+            "source is pinned in the candidates artifact and is always enforced; "
+            "this cannot relax it."
+        ),
     )
     parser.add_argument(
         "--build-run-id", default=None,
@@ -109,7 +112,12 @@ def main(argv=None) -> int:
         )
         return 2
 
-    candidates = load_candidates_artifact(args.candidates_artifact)
+    # The reviewed, committed definitions. There is deliberately no option to
+    # supply another rules file: a candidate export is a claim about a reviewed
+    # recipe, and a build is not entitled to redefine what "C" means. Tests that
+    # need alternative rules call the library directly with candidates=...
+    candidates_artifact = REPO_ROOT / DEFAULT_CANDIDATES_PATH
+    candidates = load_candidates_artifact(candidates_artifact)
     if args.candidate not in candidate_ids(candidates):
         print(
             f"✗ unknown candidate {args.candidate!r}; "
@@ -123,7 +131,7 @@ def main(argv=None) -> int:
     print("=" * 72)
     print(f"workbook        : {args.workbook}")
     print(f"workbook sha256 : {digest}")
-    print(f"candidates      : {args.candidates_artifact}")
+    print(f"candidates      : {candidates_artifact}")
 
     try:
         ledger = extract_ce_ledger(
@@ -131,10 +139,14 @@ def main(argv=None) -> int:
             args.table_type,
             weights_year=args.weights_year,
             candidates=candidates,
+            expect_source_sha256=args.expect_workbook_sha256,
         )
         candidate = build_candidate_weights(
             ledger, args.candidate, candidates=candidates
         )
+    except UnsupportedCETable as exc:
+        print(f"✗ UnsupportedCETable: {exc}", file=sys.stderr)
+        return 2
     except (CETableError, CandidateError) as exc:
         print(f"✗ {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
@@ -173,6 +185,7 @@ def main(argv=None) -> int:
             calculation_revision=CALCULATION_REVISION,
             builder_revision=BUILDER_REVISION,
             candidates_artifact_version=str(candidates.get("artifact_version")),
+            rules_sha256=rules_fingerprint(candidates["common_rules"]),
             git_sha=_git_sha(),
         )
     except CandidateError as exc:
