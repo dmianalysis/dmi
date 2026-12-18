@@ -1,107 +1,192 @@
 #!/usr/bin/env python3
-"""
-Test CE weights pipeline end-to-end with real 2023 data.
-Run from project root: python -m scripts.test_ce_pipeline
+"""Build a CE expenditure weight candidate into an explicit, isolated directory.
+
+This script used to download the CE table into ``data/raw`` and write the
+extracted weights straight over ``data/curated/weights_by_group_2023.json`` —
+the active weight set every published release reads. That default is gone.
+There is no default output path, no default workbook, no default candidate and
+no download: every run names what it reads and where it writes, the
+destination must be outside the protected subtrees, and an existing output
+file is refused rather than overwritten.
+
+Nothing this script produces is authorized for publication. Candidates are
+research artifacts; the release runner refuses any weight set that is not
+pinned in ``registry/policies/approved_weight_identities_v0_1.json``.
+
+    python -m scripts.test_ce_pipeline \
+        --workbook /path/to/cu-income-quintiles-before-taxes-2023.xlsx \
+        --candidate C \
+        --output-dir /path/outside/the/repo/candidate-C
 """
 
-import sys
+from __future__ import annotations
+
+import argparse
+import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 
-from dmi_pipeline.agents.ce_harvester import download_ce_table, validate_ce_table_structure
-from dmi_pipeline.agents.ce_weights_builder import extract_weights_from_ce_table,save_weights_to_file
+from dmi_pipeline.agents.ce_weights_builder import (
+    CETableError,
+    CandidateError,
+    DEFAULT_CANDIDATES_PATH,
+    build_candidate_weights,
+    candidate_ids,
+    extract_ce_ledger,
+    load_candidates_artifact,
+    write_candidate_outputs,
+)
 
-def main():
-    print("=" * 60)
-    print("CE Weights Pipeline Test - 2023 Quintile Table")
-    print("=" * 60)
-    
-    # Paths
-    registry_dir = Path("registry")
-    mapping_path = registry_dir / "artifacts" / "ce_table_to_cpi_mapping_v0_1.json"
-    policy_path = registry_dir / "policies" / "ce_weights_policy_v0_1.json"
-    
-    # Load policy for expected labels
-    with open(policy_path) as f:
-        policy = json.load(f)
-    expected_labels = policy['expected_ce_item_labels']
-    
-    # Step 1: Download
-    print("\n[1/4] Downloading 2023 CE quintile table...")
-    ce_file, checksum = download_ce_table(
-        year=2023,
-        table_type="quintile",
-        output_dir="data/raw"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BUILDER_REVISION = "ce_weights_builder/0.2.0"
+CALCULATION_REVISION = "ce_candidate_calculation/0.2.0"
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Build one CE weight candidate into an explicit directory.",
     )
-    print(f"✓ Downloaded: {ce_file}")
-    print(f"  Checksum: {checksum[:16]}...")
-    
-    # Step 2: Validate
-    print("\n[2/4] Validating table structure...")
-    validation_result = validate_ce_table_structure(
-        ce_file,
-        expected_table_type="quintile",
-        expected_item_labels=expected_labels
+    parser.add_argument(
+        "--workbook", required=True, type=Path,
+        help="Path to the CE published-table XLSX. Required; never downloaded here.",
     )
-    
-    print(f"  Status: {validation_result['status']}")
-    for check in validation_result['checks']:
-        status_icon = "✓" if check['status'] in ['PASS', 'WARN'] else "✗"
-        print(f"  {status_icon} {check['check_id']}: {check['message']}")
-    
-    if validation_result['status'] == 'FAIL':
-        print("\n✗ Validation FAILED. Cannot proceed.")
+    parser.add_argument(
+        "--candidate", required=True,
+        help="Candidate id from the candidates artifact (for example C or A).",
+    )
+    parser.add_argument(
+        "--output-dir", required=True, type=Path,
+        help="Directory to write into. Must be outside every protected subtree.",
+    )
+    parser.add_argument("--table-type", default="quintile", choices=["quintile", "decile"])
+    parser.add_argument("--weights-year", type=int, default=2023)
+    parser.add_argument(
+        "--candidates-artifact", type=Path, default=REPO_ROOT / DEFAULT_CANDIDATES_PATH,
+    )
+    parser.add_argument(
+        "--expect-workbook-sha256", default=None,
+        help="Refuse to build unless the workbook has this SHA-256.",
+    )
+    parser.add_argument(
+        "--build-run-id", default=None,
+        help="Identifier recorded in the outputs. Defaults to a digest-derived id.",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Validate and report, writing nothing.",
+    )
+    return parser.parse_args(argv)
+
+
+def _git_sha() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sha = out.stdout.strip()
+    return sha or None
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+
+    if not args.workbook.is_file():
+        print(f"✗ workbook not found: {args.workbook}", file=sys.stderr)
+        return 2
+
+    digest = hashlib.sha256(args.workbook.read_bytes()).hexdigest()
+    if args.expect_workbook_sha256 and digest != args.expect_workbook_sha256:
+        print(
+            f"✗ workbook SHA-256 mismatch\n"
+            f"    expected {args.expect_workbook_sha256}\n"
+            f"    found    {digest}",
+            file=sys.stderr,
+        )
+        return 2
+
+    candidates = load_candidates_artifact(args.candidates_artifact)
+    if args.candidate not in candidate_ids(candidates):
+        print(
+            f"✗ unknown candidate {args.candidate!r}; "
+            f"known: {candidate_ids(candidates)}",
+            file=sys.stderr,
+        )
+        return 2
+
+    print("=" * 72)
+    print(f"CE weight candidate {args.candidate} — research build, not for publication")
+    print("=" * 72)
+    print(f"workbook        : {args.workbook}")
+    print(f"workbook sha256 : {digest}")
+    print(f"candidates      : {args.candidates_artifact}")
+
+    try:
+        ledger = extract_ce_ledger(
+            args.workbook,
+            args.table_type,
+            weights_year=args.weights_year,
+            candidates=candidates,
+        )
+        candidate = build_candidate_weights(
+            ledger, args.candidate, candidates=candidates
+        )
+    except (CETableError, CandidateError) as exc:
+        print(f"✗ {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    
-    # Step 3: Extract weights
-    print("\n[3/4] Extracting weights...")
-    weights_df = extract_weights_from_ce_table(
-        ce_file,
-        table_type="quintile",
-        mapping_path=mapping_path
-    )
-    
-    print(f"✓ Extracted {len(weights_df)} weight records")
-    print(f"  Groups: {sorted(weights_df['group_id'].unique())}")
-    print(f"  Categories: {sorted(weights_df['category_id'].unique())}")
-    
-    # Validate weights
-    print("\n  Weight validation:")
-    for group_id in ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']:
-        group_sum = weights_df[weights_df['group_id'] == group_id]['weight'].sum()
-        print(f"    {group_id}: sum = {group_sum:.4f} (target: 1.0000)")
-        assert abs(group_sum - 1.0) < 0.001, f"{group_id} weights don't sum to 1.0!"
-    
-    # Step 4: Save
-    print("\n[4/4] Saving weights to JSON...")
-    output_path = Path("data/curated/weights_by_group_2023.json")
-    save_weights_to_file(
-        weights_df,
-        output_path,
-        weights_year=2023,
-        table_type="quintile",
-        metadata={
-            "source_file": str(ce_file),
-            "source_checksum": checksum,
-            "created_at": "2025-12-16"
-        }
-    )
-    
-    print(f"✓ Saved to: {output_path}")
-    
-    # Final summary
-    print("\n" + "=" * 60)
-    print("✓ Pipeline test PASSED!")
-    print("=" * 60)
-    print(f"\nSummary:")
-    print(f"  • Downloaded CE table: {ce_file.name}")
-    print(f"  • Validation: {validation_result['status']}")
-    print(f"  • Weights extracted: {len(weights_df)} records")
-    print(f"  • Output: {output_path}")
-    print("\nWeights by group (Q1 = lowest income, Q5 = highest):")
-    print(f"  Groups × Categories: {weights_df['group_id'].nunique()} × {weights_df['category_id'].nunique()} = {len(weights_df)} total")
-    
+
+    print(f"sheet           : {ledger.sheet_name}")
+    print(f"block rows      : {ledger.block_first_row}–{ledger.block_last_row}")
+    print(f"items resolved  : {len(ledger.items)}")
+    print(f"mapping_id      : {candidate.mapping_id}")
+    print(f"numeric_digest  : {candidate.numeric_digest()}")
+    print("\nper-quintile reconciliation (percentage points):")
+    for group_id in ledger.group_ids:
+        parts = candidate.reconciliation[group_id]
+        print(
+            f"  {group_id}: T={parts['T_parent_total']:>6} "
+            f"X={parts['X_explicit_exclusions']:>5} "
+            f"B={parts['B_alcoholic_beverages']:>4} "
+            f"unmapped={parts['unmapped_spending']:>4} "
+            f"telephone={parts['telephone_transferred']:>4} "
+            f"I={parts['I_included_total']:>6} "
+            f"residual={parts['rounding_residual_T_minus_100']:>5}"
+        )
+
+    if args.dry_run:
+        print("\n--dry-run: nothing written.")
+        return 0
+
+    run_id = args.build_run_id or f"CE_CANDIDATE_{args.candidate}_{digest[:12]}"
+    try:
+        written = write_candidate_outputs(
+            candidate,
+            args.output_dir,
+            repo_root=REPO_ROOT,
+            source_release_id=f"BLS_CE_{ledger.weights_year}_TABLE_{ledger.table_number}",
+            build_run_id=run_id,
+            policy_revision=str(candidates.get("artifact_version")),
+            calculation_revision=CALCULATION_REVISION,
+            builder_revision=BUILDER_REVISION,
+            candidates_artifact_version=str(candidates.get("artifact_version")),
+            git_sha=_git_sha(),
+        )
+    except CandidateError as exc:
+        print(f"✗ CandidateError: {exc}", file=sys.stderr)
+        return 1
+
+    print()
+    for kind, path in written.items():
+        body = path.read_bytes()
+        print(f"  {kind:8s} {path}")
+        print(f"           file sha256 {hashlib.sha256(body).hexdigest()}")
+    print("\nNot authorized for publication. The release runner will refuse these.")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

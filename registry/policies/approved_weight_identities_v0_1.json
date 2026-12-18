@@ -1,0 +1,73 @@
+{
+  "policy_version": "0.1.0",
+  "last_updated": "2026-12-18",
+  "purpose": "Pins the expenditure weight sets that are authorized for release computation, by numerical identity. A release runner must refuse any other weight set, including one carrying an already-published weights_year.",
+  "enforced_identity": "numeric_digest",
+  "numeric_digest_spec": {
+    "algorithm": "sha256",
+    "encoding": "One line per row, '<group_id>|<category_id>|<float.hex()>', rows sorted by (group_id, category_id), joined with '\\n' and terminated by one '\\n', encoded UTF-8.",
+    "implementation": "dmi_pipeline.agents.ce_weights_builder.numeric_digest",
+    "notes": "The serialized file hash is recorded separately below as provenance. It is not the enforced identity, because re-serializing the same numbers with different JSON formatting must not read as a different weight set, while changing a single number must."
+  },
+  "enforcement": {
+    "boundary": "scripts/compute_dmi_release.py, at the point where the weights file for a requested weights_year is resolved, before any release output is written.",
+    "checks": [
+      "the latest alias (data/curated/weights_by_group_latest.json) and the year file (data/curated/weights_by_group_<weights_year>.json) must both exist",
+      "both documents must carry the same weights_year, and it must equal the requested weights_year",
+      "both documents must have the same numeric_digest as each other",
+      "that numeric_digest must appear in 'approved' below",
+      "grouping, the set of group_ids, the set of category_ids and the row count must match the approved entry"
+    ],
+    "notes": "The expected identity is read from this committed policy file and never derived from the weight documents being checked. Replacing the alias, the year file, or both together is therefore detected even when every document is internally valid and every group still sums to one."
+  },
+  "approved": [
+    {
+      "approval_id": "LEGACY_CE2023_QUINTILE_V0_1",
+      "status": "legacy_published",
+      "numeric_digest": "9396c89913bb6a54849bf1e194e3cab699244892ea8532de3784830b25fb8d42",
+      "grouping": "quintile",
+      "group_ids": ["Q1", "Q2", "Q3", "Q4", "Q5"],
+      "category_ids": [
+        "CPI_APPAREL",
+        "CPI_EDU_COMM",
+        "CPI_FOOD_BEVERAGES",
+        "CPI_HOUSING",
+        "CPI_MEDICAL_CARE",
+        "CPI_OTHER",
+        "CPI_RECREATION",
+        "CPI_TRANSPORTATION"
+      ],
+      "row_count": 40,
+      "mapping_id": "ce_table_to_cpi_major_groups",
+      "mapping_artifact": "registry/artifacts/ce_table_to_cpi_mapping_v0_1.json",
+      "source_dataset_id": "BLS_CE_TABLES",
+      "source_workbook_sha256": "ae0b61ad8e61b3b39466dad03d4e62fb39c13b155d9743a9adc1e15a5e791647",
+      "serialized_file_sha256": {
+        "data/curated/weights_by_group_2023.json": "aa00bf5ed2f4589adcbe9547f6073f8fe6438ee6cbb2f9d086965acfad3f9357",
+        "data/curated/weights_by_group_latest.json": "aa00bf5ed2f4589adcbe9547f6073f8fe6438ee6cbb2f9d086965acfad3f9357"
+      },
+      "scope": "Exactly the weight set every published v0.1.12 release used. Approved so that authorized historical replay and reproduction of the existing published series continue to work unchanged.",
+      "known_defects": "Built by the superseded substring-matching extractor, which counted CE parent items together with their own descendants and never performed the Telephone services transfer. See docs/engineering/CE_WEIGHT_CANDIDATES.md. Approval here records what is currently in force; it is not a statement that the numbers are correct."
+    }
+  ],
+  "known_unapproved": [
+    {
+      "candidate_id": "C",
+      "mapping_id": "ce_table_to_cpi_major_groups_corrected_v0_2",
+      "numeric_digest": "9ab2c305e1a0ffb7e27d493260b7c63d72f2f78c0d7829a0cfff3f042344042e",
+      "note": "Corrected mapping. Proposed, inactive, not authorized for publication."
+    },
+    {
+      "candidate_id": "A",
+      "mapping_id": "ce_table_to_cpi_major_groups_alcohol_inclusive_v0_2",
+      "numeric_digest": "ebe856f265430461f6bfce379f6d658eabd18e260be1d0a9f68b71c6bbf31105",
+      "note": "Alcohol-inclusive methodology revision. Proposed, inactive, not authorized for publication."
+    }
+  ],
+  "approval_requirements": "A new source workbook, mapping, policy revision or numerical identity requires separate human review and its own entry here. Listing a digest under 'known_unapproved' is a record that it exists and is refused; it never authorizes it.",
+  "metadata": {
+    "build_run_id": "SPEC_BUILD_2026-12-18_approved_identities_v0.1.0",
+    "git_sha": null,
+    "created_at": "2026-12-18T12:00:00Z"
+  }
+}

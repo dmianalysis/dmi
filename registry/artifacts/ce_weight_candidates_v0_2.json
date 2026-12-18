@@ -1,0 +1,200 @@
+{
+  "artifact_version": "0.2.0",
+  "last_updated": "2026-12-18",
+  "title": "CE expenditure weight candidates (C and A) for CPI major groups",
+  "purpose": "Defines the one reviewed set of common extraction and accounting rules for building CPI major-group expenditure weights from a BLS Consumer Expenditure published table, and the two candidate variants that differ only in the Food and beverages numerator.",
+  "status": "proposed_for_review",
+  "authority": "Neither candidate is authorized for publication. Existing release paths continue to resolve only the approved legacy artifacts pinned in registry/policies/approved_weight_identities_v0_1.json.",
+  "source_dataset_id": "BLS_CE_TABLES",
+  "target_cpi_series_set_name": "CPI-U National — Major groups (index levels)",
+  "applies_to": {
+    "bls_table_number": 1101,
+    "table_title_prefix": "Table 1101. Quintiles of income before taxes",
+    "weights_year": 2023,
+    "grouping": "quintile",
+    "income_definition": "income before taxes (BLS CE definition in published tables)",
+    "source_url": "https://www.bls.gov/cex/tables/calendar-year/mean-item-share-average-standard-error/cu-income-quintiles-before-taxes-2023.xlsx",
+    "workbook_sha256": "ae0b61ad8e61b3b39466dad03d4e62fb39c13b155d9743a9adc1e15a5e791647",
+    "notes": "These rules are derived from the structure of this table family. Any other table number, year or grouping must be rejected rather than routed through this calculation."
+  },
+  "common_rules": {
+    "sheet_selection": {
+      "rule": "first_sheet",
+      "notes": "openpyxl workbook.worksheets[0]. The sheet title is recorded in the ledger."
+    },
+    "group_columns": {
+      "rule": "Identify the five income-group columns by the meaning of their header text, not by position. Header text is normalized by collapsing all whitespace runs to one space, stripping, and lowercasing.",
+      "header_row_discovery": "The first row, scanning from the top, in which every one of the five required header meanings appears exactly once.",
+      "required_headers": {
+        "Q1": "lowest 20 percent",
+        "Q2": "second 20 percent",
+        "Q3": "third 20 percent",
+        "Q4": "fourth 20 percent",
+        "Q5": "highest 20 percent"
+      },
+      "ignored_headers": [
+        "all consumer units"
+      ],
+      "rejections": [
+        "a required group header that is absent",
+        "a required group header that appears more than once",
+        "two group ids resolving to the same column",
+        "fewer or more than five resolved group columns"
+      ]
+    },
+    "structural_row_labels": [
+      "Mean",
+      "Share",
+      "SE",
+      "RSE"
+    ],
+    "hierarchy": {
+      "source": "The indentation level of the column A cell (openpyxl cell.alignment.indent). The BLS table encodes nesting there and not in the label text.",
+      "expenditure_block": {
+        "opens_at": "the indent-0 row whose normalized label is 'average annual expenditures'",
+        "closes_before": "the next indent-0 row below it",
+        "notes": "Rows outside this block (sources of income, personal taxes, addenda, footnotes) are never item labels. No row-number cap is applied; a required item below row 600 is processed."
+      },
+      "top_level_indent": 2,
+      "notes": "Every indent-2 label inside the block is top-level spending and must have a declared disposition. A descendant is any label at a deeper indent."
+    },
+    "row_selection": {
+      "rule": "For a required item label row, skip only rows whose column A is empty, require the first non-empty column A below it to be 'Mean', and require the row immediately following that 'Mean' row to have column A == 'Share'. That Share row is the one read.",
+      "notes": "The parser never scans ahead past a non-empty, non-'Mean' column A cell to find a Share row, and never claims the same Share row for two labels."
+    },
+    "share_cells": {
+      "units": "percentage points of that quintile's total expenditure",
+      "accepted": "int or float, finite, 0.0 <= value <= 100.0",
+      "rejections": [
+        "a missing or empty cell (never treated as zero)",
+        "a suppressed value such as the BLS 'c/' marker, or any other string",
+        "a boolean",
+        "NaN or infinity",
+        "a value outside [0, 100]"
+      ],
+      "arithmetic": "All accounting is done in decimal at the source precision. Values are converted with Decimal(str(cell_value))."
+    },
+    "required_top_level_items": [
+      {"ce_item_label": "Food", "disposition": "mapped"},
+      {"ce_item_label": "Alcoholic beverages", "disposition": "variant_dependent"},
+      {"ce_item_label": "Housing", "disposition": "mapped"},
+      {"ce_item_label": "Apparel and services", "disposition": "mapped"},
+      {"ce_item_label": "Transportation", "disposition": "mapped"},
+      {"ce_item_label": "Healthcare", "disposition": "mapped"},
+      {"ce_item_label": "Entertainment", "disposition": "mapped"},
+      {"ce_item_label": "Personal care products and services", "disposition": "mapped"},
+      {"ce_item_label": "Reading", "disposition": "mapped"},
+      {"ce_item_label": "Education", "disposition": "mapped"},
+      {"ce_item_label": "Tobacco products and smoking supplies", "disposition": "mapped"},
+      {"ce_item_label": "Miscellaneous", "disposition": "mapped"},
+      {"ce_item_label": "Cash contributions", "disposition": "excluded_out_of_scope"},
+      {"ce_item_label": "Personal insurance and pensions", "disposition": "excluded_out_of_scope"}
+    ],
+    "required_nested_items": [
+      {
+        "ce_item_label": "Telephone services",
+        "nested_under": "Housing",
+        "minimum_indent": 3,
+        "notes": "CE places telephone services inside Housing (under 'Utilities, fuels, and public services'). It is never a top-level parent. Its amount is deducted from Housing exactly once and credited to Education and communication exactly once."
+      }
+    ],
+    "label_matching": {
+      "rule": "Exact match after case and whitespace normalization only. No substring, prefix or fuzzy matching in either direction.",
+      "notes": "Bidirectional substring matching is what let 'Food' also claim 'Food at home', 'Food away from home' and 'Fish and seafood'. It is not permitted."
+    },
+    "transfer": {
+      "debit": {"from": "Housing", "ce_item_label": "Telephone services", "times": 1},
+      "credit": {"to": "CPI_EDU_COMM", "ce_item_label": "Telephone services", "times": 1},
+      "checks": [
+        "Telephone services must be a descendant of Housing in the worksheet hierarchy",
+        "0 < telephone share < housing share for every group",
+        "housing_after == housing_before - telephone",
+        "education_and_communication_after == education_before + telephone",
+        "housing_after + education_and_communication_after == housing_before + education_before"
+      ]
+    },
+    "recipe": [
+      {"category_id": "CPI_FOOD_BEVERAGES", "label": "Food and beverages", "add_ce_items": ["Food"]},
+      {"category_id": "CPI_HOUSING", "label": "Housing (ex telephone services)", "add_ce_items": ["Housing"], "subtract_ce_items": ["Telephone services"]},
+      {"category_id": "CPI_APPAREL", "label": "Apparel", "add_ce_items": ["Apparel and services"]},
+      {"category_id": "CPI_TRANSPORTATION", "label": "Transportation", "add_ce_items": ["Transportation"]},
+      {"category_id": "CPI_MEDICAL_CARE", "label": "Medical care", "add_ce_items": ["Healthcare"]},
+      {"category_id": "CPI_RECREATION", "label": "Recreation", "add_ce_items": ["Entertainment", "Reading"]},
+      {"category_id": "CPI_EDU_COMM", "label": "Education and communication", "add_ce_items": ["Education", "Telephone services"]},
+      {"category_id": "CPI_OTHER", "label": "Other goods and services", "add_ce_items": ["Personal care products and services", "Tobacco products and smoking supplies", "Miscellaneous"]}
+    ],
+    "reconciliation": {
+      "symbols": {
+        "T": "observed sum of the shares of the 14 top-level parents",
+        "X": "Cash contributions + Personal insurance and pensions",
+        "B": "Alcoholic beverages",
+        "I": "independently summed total of the eight mapped category amounts for the variant"
+      },
+      "identities": [
+        {"id": "C_BUDGET", "expression": "I_C + X + B == T", "tolerance": "exact at source precision", "variants": ["C"]},
+        {"id": "A_BUDGET", "expression": "I_A + X == T", "tolerance": "exact at source precision", "variants": ["A"]},
+        {"id": "A_MINUS_C", "expression": "I_A - I_C == B", "tolerance": "exact at source precision", "variants": ["C", "A"]}
+      ],
+      "rounding_residual": {
+        "expression": "T - 100",
+        "max_abs": 0.7,
+        "basis": "Each of the 14 parent shares is independently rounded to 0.1 percentage point, so the sum can drift by up to 14 * 0.05 = 0.70.",
+        "scope": "This tolerance applies only to T versus 100. It is never applied to the identities above.",
+        "precision_check": "Every required share cell must carry at most one decimal place. If the observed precision conflicts with this assumption the build fails rather than relaxing the bound."
+      },
+      "notes": "Explicit exclusions (X), intentionally unmapped spending (B under C) and the rounding residual are reported separately. The excluded total is never inferred as 100 - I."
+    },
+    "normalization": {
+      "rule": "Divide each category amount by that group's own positive I. Normalization happens only after every reconciliation check above has passed.",
+      "post_conditions": [
+        "40 distinct, complete group/category keys (5 groups x 8 categories)",
+        "every weight finite and >= 0",
+        "no weight equal to zero for this workbook",
+        "each group's weights sum to 1.0 within 1e-12 after a JSON round-trip"
+      ]
+    },
+    "numeric_digest": {
+      "algorithm": "sha256",
+      "encoding": "For each row, the line '<group_id>|<category_id>|<float.hex()>'. Rows are sorted by (group_id, category_id). Lines are joined with '\\n' and a trailing '\\n' is appended. The payload is encoded UTF-8.",
+      "notes": "float.hex() is an exact, platform-independent rendering of the IEEE-754 double, so the digest is a numerical identity and not a formatting artifact. Duplicate (group_id, category_id) keys are rejected before hashing. Run metadata such as build_run_id and created_at is deliberately outside the digest so two clean builds agree."
+    }
+  },
+  "variants": [
+    {
+      "candidate_id": "C",
+      "mapping_id": "ce_table_to_cpi_major_groups_corrected_v0_2",
+      "name": "Corrected mapping",
+      "purpose": "Repair duplicate counting and transfer Telephone services under the existing written recipe.",
+      "food_numerator": {
+        "add_ce_items": ["Food"],
+        "alcohol_disposition": "unmapped_intentionally",
+        "notes": "Alcoholic beverages is top-level spending that this variant does not map into any CPI category. It is reported as B, separately from the explicit out-of-scope exclusions X."
+      },
+      "authority": "Primary technical correction for review. Inactive."
+    },
+    {
+      "candidate_id": "A",
+      "mapping_id": "ce_table_to_cpi_major_groups_alcohol_inclusive_v0_2",
+      "name": "Alcohol-inclusive",
+      "purpose": "Add the CE Alcoholic beverages amount once to the corrected Food and beverages numerator and renormalize.",
+      "food_numerator": {
+        "add_ce_items": ["Food", "Alcoholic beverages"],
+        "alcohol_disposition": "mapped_to_CPI_FOOD_BEVERAGES",
+        "notes": "This is the only difference from candidate C. Every other category amount is identical before normalization, so each non-food weight equals its C value times I_C / I_A."
+      },
+      "authority": "Separate proposed methodology revision. Explicit opt-in for analysis only. Inactive."
+    }
+  ],
+  "price_index_note": "Both variants are priced with the same combined CPI Food and Beverages index. Neither variant is an alcohol-free price index, so candidate C pairs an alcohol-free weight with an alcohol-inclusive price relative.",
+  "relationship_to_legacy": {
+    "legacy_mapping_id": "ce_table_to_cpi_major_groups",
+    "legacy_mapping_artifact": "registry/artifacts/ce_table_to_cpi_mapping_v0_1.json",
+    "legacy_policy_artifact": "registry/policies/ce_weights_policy_v0_1.json",
+    "notes": "The legacy artifacts are preserved unchanged for provenance. The legacy expected_ce_item_labels list contains Telephone services and omits Alcoholic beverages, which is why alcohol was dropped silently rather than reported."
+  },
+  "metadata": {
+    "build_run_id": "SPEC_BUILD_2026-12-18_candidates_v0.2.0",
+    "git_sha": null,
+    "created_at": "2026-12-18T12:00:00Z"
+  }
+}

@@ -501,6 +501,11 @@ class TestSuccessfulFinalizationPublishes(unittest.TestCase):
             )
             weights["weights_year"] = 2024
             (curated / "weights_by_group_2024.json").write_text(json.dumps(weights))
+            # The real tree always carries the alias beside the year file, and
+            # the release runner now checks both against the approved-identity
+            # pin before computing. Writing only one would simulate a tree that
+            # cannot occur.
+            (curated / "weights_by_group_latest.json").write_text(json.dumps(weights))
             categories = sorted({row["category_id"] for row in weights["rows"]})
             cpi = {"data": [
                 {"period": base_period, **{cat: 100.0 for cat in categories}},
