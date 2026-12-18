@@ -30,7 +30,9 @@ workbook, which is stated rather than claimed as covered:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import time
 import tempfile
 import unittest
 from decimal import Decimal, getcontext
@@ -1079,26 +1081,46 @@ class TestPersistence(unittest.TestCase):
             self.assertEqual(len(sorted(out.iterdir())), 4)
 
     def test_two_clean_builds_agree_once_run_metadata_is_isolated(self):
+        """Build twice from one workbook file, so the source really is identical.
+
+        Building from two separately generated workbooks would compare two
+        different ``source_checksum`` values, because a saved XLSX carries the
+        clock. That is the generator varying, not the builder.
+        """
         with _Tmp() as tmp:
+            workbook = write_valid_2023(tmp / "ce.xlsx")
             documents = []
             for run in ("a", "b"):
-                built = self._built(tmp / run)
-                out = tmp / f"out-{run}"
-                written = write_candidate_outputs(built, out, repo_root=REPO_ROOT,
+                built = build(workbook, "C")[1]
+                written = write_candidate_outputs(built, tmp / f"out-{run}",
+                                                  repo_root=REPO_ROOT,
                                                   **self.WRITE_KWARGS)
                 documents.append((json.loads(written["weights"].read_text()),
                                   json.loads(written["ledger"].read_text())))
             (weights_a, ledger_a), (weights_b, ledger_b) = documents
         for document in (weights_a, weights_b):
             document["metadata"].pop("git_sha", None)
-            document["metadata"]["source_file"] = ""
-        for document in (ledger_a, ledger_b):
-            document["source"]["workbook_path"] = ""
         self.assertEqual(weights_a, weights_b)
-        self.assertEqual(ledger_a["reconciliation"], ledger_b["reconciliation"])
-        self.assertEqual(ledger_a["amounts_percentage_points"],
-                         ledger_b["amounts_percentage_points"])
-        self.assertEqual(ledger_a["numeric_digest"], ledger_b["numeric_digest"])
+        self.assertEqual(ledger_a, ledger_b)
+
+    def test_the_generated_workbook_is_byte_stable(self):
+        """The factory must not embed the clock, or the test above goes flaky."""
+        with _Tmp() as tmp:
+            first = write_valid_2023(tmp / "a.xlsx").read_bytes()
+            time.sleep(1.05)   # cross a second boundary, which is what broke it
+            second = write_valid_2023(tmp / "b.xlsx").read_bytes()
+        self.assertEqual(hashlib.sha256(first).hexdigest(),
+                         hashlib.sha256(second).hexdigest())
+
+    def test_two_builds_from_separate_workbooks_agree_on_every_number(self):
+        """Regenerating the table changes its bytes but none of its numbers."""
+        with _Tmp() as tmp:
+            a = build(write_valid_2023(tmp / "a.xlsx"), "C")[1]
+            b = build(write_valid_2023(tmp / "b.xlsx", filler_rows=0), "C")[1]
+        self.assertEqual(a.numeric_digest(), b.numeric_digest())
+        self.assertEqual(a.weights, b.weights)
+        self.assertEqual(a.amounts, b.amounts)
+        self.assertEqual(a.denominators, b.denominators)
 
 
 # --------------------------------------------------------------------------

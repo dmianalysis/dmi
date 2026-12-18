@@ -21,6 +21,10 @@ import json
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
+import re
+import zipfile
+from datetime import datetime
+
 import openpyxl
 from openpyxl.styles import Alignment
 
@@ -109,6 +113,39 @@ def filler(count: int, label: str = "Other detail", indent: int = 4) -> List[Row
     return rows
 
 
+#: Every generated workbook is stamped with this instant instead of the clock.
+#: openpyxl writes ``dcterms:created`` and ``dcterms:modified`` into
+#: ``docProps/core.xml`` and takes each ZIP member's timestamp from
+#: ``time.localtime()``, so two identical tables written a second apart would
+#: otherwise differ in bytes — and therefore in SHA-256. A test that builds the
+#: same table twice would then compare two different source checksums and fail
+#: only when the two writes happened to straddle a second boundary.
+FIXED_TIMESTAMP = datetime(2023, 1, 1, 0, 0, 0)
+_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+_CREATED = re.compile(
+    rb"(<dcterms:(?:created|modified)[^>]*>)[^<]*(</dcterms:(?:created|modified)>)")
+
+
+def _make_deterministic(path: Path) -> Path:
+    """Rewrite a saved workbook so its bytes depend only on its contents."""
+    with zipfile.ZipFile(path) as archive:
+        members = [(info.filename, archive.read(info.filename))
+                   for info in archive.infolist()]
+    stamp = FIXED_TIMESTAMP.strftime("%Y-%m-%dT%H:%M:%SZ").encode("ascii")
+    rewritten = []
+    for name, data in members:
+        if name == "docProps/core.xml":
+            data = _CREATED.sub(rb"\g<1>" + stamp + rb"\g<2>", data)
+        rewritten.append((name, data))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in rewritten:
+            info = zipfile.ZipInfo(name, date_time=_ZIP_DATE_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o600 << 16
+            archive.writestr(info, data)
+    return path
+
+
 def write_workbook(
     path: Path,
     body: Iterable[Row],
@@ -147,9 +184,11 @@ def write_workbook(
     for name in extra_sheets:
         workbook.create_sheet(name)
 
+    workbook.properties.created = FIXED_TIMESTAMP
+    workbook.properties.modified = FIXED_TIMESTAMP
     path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(path)
-    return path
+    return _make_deterministic(path)
 
 
 # --------------------------------------------------------------------------
