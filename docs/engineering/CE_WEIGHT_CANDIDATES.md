@@ -103,6 +103,10 @@ Q1–Q5 — above 100 for four of the five groups — and nothing compared them 
 
 ## The accounting identities
 
+These hold exactly, at source precision, with no tolerance. The only tolerance
+anywhere is the ±0.70 point bound on the parent total `T` against 100, which
+exists because the published shares carry one decimal place.
+
 For each quintile, in source percentage points:
 
 | symbol | meaning |
@@ -205,20 +209,59 @@ resolving inside `data/`, `deploy/`, `web/`, `registry/` or `schemas/` is
 refused, including through a symlink. Two clean builds agree once `created_at`,
 `git_sha` and the workbook path are isolated.
 
-### The pair is validated against itself
+### Internal validation and source verification are different checks
 
-Schema validation proves each document is shaped correctly. It cannot see that
-one belongs to a different build than the other, that a weight was edited, or
-that a reconciliation total no longer follows from the source cells. So the pair
-is also checked against itself, entirely from the documents: the candidate,
-mapping, rules digest, run identity, vintage and source must agree across both;
-the declared numerical identity must be the digest of the rows actually present;
-the key set must be exactly the expected 40; and every group's arithmetic is
-recomputed from the ledger's own source cells — mapped amounts against the
-denominator, the budget identity, the residual, the telephone transfer against
-the cell it came from and its parent bound, and each weight against its own
-amount over its own denominator. A correct per-group sum is never accepted as
-evidence: swapping two categories leaves every sum at exactly one.
+**Internal validation** (`validate_candidate_documents`) proves a pair is
+coherent. Schema validation shows each document is shaped correctly; the
+cross-document pass adds what a schema cannot see — that one document belongs to
+a different build than the other, that a weight was edited, or that a
+reconciliation total no longer follows from the cells. It checks that the
+candidate, mapping, rules digest, run identity, vintage and source agree across
+both documents; that the declared numerical identity is the digest of the rows
+present; that the key set is exactly the reviewed 5 x 8; and that every group's
+arithmetic follows from the ledger's own source cells.
+
+The expected group and category sets come from the reviewed contract, never from
+the pair being inspected. Inferring them from the documents would make a pair
+that consistently dropped or renamed a group self-consistent, and so acceptable.
+
+**What internal validation cannot do** is tell whether those cells are the
+source's cells, whether the recipe applied is the one requested, or whether the
+trust label is true. It reads the ledger's own numbers, so a pair in which the
+cells were altered, a different recipe was used, or `source_trust` was forged is
+perfectly coherent. Every one of those passed internal validation.
+
+**Source verification** (`verify_candidate_against_source`) answers the other
+question: does this candidate follow from the reviewed source and the reviewed
+recipe? It needs evidence the documents do not contain, so the ledger carries
+the exact bytes that were hashed and parsed. At the export boundary those bytes
+are re-hashed, re-parsed through the same parser, and the entire calculation is
+rebuilt from the result using the definitions read from the checkout. The
+supplied object, both in-memory documents and the actual serialized pair are
+then compared against that reconstruction — every group, every category,
+including the ones nothing was expected to touch.
+
+A frozen dataclass still holds mutable dictionaries, and a caller can build a
+replacement instance, so `source_trust` and `workbook_sha256` are treated as
+claims and checked against the bytes. A candidate carrying no bytes is refused:
+absent evidence is never a pass. A real export must complete both checks.
+
+A correct sum is never accepted as evidence. Swapping two categories, or two
+parent shares, leaves every total intact; only a comparison against
+independently derived amounts sees it.
+
+### What the writer requires
+
+A real export must satisfy, in order: the rules fingerprint recomputed from the
+reviewed rules; the reviewed artifact version; the requested label resolved
+against the reviewed variants; the source bytes present and hashing to what the
+ledger claims; the reviewed workbook digest when the trust level is `pinned`;
+a re-parse of those bytes agreeing with the ledger on every coordinate,
+disposition and cell; the reviewed group and category sets; a rebuilt
+calculation agreeing on every amount, denominator, weight, reconciliation figure
+and the numerical digest; and `I_A - I_C = B` for every group, which no single
+candidate can establish alone. The output filename comes from the verified
+identity, so a relabelled object cannot choose its own name.
 
 Each build produces a weights document that validates against the intended
 [`schemas/weights.schema.json`](../../schemas/weights.schema.json), with full
