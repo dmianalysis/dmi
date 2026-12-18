@@ -113,6 +113,16 @@ REVIEWED_DEFINITION_SHA256 = (
 
 #: Revisions of the calculation and the builder, which are properties of this
 #: code rather than of a caller's arguments.
+#: Format version of the ledger document. Distinct from the candidate
+#: artifact version (0.3.0): the document's shape and the reviewed rules move
+#: independently.
+LEDGER_VERSION = "0.2.0"
+
+#: How numeric_digest is computed, as declared in common_rules.numeric_digest.
+#: A document that names a different algorithm is describing a digest nobody
+#: computed; the computation itself is unchanged.
+NUMERIC_DIGEST_ALGORITHM = "sha256/group|category|float.hex"
+
 CALCULATION_REVISION = "ce_candidate_calculation/0.2.0"
 BUILDER_REVISION = "ce_weights_builder/0.2.0"
 
@@ -484,7 +494,7 @@ class CELedger:
 
     def to_dict(self) -> Dict:
         return {
-            "ledger_version": "0.2.0",
+            "ledger_version": LEDGER_VERSION,
             "source": {
                 "sheet_name": self.sheet_name,
                 "workbook_path": self.workbook_path,
@@ -673,7 +683,6 @@ def extract_ce_ledger(
     *,
     weights_year: int,
     candidates: Optional[Dict] = None,
-    candidates_path: Path = DEFAULT_CANDIDATES_PATH,
     source_trust: str = SOURCE_TRUST_PINNED,
     expect_source_sha256: Optional[str] = None,
 ) -> CELedger:
@@ -682,8 +691,32 @@ def extract_ce_ledger(
     Raises :class:`UnsupportedCETable` rather than routing an unexpected table
     through rules written for a different one, and :class:`CETableError` with
     the offending sheet, row, group and rule for any structural violation.
+
+    For a pinned parse the definitions are the reviewed ones held by the
+    running code, whatever the caller passes. The default used to be
+    ``load_candidates_artifact(DEFAULT_CANDIDATES_PATH)`` on a *relative* path,
+    so running from a directory holding a substitute registry made that
+    substitute the authority; and a supplied dictionary was taken at face
+    value, so changing one field in a copy let an unreviewed workbook acquire a
+    pinned label. A supplied artifact, path or checksum can add a check and can
+    shape an explicitly test-only parse; none of them can establish trust.
     """
-    candidates = candidates or load_candidates_artifact(candidates_path)
+    reviewed = reviewed_contract()
+    if candidates is None:
+        candidates = reviewed
+    elif source_trust == SOURCE_TRUST_PINNED:
+        supplied = definition_fingerprint(candidates)
+        if supplied != definition_fingerprint(reviewed):
+            raise UnsupportedCETable(
+                "a pinned parse uses the reviewed definitions, and the supplied "
+                "definitions are not them.\n"
+                f"  reviewed definition sha256 {REVIEWED_DEFINITION_SHA256}\n"
+                f"  supplied definition sha256 {supplied}\n"
+                "Pass source_trust='test-only-unverified' to parse with "
+                "alternative definitions; such a build is marked test-only and "
+                "is not a candidate export."
+            )
+        candidates = reviewed
     applies = candidates["applies_to"]
     rules = candidates["common_rules"]
 
@@ -706,7 +739,8 @@ def extract_ce_ledger(
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
 
-    pinned = applies["workbook_sha256"]
+    # Held in code, so no dictionary reachable from a caller can move it.
+    pinned = REVIEWED_WORKBOOK_SHA256
     if source_trust == SOURCE_TRUST_PINNED:
         if digest != pinned:
             raise UnsupportedCETable(
@@ -964,14 +998,13 @@ def build_candidate_weights(
     candidate_id: str,
     *,
     candidates: Optional[Dict] = None,
-    candidates_path: Path = DEFAULT_CANDIDATES_PATH,
 ) -> CandidateWeights:
     """Apply one candidate's recipe to a validated ledger.
 
     Counts each expenditure once, performs the telephone transfer once, proves
     the budget identities at source precision, and normalizes only afterwards.
     """
-    candidates = candidates or load_candidates_artifact(candidates_path)
+    candidates = reviewed_contract() if candidates is None else candidates
     rules = candidates["common_rules"]
     variant = _variant(candidates, candidate_id)
     groups = ledger.group_ids
@@ -1003,6 +1036,19 @@ def build_candidate_weights(
         credit_category = transfer["credit"]["to"]
         if transfer["debit"].get("times", 1) != 1 or transfer["credit"].get("times", 1) != 1:
             raise CandidateError("a transfer must debit once and credit once")
+        # Checked before the dereference: a ledger missing the nested item used
+        # to raise a bare KeyError from this line, which is not a domain error
+        # and tells a caller nothing about which item is absent. Substituting
+        # zero or skipping the transfer would silently change the arithmetic
+        # instead, so neither is acceptable.
+        if tel_label not in ledger.items:
+            raise CandidateError(
+                f"the ledger does not carry {tel_label!r}, which the reviewed "
+                f"rules require exactly once under {housing_label!r}: its "
+                f"amount is deducted from {housing_label!r} and credited to "
+                f"{credit_category!r}, so the calculation cannot proceed "
+                "without it"
+            )
         tel_item = ledger.items[tel_label]
         if tel_item.parent_label != housing_label:
             raise CandidateError(
@@ -1213,6 +1259,27 @@ def _ledger_disagreements(claimed: CELedger, derived: CELedger) -> List[str]:
     return problems
 
 
+def _reconciliation_key_problems(supplied, expected, description: str) -> List[str]:
+    """Compare each group's named quantities in both directions.
+
+    Iterating only over the expected names leaves an extra one unexamined, so a
+    supplied ``undeclared`` quantity was neither used nor reported: the rebuilt
+    object simply did not carry it, and the export succeeded. A field that is
+    discarded was still accepted.
+    """
+    problems: List[str] = []
+    for gid in sorted(set(supplied) | set(expected)):
+        mine = set((supplied.get(gid) or {}))
+        theirs = set((expected.get(gid) or {}))
+        if mine != theirs:
+            problems.append(
+                f"{gid}: the {description} names {sorted(mine)}, not the "
+                f"reviewed {sorted(theirs)}: unexpected {sorted(mine - theirs)}, "
+                f"missing {sorted(theirs - mine)}"
+            )
+    return problems
+
+
 def _candidate_disagreements(
     claimed: CandidateWeights, derived: CandidateWeights
 ) -> List[str]:
@@ -1296,6 +1363,9 @@ def _candidate_disagreements(
                     f"{gid}/{cid}: weight {mine!r} is not the weight derived from "
                     f"the source cells ({derived.weights[gid][cid]!r})"
                 )
+    problems.extend(_reconciliation_key_problems(
+        claimed.reconciliation, derived.reconciliation,
+        "supplied reconciliation"))
     for gid in sorted(derived.reconciliation):
         for key in sorted(derived.reconciliation[gid]):
             mine = claimed.reconciliation.get(gid, {}).get(key)
@@ -1361,6 +1431,145 @@ def ledger_from_document(ledger_doc: Dict) -> CELedger:
     )
 
 
+def _ledger_structure_problems(ledger_doc: Dict, reviewed: Dict) -> List[str]:
+    """Check the ledger's raw arrays before anything projects them.
+
+    Everything downstream keys items by label and shares by group id, so a
+    dictionary comprehension is the last moment a renamed item, a fifteenth
+    parent, a sixth share or a missing nested item is still visible. After
+    projection a rename looks like a different-but-complete set, an extra
+    parent with zero shares changes no total, and an extra share is simply
+    never read. These checks compare the raw arrays against the reviewed item
+    and group definitions, in both directions, independently of array order and
+    without needing the workbook bytes.
+    """
+    rules = reviewed["common_rules"]
+    problems: List[str] = []
+
+    # --- the five income-group columns, by meaning -------------------------
+    required_headers = rules["group_columns"]["required_headers"]
+    entries = ledger_doc.get("groups") or []
+    seen_ids = [entry.get("group_id") for entry in entries]
+    if sorted(seen_ids) != sorted(required_headers):
+        problems.append(
+            f"the ledger's group columns are {sorted(seen_ids)}, not the "
+            f"reviewed {sorted(required_headers)}"
+        )
+    else:
+        for entry in entries:
+            gid = entry.get("group_id")
+            # Each header is checked against its own meaning, so swapping two
+            # headers fails even though the set of headers is unchanged. The
+            # parser's own normalization is used, which is why a legitimate
+            # column reordering -- different column_index, same label on the
+            # same group -- stays valid.
+            if _key(entry.get("header")) != _key(required_headers[gid]):
+                problems.append(
+                    f"the ledger's {gid} column is headed "
+                    f"{entry.get('header')!r}, which does not normalize to the "
+                    f"reviewed meaning {required_headers[gid]!r}. Q1 is the "
+                    "lowest fifth and Q5 the highest; the headers cannot be "
+                    "exchanged."
+                )
+
+    # --- exactly the reviewed items, each exactly once ---------------------
+    top_level = {item["ce_item_label"]: item
+                 for item in rules["required_top_level_items"]}
+    nested = {item["ce_item_label"]: item
+              for item in rules["required_nested_items"]}
+    items = ledger_doc.get("items") or []
+    labels = [item.get("ce_item_label") for item in items]
+    duplicated = sorted({label for label in labels if labels.count(label) > 1})
+    if duplicated:
+        problems.append(
+            f"the ledger lists {duplicated} more than once; each reviewed item "
+            "appears exactly once"
+        )
+    expected_labels = set(top_level) | set(nested)
+    unexpected = sorted(set(labels) - expected_labels)
+    missing = sorted(expected_labels - set(labels))
+    if unexpected or missing:
+        problems.append(
+            f"the ledger's items are not the {len(top_level)} reviewed "
+            f"top-level items and the {len(nested)} required nested item: "
+            f"unexpected {unexpected}, missing {missing}"
+        )
+    if problems:
+        return problems
+
+    # --- disposition, nesting and indentation ------------------------------
+    top_indent = int(rules["hierarchy"]["top_level_indent"])
+    for item in items:
+        label = item["ce_item_label"]
+        declared = top_level.get(label) or nested[label]
+        if label in top_level:
+            if item.get("disposition") != declared["disposition"]:
+                problems.append(
+                    f"ledger item {label!r} is recorded as "
+                    f"{item.get('disposition')!r}; the reviewed disposition is "
+                    f"{declared['disposition']!r}"
+                )
+            if item.get("parent_label") is not None:
+                problems.append(
+                    f"ledger item {label!r} is a reviewed top-level item but is "
+                    f"nested under {item.get('parent_label')!r}"
+                )
+            if int(item.get("indent", -1)) != top_indent:
+                problems.append(
+                    f"ledger item {label!r} sits at indent "
+                    f"{item.get('indent')}, not the top-level indent "
+                    f"{top_indent}"
+                )
+        else:
+            if item.get("parent_label") != declared["nested_under"]:
+                problems.append(
+                    f"ledger item {label!r} is nested under "
+                    f"{item.get('parent_label')!r}; the rules place it under "
+                    f"{declared['nested_under']!r}"
+                )
+            if int(item.get("indent", -1)) < int(declared["minimum_indent"]):
+                problems.append(
+                    f"ledger item {label!r} is at indent {item.get('indent')}; "
+                    f"the rules require at least "
+                    f"{declared['minimum_indent']} so it cannot be a top-level "
+                    "parent"
+                )
+
+        # --- the reviewed row relationships --------------------------------
+        # Expressed as relationships, not as workbook row numbers, which differ
+        # between the published table and any regenerated one.
+        label_row = item.get("label_row")
+        mean_row = item.get("mean_row")
+        share_row = item.get("share_row")
+        if None in (label_row, mean_row, share_row):
+            problems.append(f"ledger item {label!r} does not state all three rows")
+            continue
+        if not label_row < mean_row:
+            problems.append(
+                f"ledger item {label!r} places its label on row {label_row} and "
+                f"its Mean on row {mean_row}; the label precedes Mean"
+            )
+        if share_row != mean_row + 1:
+            problems.append(
+                f"ledger item {label!r} places Share on row {share_row} and Mean "
+                f"on row {mean_row}; Share immediately follows Mean inside the "
+                "expenditure block, and the two are never the same row"
+            )
+
+    # --- exactly the five reviewed shares on every item --------------------
+    for item in items:
+        observed = sorted((item.get("shares") or {}))
+        if observed != sorted(required_headers):
+            problems.append(
+                f"ledger item {item['ce_item_label']!r} carries shares for "
+                f"{observed}, not the reviewed {sorted(required_headers)}: "
+                f"unexpected {sorted(set(observed) - set(required_headers))}, "
+                f"missing {sorted(set(required_headers) - set(observed))}. "
+                "Excluded items are read in every group too."
+            )
+    return problems
+
+
 def _contract_problems(weights_doc: Dict, ledger_doc: Dict, reviewed: Dict) -> List[str]:
     """Claims in the pair that contradict the trusted definition.
 
@@ -1405,6 +1614,12 @@ def _contract_problems(weights_doc: Dict, ledger_doc: Dict, reviewed: Dict) -> L
             f"BLS_CE_{int(applies['weights_year'])}_TABLE_"
             f"{int(applies['bls_table_number'])}"
         ),
+        # Fixed by the definition and by this code, not by the build. A
+        # construction fault that rewrote one of these after the figures were
+        # computed used to travel all the way to disk, because nothing compared
+        # them with anything.
+        "source_dataset_id": str(reviewed["source_dataset_id"]),
+        "numeric_digest_algorithm": NUMERIC_DIGEST_ALGORITHM,
     }
     for field, want in expected.items():
         got = metadata.get(field)
@@ -1439,6 +1654,12 @@ def _contract_problems(weights_doc: Dict, ledger_doc: Dict, reviewed: Dict) -> L
                 f"({REVIEWED_WORKBOOK_SHA256!r}). A pinned export is defined "
                 "against one workbook."
             )
+    if ledger_doc.get("ledger_version") != LEDGER_VERSION:
+        problems.append(
+            f"the ledger declares ledger_version="
+            f"{ledger_doc.get('ledger_version')!r}, not the reviewed ledger "
+            f"format version {LEDGER_VERSION!r}"
+        )
     if ledger_doc.get("source", {}).get("source_trust") != trust:
         problems.append("the two documents disagree on source_trust")
     for field, key in (("bls_table_number", "bls_table_number"),
@@ -1495,6 +1716,9 @@ def _recomputation_problems(
                 f"{gid}: denominator {got!r} does not follow from the stated "
                 f"cells ({want!r})"
             )
+    problems.extend(_reconciliation_key_problems(
+        ledger_doc.get("reconciliation") or {}, expected.reconciliation,
+        "serialized reconciliation"))
     for gid in sorted(expected.reconciliation):
         for key in sorted(expected.reconciliation[gid]):
             got = ledger_doc.get("reconciliation", {}).get(gid, {}).get(key)
@@ -1765,6 +1989,7 @@ def validate_candidate_documents(
         rules = reviewed["common_rules"]
         problems.extend(_cross_document_problems(
             weights_doc, ledger_doc,
+            reviewed=reviewed,
             reviewed_groups=reviewed_group_ids(rules),
             reviewed_categories=reviewed_category_ids(rules),
         ))
@@ -1787,6 +2012,7 @@ def _cross_document_problems(
     weights_doc: Dict,
     ledger_doc: Dict,
     *,
+    reviewed: Dict,
     reviewed_groups: Sequence[str],
     reviewed_categories: Sequence[str],
 ) -> List[str]:
@@ -1908,9 +2134,9 @@ def _cross_document_problems(
                 f"ledger item {item.get('ce_item_label')!r} has no disposition; "
                 "every source cell must state how it was used"
             )
-    labels = [item.get("ce_item_label") for item in items]
-    if len(labels) != len(set(labels)):
-        problems.append("the ledger lists the same source item more than once")
+
+    # --- the raw arrays, before any projection keys them -------------------
+    problems.extend(_ledger_structure_problems(ledger_doc, reviewed))
 
     if problems:
         return problems
@@ -2083,7 +2309,7 @@ def build_weights_document(
         "grouping": ledger.grouping,
         "rows": candidate.rows(),
         "metadata": {
-            "source_dataset_id": "BLS_CE_TABLES",
+            "source_dataset_id": str(reviewed_contract()["source_dataset_id"]),
             "source_release_id": source_release_id,
             "crosswalk_version": candidates_artifact_version,
             "build_run_id": build_run_id,
@@ -2098,7 +2324,7 @@ def build_weights_document(
             "policy_revision": policy_revision,
             "calculation_revision": calculation_revision,
             "builder_revision": builder_revision,
-            "numeric_digest_algorithm": "sha256/group|category|float.hex",
+            "numeric_digest_algorithm": NUMERIC_DIGEST_ALGORITHM,
             "numeric_digest": candidate.numeric_digest(),
             "rules_sha256": rules_sha256,
             "source_trust": ledger.source_trust,
@@ -2210,6 +2436,9 @@ def _assert_serialized_matches(
                 f"{gid}: the serialized denominator {got!r} is not the verified "
                 f"denominator {want!r}"
             )
+    problems.extend(_reconciliation_key_problems(
+        ledger_doc.get("reconciliation") or {}, verified.reconciliation,
+        "serialized reconciliation"))
     for gid in sorted(verified.reconciliation):
         for key in sorted(verified.reconciliation[gid]):
             got = ledger_doc.get("reconciliation", {}).get(gid, {}).get(key)

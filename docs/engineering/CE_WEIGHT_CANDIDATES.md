@@ -296,6 +296,30 @@ supplied root, so an alternate root cannot authorize a write into the real
 checkout. `data` is protected whole rather than by its known children, which had
 left `data/<anything-else>` writable.
 
+The parser is covered by the same rule, which it was not at first. Two channels
+still let a caller choose the definitions for a *pinned* parse:
+
+* the default was `load_candidates_artifact(DEFAULT_CANDIDATES_PATH)` on a
+  **relative** path, resolved against the current working directory, so running
+  from a directory that happened to contain
+  `registry/artifacts/ce_weight_candidates_v0_2.json` made that file the
+  authority;
+* a supplied `candidates=` dictionary was taken at face value.
+
+Either way a workbook that is not the reviewed one was parsed and the resulting
+ledger was labelled `pinned`. `extract_ce_ledger` now resolves its definitions
+through `reviewed_contract()`, compares any supplied dictionary against the
+complete reviewed definition — the workbook pin included — and refuses a
+conflict before returning a ledger. The pin it compares against is the module
+constant, so no dictionary reachable from a caller can move it. The
+`candidates_path` parameter is gone from both `extract_ce_ledger` and
+`build_candidate_weights`: a path is not an authority channel, and nothing
+passed one.
+
+Explicit `test-only-unverified` parsing is unaffected, which is what keeps the
+offline tests able to generate and deliberately corrupt workbooks. A pinned
+request is never silently downgraded to it; it fails, and says what it expected.
+
 ### Provenance is derived, not asserted
 
 `source_release_id` follows from the verified year and table
@@ -310,6 +334,53 @@ than written or silently corrected. Only `build_run_id`, `created_at` and
 deliberately unrelated to the operational approval policy version in
 `registry/policies/approved_weight_identities_v0_1.json`; a candidate export
 does not touch that policy.
+
+Three further fields are fixed by the definition or by this code rather than by
+a build, and were previously written without being compared with anything:
+`source_dataset_id` (`BLS_CE_TABLES`, from the reviewed definition),
+`numeric_digest_algorithm` (`sha256/group|category|float.hex`, which is how the
+digest is actually computed) and the ledger's `ledger_version` (`0.2.0`, the
+document format — deliberately distinct from the candidate artifact version
+`0.3.0`, since the shape of the document and the reviewed rules move
+independently). A construction fault that rewrote one of them after the figures
+were computed travelled all the way to disk. They are now part of the trusted
+expectations, so they are checked in standalone validation, on the in-memory
+pair before staging, and again on the parsed staged pair before the rename. The
+digest computation itself is unchanged, and no version was bumped.
+
+### The raw arrays are checked before anything projects them
+
+Everything downstream keys items by label and shares by group id. A dictionary
+comprehension is therefore the last moment at which a renamed item, an extra
+parent, a sixth share or a missing nested item is still visible, and five
+mutations survived precisely because the checks ran after it:
+
+| mutation | why projection hid it |
+| --- | --- |
+| `Cash contributions` renamed to `Unreviewed expense` | the set of labels was still complete and every figure still reconciled |
+| a fifteenth, zero-valued top-level item | it changed no total |
+| the Q1 and Q5 headers exchanged | the set of headers was unchanged; only each header's own meaning moved |
+| `Share` placed on the `Mean` row | no row relationship was enforced |
+| a `Q6` share on an excluded item | the group loop never looked it up |
+| `Telephone services` removed | the transfer dereferenced it and raised a bare `KeyError` |
+
+`_ledger_structure_problems` now compares the raw `groups` and `items` arrays
+against the reviewed item and group definitions before any of that: exactly the
+fourteen reviewed top-level items and the one required nested item, each
+appearing once, with the reviewed disposition, nesting and indentation; each
+`Q1`–`Q5` header normalized by the parser's own normalization and matched
+against *its own* reviewed meaning, so exchanging two of them fails while a
+legitimate column reordering stays valid; the reviewed row relationships, which
+are relationships rather than workbook row numbers — the label precedes `Mean`,
+with any gap allowed, and `Share` immediately follows `Mean`; and exactly the
+five reviewed group ids on every item's shares, excluded items included.
+
+The telephone transfer also checks for its item before dereferencing it and
+raises a `CandidateError` naming the item, the parent it belongs under and the
+category it is credited to. Substituting zero or skipping the transfer would
+change the arithmetic silently, so neither is acceptable.
+
+None of these checks needs the workbook bytes, and none depends on array order.
 
 ### What the writer requires
 
