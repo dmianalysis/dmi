@@ -7,19 +7,19 @@
       "detail": "During the 2025 lapse in federal appropriations, BLS could not collect October CPI survey data or conduct the Current Population Survey. The published CPI-U data lack required category indexes, and no October U-3 unemployment rate was produced. DMI therefore leaves October 2025 unestimated.",
       "sources": [
         {
-          "title": "BLS, 2025 federal government shutdown impact on the Consumer Price Index (October 2025 data availability: survey data could not be collected and the October 2025 index levels were not published)",
+          "title": "BLS, October 2025 CPI data availability (questions 2 and 3)",
           "url": "https://www.bls.gov/cpi/additional-resources/2025-federal-government-shutdown-impact-cpi-faq.htm"
         },
         {
-          "title": "BLS, 2025 federal government shutdown impact on the Current Population Survey (\"There are no CPS estimates for October 2025\")",
+          "title": "BLS, 2025 shutdown and the Current Population Survey",
           "url": "https://www.bls.gov/cps/methods/2025-federal-government-shutdown-impact-cps.htm"
         },
         {
-          "title": "BLS, Consumer Price Index - November 2025 (USDL-25-1584), Table 3: the October 2025 unadjusted index column is unavailable for the CPI-U category aggregates the DMI requires",
+          "title": "BLS, November 2025 CPI-U, Tables 1 and 3",
           "url": "https://www.bls.gov/news.release/archives/cpi_12182025.htm"
         },
         {
-          "title": "BLS, The Employment Situation - November 2025 (USDL-25-1581), Table A-15: no October 2025 U-3 rate; \"Data for October 2025 were not collected due to the federal government shutdown\"",
+          "title": "BLS, November 2025 Employment Situation, Table A-15",
           "url": "https://www.bls.gov/news.release/archives/empsit_12162025.htm"
         }
       ],
