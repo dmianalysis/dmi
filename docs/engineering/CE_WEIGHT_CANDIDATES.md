@@ -164,15 +164,61 @@ no download:
 python -m scripts.test_ce_pipeline \
     --workbook /path/to/cu-income-quintiles-before-taxes-2023.xlsx \
     --candidate C \
-    --output-dir /path/outside/the/repository/candidate-C \
-    --expect-workbook-sha256 ae0b61ad8e61b3b39466dad03d4e62fb39c13b155d9743a9adc1e15a5e791647
+    --output-dir /path/outside/the/repository/candidate-C
 ```
 
-The writer refuses any destination that resolves inside `data/`, `deploy/`,
-`web/`, `registry/` or `schemas/` — including through a symlink — refuses an
-existing output file, and validates both documents before anything reaches
-disk. Two clean builds agree once `created_at`, `git_sha` and the workbook path
-are isolated.
+### The source is pinned, not requested
+
+The workbook's bytes must hash to
+`ae0b61ad8e61b3b39466dad03d4e62fb39c13b155d9743a9adc1e15a5e791647`, the digest
+the reviewed rules were written against. That is enforced by default;
+`--expect-workbook-sha256` adds a further check and cannot relax it. The title
+must be the reviewed table title and must name the declared period, so a table
+of another year under the same heading is refused rather than relabelled. The
+file is read once and both worksheet views are parsed from that one byte
+snapshot, so the digest, the values and the indentation always describe the same
+input.
+
+The offline tests parse generated and deliberately corrupted workbooks through
+the real parser by passing `source_trust="test-only-unverified"`. Such a build
+is stamped as test-only in both documents and is not a candidate export; the
+command line offers no way to ask for it.
+
+### The candidate label is bound to its reviewed recipe
+
+`common_rules.reviewed_variants` is the authority for what `C` and `A` mean. A
+build resolves a label there, not in `variants`, and refuses to proceed when the
+two disagree on the mapping identifier, the food numerator, the canonical digest
+of the shared rules or the artifact version. Changing any recipe, transfer or
+reconciliation rule therefore invalidates every candidate label until the change
+is reviewed and re-pinned. There is deliberately no option to supply another
+rules file: a build is not entitled to redefine what `C` means.
+
+### The output is a complete pair or nothing
+
+The destination directory must not already exist. Both documents are written
+into a private staging directory on the same filesystem, re-read from those
+bytes, validated again as a serialized pair, and only then moved into place in
+one rename. A failure anywhere — including a short write — leaves no
+destination and touches nothing outside the staging directory. Any path
+resolving inside `data/`, `deploy/`, `web/`, `registry/` or `schemas/` is
+refused, including through a symlink. Two clean builds agree once `created_at`,
+`git_sha` and the workbook path are isolated.
+
+### The pair is validated against itself
+
+Schema validation proves each document is shaped correctly. It cannot see that
+one belongs to a different build than the other, that a weight was edited, or
+that a reconciliation total no longer follows from the source cells. So the pair
+is also checked against itself, entirely from the documents: the candidate,
+mapping, rules digest, run identity, vintage and source must agree across both;
+the declared numerical identity must be the digest of the rows actually present;
+the key set must be exactly the expected 40; and every group's arithmetic is
+recomputed from the ledger's own source cells — mapped amounts against the
+denominator, the budget identity, the residual, the telephone transfer against
+the cell it came from and its parent bound, and each weight against its own
+amount over its own denominator. A correct per-group sum is never accepted as
+evidence: swapping two categories leaves every sum at exactly one.
 
 Each build produces a weights document that validates against the intended
 [`schemas/weights.schema.json`](../../schemas/weights.schema.json), with full
@@ -206,10 +252,48 @@ requested `weights_year` is resolved, before any output is written. It reads
 both files the operational path depends on, the alias the monthly workflow
 takes `weights_year` from and the year file the calculator opens, and requires:
 
-* both to exist and to be the same weight set;
-* both to declare the vintage being computed;
-* that weight set's numeric digest to appear in the committed pin;
-* grouping, group ids, category ids and row count to match the approval.
+* both to exist, to be valid UTF-8 JSON objects, and each to be read and parsed
+  exactly once;
+* both to carry the same `numeric_digest` as each other;
+* both to carry the same `canonical_digest` as each other, so an alias that
+  misdescribes itself is refused even when the numbers agree;
+* the year file to declare the vintage being computed;
+* that `numeric_digest` to appear in the committed pin, and the
+  `canonical_digest` to match that same record;
+* for both documents: `weights_year`, `grouping`, `row_count`, `group_ids`,
+  `category_ids`, `metadata.source_checksum` and `metadata.source_file` to equal
+  the approval, and neither to declare any key in
+  `metadata_must_not_declare`;
+* the reviewed mapping artifact and the CE weights policy artifact named by the
+  approval to hash to the pinned values.
+
+### Two digests, and why the second one matters
+
+The `numeric_digest` covers the numbers alone, so reformatting a file is still
+the same weight set and changing one bit is not. The `canonical_digest` covers
+the *whole document*, serialized with sorted keys and no insignificant
+whitespace: the declared `weights_year`, the `grouping`, the recorded source and
+the metadata are all bound. Approving a digest is approving a described
+artifact, not forty anonymous floats.
+
+Without the second digest, the same forty approved numbers passed while the
+document misdescribed itself — relabelled as a later vintage, carrying an
+all-zero source checksum, or declaring candidate metadata. None of those changes
+a weight, and all of them are now refused, each by the specific rule it breaks.
+
+An approval record missing any required field, or sharing an `approval_id` or
+`canonical_digest` with another, is refused as ambiguous rather than
+interpreted. `numeric_digest` may repeat across records, because the same
+numbers can be approved for more than one document; the canonical digest tells
+those apart.
+
+### The verified rows are used once
+
+The guard returns the rows it verified, and `compute_dmi_release` computes from
+that snapshot. It does not reopen the file. Re-reading would reopen the gap the
+guard closes: anything substituted between the check and the read would be used,
+and the approval printed in the log would describe weights that were never used.
+Both specifications take the same path.
 
 The expected identity is read from the committed policy, never derived from the
 documents being checked, and the policy is resolved relative to the code rather
@@ -218,8 +302,16 @@ under an already-published `weights_year` is therefore refused even when every
 document is internally valid and every group still sums to one — including a
 balanced mutation that a sum check cannot see.
 
-The existing `vintage_change_policy` is unchanged and still gates a *year*
-change. This guard covers the case it cannot: a same-year replacement.
+### This is not the vintage policy
+
+`vintage_change_policy` in
+[`registry/policies/ce_weights_policy_v0_1.json`](../../registry/policies/ce_weights_policy_v0_1.json)
+reacts to `on_weights_year_change`: it gates a change of *year*. It does not
+react to a change of numbers within a year, and a weights correction is exactly
+that — so a same-year replacement passes it untouched. The approval guard is a
+separate and independent gate keyed on the identity of the weights themselves.
+Neither substitutes for the other: a same-year replacement is refused only by
+the guard, and a vintage change is refused by both.
 
 Approving C or A is a separate human decision and needs its own entry in that
 policy file. Listing their digests under `known_unapproved` records that they
