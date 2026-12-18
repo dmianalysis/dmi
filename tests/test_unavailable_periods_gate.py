@@ -482,20 +482,37 @@ class TestEveryReviewedMonthIsRefusedAsATarget(unittest.TestCase):
     def test_no_reviewed_month_is_also_published(self):
         self.assertEqual(sorted(set(self.entries) & self.published), [])
 
+    def first_unreviewed_after(self, latest):
+        """The first month after ``latest`` the registry does not list.
+
+        Walked rather than assumed: the month straight after the latest
+        release may itself be reviewed, and a test that took it for
+        granted would fail on a tree where consecutive months are
+        reviewed — which is a state the registry may legitimately reach.
+        """
+        index = month_index(latest) + 1
+        for _ in range(len(self.entries) + 24):
+            candidate = release_id_for(index)
+            if candidate not in self.entries:
+                return candidate
+            index += 1
+        self.fail("no unreviewed month within the search bound")
+
     def test_skipping_an_unreviewed_month_is_refused(self):
-        """A target two months past the latest release, over a free month."""
+        """A target one month past the first month nobody has reviewed."""
         latest = max(self.published)
-        skipped = release_id_for(month_index(latest) + 1)
-        target = release_id_for(month_index(latest) + 2)
-        self.assertNotIn(skipped, self.entries,
-                         "the premise is that the skipped month is unreviewed")
+        skipped = self.first_unreviewed_after(latest)
+        target = release_id_for(month_index(skipped) + 1)
+        self.assertNotIn(skipped, self.entries)
+        self.assertGreater(skipped, latest)
 
         problems = gap_problems(target, self.published, REGISTRY)
-        self.assertTrue(problems, f"{target} skips {skipped} unreviewed")
+        self.assertTrue(problems, f"{target} skips {skipped}, unreviewed")
         self.assertTrue(any(skipped in p and "no reviewed entry" in p
                             for p in problems), problems)
 
-        # And the month immediately after the latest release is publishable.
+        # That month is itself publishable: everything between it and the
+        # latest release, if anything, is reviewed.
         self.assertEqual(gap_problems(skipped, self.published, REGISTRY), [])
 
 
