@@ -1,11 +1,12 @@
 # Published Time-Series Calendar Gaps
 
 **Status:** 2026-01 **repaired** on 2026-12-17 (§2.4), with a standing
-reconciliation control to prevent recurrence (§6); 2025-10 still needs a
-reviewer decision (§3); 2026-10 is a reviewed exception and is correct as it
-stands (§4).
+reconciliation control to prevent recurrence (§6); 2025-10 is a reviewed
+exception under `dmianalysis/dmi#49`, effective on merge (§3); 2026-10 is
+a reviewed exception under `dmianalysis/dmi#40` (§4).
 **Record date:** 2026-12-16
 **Repair date:** 2026-12-17
+**2025-10 effective date:** on merge of `dmianalysis/dmi#49`
 **Scope:** `data/outputs/published/dmi_timeseries.json` only. No published DMI
 value, release manifest or calculation is implicated.
 **Related:** `registry/unavailable_periods.json`,
@@ -27,13 +28,14 @@ and has been repaired; two are not defects:
 
 | Month | Release published? | Registry entry? | Classification |
 | --- | --- | --- | --- |
-| 2025-10 | No | No | Absent, unclassified — needs review (§3) |
+| 2025-10 | No | **Yes** (`dmianalysis/dmi#49`, on merge) | Reviewed exception: required inputs were never published (§3) |
 | 2026-01 | **Yes** | No | Dataset gap — **repaired 2026-12-17** (§2.4) |
 | 2026-10 | No | **Yes** (`dmianalysis/dmi#40`) | Reviewed exception; correct |
 
-These are three different things and the dashboard labels them as three
-different things. Only 2026-10 is an approved unavailable reference period.
-Two calendar months remain absent, both correctly.
+Two calendar months remain absent, both correctly. Each is an approved
+unavailable reference period with its own reason, sources and approving
+pull request, and neither borrows the other's. Listing a month publishes
+nothing: the series carries no observation for either.
 
 ---
 
@@ -179,28 +181,190 @@ trend still unavailable because October 2026 breaks the window.
 
 ---
 
-## 3. Finding: October 2025 is absent and unclassified
+## 3. Finding: October 2025 is absent, and why
 
 No `dmi_release_2025-10.json` has ever existed in the repository, so the
 2026-03-22 backfill had nothing to add for that month; the 60 observations
 it added cover the 12 months of 2024-12 → 2025-12 excluding 2025-10.
 
-The reviewed entry for 2026-10 states the underlying fact:
+October 2025 predates the release manifest, whose earliest entry is
+2025-12. **Its absence from the manifest therefore establishes nothing
+about why it is absent** — fourteen years of legitimate history sit
+outside the manifest too (§6.2). The cause has to be established from the
+inputs the calculation requires and from the authorities that publish
+them.
 
-> BLS did not publish October 2025 CPI because of the 2025 lapse in federal
-> government appropriations.
+### 3.1 What the calculation requires
 
-October 2025 CPI is both October 2025's own inflation input and October
-2026's 12-month comparison base, so the same BLS non-publication plausibly
-explains both absences. **That inference is not recorded anywhere and is not
-asserted by this change.** The dashboard reports 2025-10 as absent and not
-yet classified, with no reason attached.
+`registry/series_catalog_v0_1.json` lists **nine** national CPI-U series,
+but the DMI weights **eight**. `CPI_ALL_ITEMS` (`CUUR0000SA0`) is
+reference-only, and `registry/category_registry_v0_1.json` says so in its
+own words: *"Included for reference/validation; not part of the v0.1
+group-weighted inflation category universe."* The eight weighted major
+groups are the required inputs:
 
-**Recommended:** a reviewer determines whether October 2025 meets the
-registry's standard and, if so, adds an entry in its own pull request with
-its own reason, sources and approval, exactly as `#40` did for 2026-10. This
-change does not add one, does not pre-write one, and treats the registry as
-reviewer-owned.
+| Input | Series | Where it is required |
+| --- | --- | --- |
+| Eight CPI-U national category **index levels**, not seasonally adjusted — Food and beverages, Housing, Apparel, Transportation, Medical care, Recreation, Education and communication, Other goods and services | `CUUR0000SAF`, `SAH`, `SAA`, `SAT`, `SAM`, `SAR`, `SAE`, `SAG` | `data/curated/weights_by_group_2023.json` |
+| The official **U-3** unemployment rate | `LNS14000000` | `registry/series_catalog_v0_1.json` → `slack.national_series` |
+| U-6, for the `slack_plus` specification only | `LNS13327709` | same, marked `optional` |
+
+Four places in the repository agree on the eight:
+
+- `data/curated/weights_by_group_2023.json` holds 40 rows — five
+  quintiles × **eight** `category_id`s, each quintile's weights summing
+  to 1.0. `CPI_ALL_ITEMS` appears in none of them.
+- `scripts/test_bls_api.py` builds `required_categories` *after*
+  dropping it: `[cat for cat in catalog[...]["categories"] if
+  cat["category_id"] != "CPI_ALL_ITEMS"]`.
+- `scripts/backfill_historical.py` excludes the same id when choosing
+  which series to fetch.
+- `data/staging/cpi_levels_2025_2026.json` carries eight category
+  columns and no All Items column.
+
+**The coverage validator does not decide what is required.**
+`dmi_pipeline/agents/bls_api_client.py::validate_category_coverage`
+checks the categories it is *passed*, for the reference period and for
+its 12-month lookback. The filter above is what determines that list; the
+validator only enforces it. A reading that made the validator the
+authority would put All Items among the required inputs, which the
+weights contradict.
+
+The lookback is named by `scripts/reference_period.py::year_over_year_base`:
+for 2026-10 it is 2025-10. So a missing October 2025 index level blocks
+October 2025 directly, as a current-month input, and blocks October 2026
+separately, as the base of its 12-month comparison. These are two
+distinct failures with one cause, and the repository already treats them
+separately — `scripts/monthly_release_watchdog.py::base_month` exists to
+recognise the second kind.
+
+### 3.2 What the sources establish
+
+**CPI.** BLS states that it could not collect October 2025 survey data
+during the lapse in appropriations, that it issued no October 2025 CPI
+news release, and that "the October 2025 index levels were not
+published" (FAQ Q7); for most series, "October 2025 indexes were not
+published" (Q10). In the November 2025 release, Table 1 carries the
+column headings `Relative importance Oct. 2025`, `Unadjusted indexes
+Nov. 2024 / Oct. 2025 / Nov. 2025`, and separate percent-change columns.
+The **unadjusted index column is distinct** from relative importance and
+from every percent change, and it is that column which is empty. A dash
+there is an unavailable observation, not a zero and not an unchanged
+index:
+
+| BLS row | DMI category | Series | Nov 2024 | **Oct 2025** | Nov 2025 |
+| --- | --- | --- | --- | --- | --- |
+| Table 1, Apparel | `CPI_APPAREL` | `CUUR0000SAA` | 129.542 | **—** | 129.763 |
+| Table 3, Housing | `CPI_HOUSING` | `CUUR0000SAH` | 338.048 | **—** | 349.973 |
+
+Both rows are weighted DMI inputs, one from each table, and the same dash
+runs through the October 2025 index column for the other six weighted
+groups. Two of the eight are enough to establish the constraint: the
+index the calculation needs does not exist for that month.
+
+**Not a blanket outage.** BLS "was able to retroactively acquire most of
+the nonsurvey data for October" and published October 2025 values for
+those series with the November data. Table 1 shows October 2025 index
+levels for Gasoline (277.021), New vehicles (178.723) and Used cars and
+trucks (186.962). Some October 2025 CPI data therefore exist. What is
+missing is the set of **category index levels the DMI aggregates**, and
+that is the constraint — not that CPI was wholly unpublished.
+
+**Unemployment.** CPS collection was suspended from 2025-10-01 through
+2025-11-12. BLS states that CPS data "were not collected for October 2025
+due to the lapse in appropriations and were not collected retroactively",
+that "There are no CPS estimates for October 2025", and that it issued no
+October 2025 Employment Situation release. In the November 2025
+Employment Situation, Table A-15 (alternative measures of labor
+underutilization) shows a dash in the October 2025 column, including the
+U-3 row; the tables carry the note "Data for October 2025 were not
+collected due to the federal government shutdown." September 2025 U-3 is
+4.4 and November 2025 is published either side of it. No October 2025 U-3
+rate exists to be used, and none will.
+
+### 3.3 What the repository itself shows
+
+| Check | Result |
+| --- | --- |
+| Staged CPI index levels, `data/staging/cpi_levels_2025_2026.json` | 2025-09 and 2025-11 carry all **eight weighted** categories; **2025-10 is absent entirely** |
+| Staged U-3, `data/staging/slack_u3_2025_2026.json` (the baseline input) | 2025-09 = 4.4, 2025-11 = 4.5; **2025-10 absent** |
+| Staged U-6, `data/staging/slack_u6_2025_2026.json` (optional, `slack_plus` only) | 2025-09 = 8.1, 2025-11 = **8.7**, 2025-12 = 8.4; **2025-10 absent** |
+| Release artifacts | `dmi_release_2025-09.json` and `dmi_release_2025-11.json` exist; no 2025-10 artifact anywhere |
+| Published series | the only two absent months in the whole 191-month span are 2025-10 and 2026-10 |
+
+The gap has data on both sides at every layer. That is what distinguishes
+a source outage from a truncated program: the backfill reached 2025-09
+and 2025-11 and produced five observations for each.
+
+Staged values are this repository's own vintage and need not match the
+figure a BLS release first printed. November 2025 U-3 is staged at 4.5,
+the revised value; the November 2025 Employment Situation first published
+4.6. Neither is wrong — they are different vintages of the same series,
+and the staged copy is what the calculation would have used.
+
+### 3.4 Two inferences, kept apart
+
+What the sources above document is an **input constraint**: the October
+2025 index levels for the eight weighted CPI-U categories and the
+official U-3 rate were never published, so the month cannot be computed
+from official data, then or now.
+
+What they do not document is the historical program's own reasoning. No
+contemporaneous record in this repository states why the 2026-03-22
+backfill skipped 2025-10 — only that no release artifact existed for it
+to add. That the omission was *caused by* the input constraint is a sound
+inference, and it is not the same thing as a documented decision. This
+record asserts the first and not the second.
+
+### 3.5 October 2025 classification
+
+The classification of October 2025 as a reviewed unavailable reference
+period takes effect upon merge of `dmianalysis/dmi#49`. Both October gaps
+remain unestimated. October 2026 retains its separate approval under
+`dmianalysis/dmi#40`.
+
+The **reference period** is 2025-10 — the month the DMI could not be
+computed for. The **effective date** is the merge of
+`dmianalysis/dmi#49`, which is when the registry begins to carry the
+entry. They are different dates and neither stands for the other.
+
+| Field | Value |
+| --- | --- |
+| `release_id` | `2025-10` |
+| `reason` | required October 2025 CPI-U category indexes and the official U-3 unemployment rate are unavailable |
+| `detail` | During the 2025 lapse in federal appropriations, BLS could not collect October CPI survey data or conduct the Current Population Survey. The published CPI-U data lack required category indexes, and no October U-3 unemployment rate was produced. DMI therefore leaves October 2025 unestimated. |
+| `sources` | the four BLS objects in §3.6 |
+| `approved_in` | `dmianalysis/dmi#49` |
+
+Nothing is estimated, interpolated or backfilled. Listing a period
+publishes nothing. The entry is added by hand, in a reviewed pull
+request, as `#40` was for 2026-10 — the registry stays reviewer-owned.
+
+### 3.6 Sources
+
+1. BLS, *2025 federal government shutdown impact on the Consumer Price
+   Index* —
+   `https://www.bls.gov/cpi/additional-resources/2025-federal-government-shutdown-impact-cpi-faq.htm`
+   (October 2025 collection, index levels not published, and Q16 on
+   October 2026 12-month changes)
+2. BLS, *2025 federal government shutdown impact on the Current
+   Population Survey* —
+   `https://www.bls.gov/cps/methods/2025-federal-government-shutdown-impact-cps.htm`
+   (no CPS estimates for October 2025, not collected retroactively)
+3. BLS, *Consumer Price Index — November 2025*, USDL-25-1584, Table 1
+   and Table 3 —
+   `https://www.bls.gov/news.release/archives/cpi_12182025.htm`
+   (the October 2025 unadjusted index column)
+4. BLS, *The Employment Situation — November 2025*, USDL-25-1581, Table
+   A-15 — `https://www.bls.gov/news.release/archives/empsit_12162025.htm`
+   (the U-3 row, October 2025)
+
+Within the first source, the questions carrying each claim are: **Q2**,
+that October 2025 was affected and survey data could not be collected;
+**Q3**, how the absence is shown in BLS products; **Q10**, that October
+2025 indexes were not published for most series; and **Q16**, that BLS
+will not publish October 2026 12-month percent changes where October 2025
+data are unavailable.
 
 ---
 
@@ -344,11 +508,17 @@ fourteen years of legitimate history. (Those two figures are this
 record's, not a test's: the manifest-era share grows with every
 release.)
 
-**An absent calendar month is not a defect.** October 2025 is absent and
-unclassified pending a reviewer's decision; October 2026 is an approved
-unavailable period. Neither is an error and the control infers nothing from
-a gap. What it checks is the inverse: a month the manifest says was
-*published* must be in the series.
+**An absent calendar month is not a defect.** Both October 2025 and
+October 2026 are absent and both are approved unavailable periods. Neither
+is an error and the control infers nothing from a gap — it did not infer
+one when October 2025 was unclassified, and classifying it changes nothing
+the control checks. What it checks is the inverse: a month the manifest
+says was *published* must be in the series.
+
+The control also does not require a reviewed month to predate or postdate
+the manifest. October 2025 sits before the manifest's first release and
+October 2026 within it; both are legitimate, and an entry is never read as
+evidence about publication (§5.1).
 
 ### 6.3 Where it runs
 
