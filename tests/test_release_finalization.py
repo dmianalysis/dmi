@@ -506,6 +506,24 @@ class TestSuccessfulFinalizationPublishes(unittest.TestCase):
             # pin before computing. Writing only one would simulate a tree that
             # cannot occur.
             (curated / "weights_by_group_latest.json").write_text(json.dumps(weights))
+            # 2024 is deliberately not an approved vintage: the production pin
+            # approves the 2023 document only, and relabelling it is refused.
+            # This test needs a different vintage to catch a dropped
+            # --weights-year argument, so it approves its own, inside its own
+            # disposable tree. The committed pin is untouched.
+            from tests.test_weights_identity_guard import (
+                install_test_only_approval,
+            )
+            import scripts.weights_identity as weights_identity_module
+
+            test_policy = install_test_only_approval(
+                tree.root, weights, approval_id="TEST_ONLY_FINALIZATION_2024",
+            )
+            policy_patch = patch.object(
+                weights_identity_module, "APPROVED_IDENTITIES_PATH", test_policy
+            )
+            self.addCleanup(policy_patch.stop)
+            policy_patch.start()
             categories = sorted({row["category_id"] for row in weights["rows"]})
             cpi = {"data": [
                 {"period": base_period, **{cat: 100.0 for cat in categories}},

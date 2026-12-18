@@ -30,10 +30,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmi_pipeline.agents.ce_weights_builder import numeric_digest
+import scripts.weights_identity as weights_identity_module
 from scripts.weights_identity import (
     APPROVED_IDENTITIES_PATH,
+    REQUIRED_APPROVAL_FIELDS,
     WeightsIdentityError,
     assert_approved_weights,
+    canonical_digest,
     weights_identity,
 )
 
@@ -102,6 +105,51 @@ def write_rows(path: Path, rows: list, *, weights_year: int = 2023) -> None:
     path.write_text(json.dumps(document, indent=2))
 
 
+def install_test_only_approval(tree_root: Path, document: dict, *,
+                               approval_id: str = "TEST_ONLY_VINTAGE") -> Path:
+    """Add one explicit approval for ``document`` inside a disposable tree.
+
+    Some tests genuinely need a weight vintage the production pin does not
+    approve — a simulated 2024 release, for instance. They get an approval of
+    their own, written into the tree's own copy of the policy, with
+    ``APPROVED_IDENTITIES_PATH`` pointed at that copy for the duration of the
+    test. The committed pin is never edited: ``TestThePinItself`` asserts it
+    still holds exactly one approval, the legacy one.
+
+    Returns the path to the test-only policy; the caller patches the module
+    constant to it.
+    """
+    policy = json.loads(APPROVED_IDENTITIES_PATH.read_text())
+    record = dict(policy["approved"][0])
+    metadata = document.get("metadata", {})
+    record.update(
+        approval_id=approval_id,
+        status="test_only",
+        weights_year=document["weights_year"],
+        grouping=document["grouping"],
+        row_count=len(document["rows"]),
+        numeric_digest=numeric_digest(document["rows"]),
+        canonical_digest=canonical_digest(document),
+        source_checksum=metadata.get("source_checksum"),
+        source_file=metadata.get("source_file"),
+        scope="Created by a test, inside a disposable tree. Never shipped.",
+    )
+    policy["approved"] = [policy["approved"][0], record]
+    target = tree_root / "registry" / "policies" / APPROVED_IDENTITIES_PATH.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(policy, indent=2) + "\n")
+    # The guard resolves the mapping and policy artifacts relative to the policy
+    # it is reading, and checks their content hashes. Put the real, unmodified
+    # artifacts where this copy of the policy expects them, so the binding is
+    # still enforced rather than side-stepped.
+    for relative in (record["mapping_artifact"], record["policy_artifact"]):
+        destination = tree_root / relative
+        if not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / relative, destination)
+    return target
+
+
 class TestThePinItself(unittest.TestCase):
 
     def test_the_legacy_pair_is_pinned_by_numerical_identity(self):
@@ -132,7 +180,8 @@ class TestThePinItself(unittest.TestCase):
             with self.subTest(relative=relative):
                 body = (ROOT / relative).read_bytes()
                 self.assertEqual(hashlib.sha256(body).hexdigest(), expected)
-        self.assertEqual(POLICY["enforced_identity"], "numeric_digest")
+        self.assertEqual(POLICY["enforced_identity"],
+                         ["numeric_digest", "canonical_digest"])
 
 
 class TestTheGuard(unittest.TestCase):
@@ -207,14 +256,40 @@ class TestTheGuard(unittest.TestCase):
             record = assert_approved_weights(2023, curated_dir=curated)
         self.assertEqual(record["approval_id"], APPROVED["approval_id"])
 
-    def test_a_future_vintage_with_the_approved_identity_is_accepted(self):
-        """Authorized replay and a simulated future release still work."""
+    def test_relabelling_the_approved_set_as_a_later_vintage_is_refused(self):
+        """The same 40 numbers under weights_year 2024 are not approved.
+
+        This is the whole point of binding approval to the document rather than
+        to the numbers. An earlier version of this test asserted the opposite
+        and passed.
+        """
         with _Curated() as curated:
             rows = legacy_document()["rows"]
-            write_rows(curated / "weights_by_group_2024.json", rows, weights_year=2024)
+            write_rows(curated / "weights_by_group_2024.json", rows,
+                       weights_year=2024)
             write_rows(curated / ALIAS, rows, weights_year=2024)
-            record = assert_approved_weights(2024, curated_dir=curated)
-        self.assertEqual(record["approval_id"], APPROVED["approval_id"])
+            with self.assertRaises(WeightsIdentityError) as caught:
+                assert_approved_weights(2024, curated_dir=curated)
+        message = str(caught.exception)
+        self.assertIn("covers weights_year=2023", message)
+        self.assertIn("A later weight vintage needs", message)
+
+    def test_an_explicit_test_only_approval_admits_another_vintage(self):
+        """A different vintage is admitted only by approving it explicitly."""
+        with _Curated() as curated:
+            tree_root = curated.parent
+            rows = legacy_document()["rows"]
+            write_rows(curated / "weights_by_group_2024.json", rows,
+                       weights_year=2024)
+            write_rows(curated / ALIAS, rows, weights_year=2024)
+            document = json.loads((curated / "weights_by_group_2024.json").read_text())
+            policy = install_test_only_approval(tree_root, document)
+            with patch.object(weights_identity_module,
+                              "APPROVED_IDENTITIES_PATH", policy):
+                approval = assert_approved_weights(
+                    2024, curated_dir=curated, repo_root=ROOT)
+        self.assertEqual(approval["approval_id"], "TEST_ONLY_VINTAGE")
+        self.assertEqual(approval["weights_year"], 2024)
 
     def test_disagreeing_years_are_rejected(self):
         with _Curated() as curated:
@@ -223,7 +298,9 @@ class TestTheGuard(unittest.TestCase):
             (curated / ALIAS).write_text(json.dumps(document))
             with self.assertRaises(WeightsIdentityError) as caught:
                 assert_approved_weights(2023, curated_dir=curated)
-        self.assertIn("declares weights_year", str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn("describe themselves differently", message)
+        self.assertIn("weights_year", message)
 
     def test_a_requested_year_that_does_not_match_the_files_is_rejected(self):
         with _Curated() as curated:
@@ -380,7 +457,21 @@ class TestTheReleaseBoundary(unittest.TestCase):
             self.assertIn("different weight sets", str(caught.exception))
             self.assertEqual(self._outputs_snapshot(tree), before)
 
-    def test_a_simulated_future_release_with_the_approved_identity_passes(self):
+    def test_a_later_reference_month_on_approved_2023_weights_passes(self):
+        """A future release is normal; a future weight vintage is not.
+
+        The reference period here is later than any published one, and the
+        weights are the approved 2023 set, unmodified. That must compute.
+        """
+        with self._tree() as tree:
+            self._stage(tree)
+            self.assertEqual(self._run(), 0)
+            raw = json.loads(
+                (tree.outputs / f"dmi_release_{self.PERIOD}.json").read_text()
+            )
+            self.assertEqual(raw["parameters"]["weights_year"], 2023)
+
+    def test_a_later_weight_vintage_is_refused_without_its_own_approval(self):
         with self._tree() as tree:
             self._stage(tree)
             curated = tree.root / "data" / "curated"
@@ -388,7 +479,30 @@ class TestTheReleaseBoundary(unittest.TestCase):
             write_rows(curated / "weights_by_group_2024.json", rows,
                        weights_year=2024)
             write_rows(curated / ALIAS, rows, weights_year=2024)
-            self.assertEqual(self._run(weights_year=2024), 0)
+            target = tree.outputs / f"dmi_release_{self.PERIOD}.json"
+            target.unlink(missing_ok=True)
+            before = self._outputs_snapshot(tree)
+            with self.assertRaises(SystemExit) as caught:
+                self._run(weights_year=2024)
+            self.assertIn("A later weight vintage needs", str(caught.exception))
+            self.assertFalse(target.exists())
+            self.assertEqual(self._outputs_snapshot(tree), before)
+
+    def test_a_simulated_future_vintage_passes_with_a_test_only_approval(self):
+        """The production pin stays immutable; the tree gets its own approval."""
+        with self._tree() as tree:
+            self._stage(tree)
+            curated = tree.root / "data" / "curated"
+            rows = legacy_document()["rows"]
+            write_rows(curated / "weights_by_group_2024.json", rows,
+                       weights_year=2024)
+            write_rows(curated / ALIAS, rows, weights_year=2024)
+            document = json.loads(
+                (curated / "weights_by_group_2024.json").read_text())
+            policy = install_test_only_approval(tree.root, document)
+            with patch.object(weights_identity_module,
+                              "APPROVED_IDENTITIES_PATH", policy):
+                self.assertEqual(self._run(weights_year=2024), 0)
             raw = json.loads(
                 (tree.outputs / f"dmi_release_{self.PERIOD}.json").read_text()
             )
@@ -407,3 +521,348 @@ class TestTheReleaseBoundary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------
+# regressions: approval must bind the whole identity, and the checked data
+# must be consumed once
+# --------------------------------------------------------------------------
+
+
+class TestApprovalBindsTheWholeIdentity(unittest.TestCase):
+    """The same forty approved numbers, in a document that misdescribes itself.
+
+    Every case here was accepted by the first implementation, which matched an
+    approval on ``numeric_digest`` alone. None of them changes a single weight.
+    """
+
+    def _refused(self, mutate, *, requested_year=2023):
+        with _Curated() as curated:
+            mutate(curated)
+            with self.assertRaises(WeightsIdentityError) as caught:
+                assert_approved_weights(requested_year, curated_dir=curated)
+        return str(caught.exception)
+
+    @staticmethod
+    def _edit(path: Path, change) -> None:
+        document = json.loads(path.read_text())
+        change(document)
+        path.write_text(json.dumps(document, indent=2) + "\n")
+
+    def _both(self, curated: Path, change) -> None:
+        for name in (YEAR_FILE, ALIAS):
+            self._edit(curated / name, change)
+
+    def test_both_files_relabelled_as_2024_are_refused(self):
+        def mutate(curated):
+            self._both(curated, lambda d: d.__setitem__("weights_year", 2024))
+            (curated / YEAR_FILE).rename(curated / "weights_by_group_2024.json")
+
+        message = self._refused(mutate, requested_year=2024)
+        self.assertIn("covers weights_year=2023", message)
+
+    def test_an_all_zero_source_checksum_is_refused(self):
+        message = self._refused(lambda c: self._both(
+            c, lambda d: d["metadata"].__setitem__("source_checksum", "0" * 64)))
+        self.assertIn("expects source_checksum=", message)
+
+    def test_a_different_source_file_is_refused(self):
+        message = self._refused(lambda c: self._both(
+            c, lambda d: d["metadata"].__setitem__(
+                "source_file", "data/raw/somewhere_else.xlsx")))
+        self.assertIn("expects source_file=", message)
+
+    def test_candidate_metadata_is_refused_however_it_is_worded(self):
+        def mutate(curated):
+            def change(document):
+                document["metadata"]["candidate_id"] = "C"
+                document["metadata"]["mapping_id"] = (
+                    "ce_table_to_cpi_major_groups_corrected_v0_2")
+                document["metadata"]["authorized_for_publication"] = False
+            self._both(curated, change)
+
+        message = self._refused(mutate)
+        self.assertIn("metadata declares", message)
+        self.assertIn("candidates are not approved", message)
+
+    def test_an_alias_that_claims_deciles_is_refused(self):
+        message = self._refused(lambda c: self._edit(
+            c / ALIAS, lambda d: d.__setitem__("grouping", "decile")))
+        self.assertIn("describe themselves differently", message)
+        self.assertIn("grouping", message)
+
+    def test_a_year_file_that_claims_deciles_is_refused(self):
+        message = self._refused(lambda c: self._edit(
+            c / YEAR_FILE, lambda d: d.__setitem__("grouping", "decile")))
+        self.assertIn("describe themselves differently", message)
+
+    def test_an_added_metadata_field_nobody_anticipated_is_refused(self):
+        """The canonical digest is the backstop for anything not named above."""
+        message = self._refused(lambda c: self._both(
+            c, lambda d: d["metadata"].__setitem__("reviewed_by", "nobody")))
+        self.assertIn("canonical_digest does not match", message)
+
+    def test_reformatting_the_files_is_still_approved(self):
+        """Whitespace and key order must stay harmless."""
+        with _Curated() as curated:
+            for name in (YEAR_FILE, ALIAS):
+                document = json.loads((curated / name).read_text())
+                reordered = {k: document[k] for k in reversed(list(document))}
+                (curated / name).write_text(
+                    json.dumps(reordered, indent=8, sort_keys=False))
+            approval = assert_approved_weights(2023, curated_dir=curated)
+        self.assertEqual(approval["approval_id"], APPROVED["approval_id"])
+
+    def test_the_approval_record_is_complete(self):
+        for field in REQUIRED_APPROVAL_FIELDS:
+            with self.subTest(field=field):
+                self.assertIsNotNone(APPROVED.get(field), field)
+        self.assertEqual(APPROVED["weights_year"], 2023)
+        self.assertEqual(
+            APPROVED["canonical_digest"],
+            canonical_digest(legacy_document()),
+        )
+
+    def test_an_incomplete_approval_record_is_refused(self):
+        for field in ("weights_year", "canonical_digest", "source_checksum",
+                      "metadata_must_not_declare", "mapping_artifact_sha256"):
+            with self.subTest(dropped=field), _Curated() as curated:
+                policy = json.loads(APPROVED_IDENTITIES_PATH.read_text())
+                policy["approved"][0].pop(field)
+                path = curated.parent / "partial_policy.json"
+                path.write_text(json.dumps(policy))
+                with self.assertRaises(WeightsIdentityError) as caught:
+                    assert_approved_weights(2023, curated_dir=curated,
+                                            policy_path=path, repo_root=ROOT)
+                message = str(caught.exception)
+                self.assertIn("is incomplete", message)
+                self.assertIn(field, message)
+
+    def test_two_approvals_of_the_same_document_are_refused_as_ambiguous(self):
+        with _Curated() as curated:
+            policy = json.loads(APPROVED_IDENTITIES_PATH.read_text())
+            policy["approved"].append(dict(policy["approved"][0],
+                                           approval_id="A_SECOND_OPINION"))
+            path = curated.parent / "ambiguous_policy.json"
+            path.write_text(json.dumps(policy))
+            with self.assertRaises(WeightsIdentityError) as caught:
+                assert_approved_weights(2023, curated_dir=curated,
+                                        policy_path=path, repo_root=ROOT)
+        message = str(caught.exception)
+        self.assertIn("duplicate canonical_digest", message)
+        self.assertIn("unambiguous", message)
+
+    def test_a_repeated_approval_id_is_refused(self):
+        with _Curated() as curated:
+            policy = json.loads(APPROVED_IDENTITIES_PATH.read_text())
+            twin = dict(policy["approved"][0], canonical_digest="f" * 64)
+            policy["approved"].append(twin)
+            path = curated.parent / "twin_policy.json"
+            path.write_text(json.dumps(policy))
+            with self.assertRaises(WeightsIdentityError) as caught:
+                assert_approved_weights(2023, curated_dir=curated,
+                                        policy_path=path, repo_root=ROOT)
+        self.assertIn("duplicate approval_id", str(caught.exception))
+
+    def test_the_reviewed_mapping_and_policy_are_bound_by_content(self):
+        for field in ("mapping_artifact", "policy_artifact"):
+            with self.subTest(artifact=field), _Curated() as curated:
+                tree = curated.parent
+                policy = json.loads(APPROVED_IDENTITIES_PATH.read_text())
+                record = policy["approved"][0]
+                for relative in (record["mapping_artifact"],
+                                 record["policy_artifact"]):
+                    destination = tree / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / relative, destination)
+                tampered = tree / record[field]
+                tampered.write_text(tampered.read_text() + "\n")
+                path = tree / "registry" / "policies" / APPROVED_IDENTITIES_PATH.name
+                path.write_text(json.dumps(policy))
+                with self.assertRaises(WeightsIdentityError) as caught:
+                    assert_approved_weights(2023, curated_dir=curated,
+                                            policy_path=path, repo_root=tree)
+                message = str(caught.exception)
+                self.assertIn("needs its own approval", message)
+                self.assertIn(record[field], message)
+
+    def test_the_committed_pin_approves_exactly_the_legacy_document(self):
+        """The production pin stays immutable; test-only approvals are not in it."""
+        self.assertEqual(len(POLICY["approved"]), 1)
+        self.assertEqual(POLICY["approved"][0]["approval_id"],
+                         "LEGACY_CE2023_QUINTILE_V0_1")
+        self.assertEqual(
+            sorted(entry["candidate_id"] for entry in POLICY["known_unapproved"]),
+            ["A", "C"],
+        )
+        approved_digests = {entry["numeric_digest"] for entry in POLICY["approved"]}
+        for entry in POLICY["known_unapproved"]:
+            self.assertNotIn(entry["numeric_digest"], approved_digests)
+
+
+class TestTheCheckedDataIsConsumedOnce(unittest.TestCase):
+    """The rows the guard verified must be the rows the release computes from.
+
+    The first implementation approved the year file and then let the calculator
+    reopen it. Replacing it in between was not detected: both specifications
+    exited 0 and the synthetic median moved from 7.54346 to 7.26201.
+
+    The probe here is deliberately not a bare mock. It asserts that the swap
+    actually fired, that the file on disk really does hold candidate C
+    afterwards, that the rows reaching the calculation are still P's, and that
+    the published median is unchanged — and a companion test proves C would in
+    fact have changed it, so an unchanged result cannot be mistaken for weights
+    that never mattered.
+    """
+
+    PERIOD = "2026-11"
+    #: The reference month's Food and Beverages level is lifted by this factor
+    #: so that the food weight, which is where C differs most from P, moves the
+    #: result. Without it a substitution could pass unnoticed.
+    FOOD_BUMP = 1.02
+
+    def _tree(self):
+        from tests.test_release_finalization import _RealTree
+        return _RealTree()
+
+    def _stage(self, tree):
+        from tests.test_reference_period_staging import FakeBLS, _quiet
+        from scripts import test_bls_api as fetch
+
+        shutil.copytree(ROOT / "registry", tree.root / "registry",
+                        dirs_exist_ok=True)
+        shutil.copytree(ROOT / "data" / "curated", tree.root / "data" / "curated")
+        bls = FakeBLS(last_published=self.PERIOD)
+        with bls.installed(), _quiet():
+            fetch.acquire(self.PERIOD)
+
+        staging = tree.root / "data" / "staging"
+        bumped = 0
+        for path in sorted(staging.glob("cpi_levels_*.json")):
+            document = json.loads(path.read_text())
+            for row in document["data"]:
+                if str(row.get("period")) == self.PERIOD:
+                    row["CPI_FOOD_BEVERAGES"] *= self.FOOD_BUMP
+                    bumped += 1
+            path.write_text(json.dumps(document, indent=2))
+        if bumped != 1:
+            raise AssertionError(
+                f"expected one reference-month food level to bump, bumped {bumped}"
+            )
+        # FakeBLS stages U-3 only; slack_plus needs a U-6 series. The level is
+        # irrelevant to what is being probed, so it is derived offline.
+        for u3 in sorted(staging.glob("slack_u3_*.json")):
+            rows = json.loads(u3.read_text())
+            for row in rows:
+                row["value"] = round(float(row["value"]) + 3.4, 4)
+            u3.with_name(u3.name.replace("slack_u3_", "slack_u6_")).write_text(
+                json.dumps(rows, indent=2)
+            )
+        return bls
+
+    def _run(self, tree, spec, bls, *, swap_to=None, used=None):
+        import scripts.compute_dmi_release as runner
+        from tests.test_reference_period_staging import _quiet
+
+        curated = tree.root / "data" / "curated"
+        fired = {"count": 0}
+        patches = []
+
+        if swap_to is not None:
+            real_guard = runner.assert_approved_weights
+
+            def swap_after_approval(*args, **kwargs):
+                approval = real_guard(*args, **kwargs)
+                write_rows(curated / YEAR_FILE, candidate_rows(swap_to))
+                fired["count"] += 1
+                return approval
+
+            patches.append(patch.object(runner, "assert_approved_weights",
+                                        swap_after_approval))
+
+        if used is not None:
+            real_compute = runner.compute_dmi_for_period
+
+            def record(*args, **kwargs):
+                frame = kwargs["weights_df"]
+                used.append(numeric_digest([
+                    {"group_id": g, "category_id": c, "weight": w}
+                    for g, c, w in zip(frame["group_id"], frame["category_id"],
+                                       frame["weight"])
+                ]))
+                return real_compute(*args, **kwargs)
+
+            patches.append(patch.object(runner, "compute_dmi_for_period", record))
+
+        with bls.installed(), patch.object(sys, "argv", [
+            "compute_dmi_release", self.PERIOD, "--spec", spec,
+            "--weights-year", "2023",
+        ]), _quiet():
+            for item in patches:
+                item.start()
+            try:
+                code = runner.main()
+            finally:
+                for item in reversed(patches):
+                    item.stop()
+        return code, fired["count"]
+
+    def _median(self, tree, spec):
+        suffix = "_slack_plus" if spec == "slack_plus" else ""
+        document = json.loads(
+            (tree.outputs / f"dmi_release_{self.PERIOD}{suffix}.json").read_text()
+        )
+        return document["summary_metrics"]["dmi_median"]
+
+    def test_replacing_the_year_file_after_approval_changes_nothing(self):
+        for spec in ("baseline", "slack_plus"):
+            with self.subTest(spec=spec):
+                with self._tree() as tree:
+                    bls = self._stage(tree)
+                    code, _ = self._run(tree, spec, bls)
+                    self.assertEqual(code, 0)
+                    clean = self._median(tree, spec)
+
+                with self._tree() as tree:
+                    bls = self._stage(tree)
+                    curated = tree.root / "data" / "curated"
+                    used: list = []
+                    code, fired = self._run(tree, spec, bls, swap_to="C",
+                                            used=used)
+                    # The substitution must really have happened.
+                    self.assertEqual(fired, 1, "the swap never fired")
+                    on_disk = json.loads((curated / YEAR_FILE).read_text())
+                    self.assertEqual(numeric_digest(on_disk["rows"]),
+                                     numeric_digest(candidate_rows("C")))
+                    # ...and the calculation must still have used P.
+                    self.assertEqual(used, [APPROVED["numeric_digest"]])
+                    self.assertEqual(code, 0)
+                    self.assertEqual(self._median(tree, spec), clean)
+
+    def test_candidate_c_would_have_changed_the_result(self):
+        """Without this, an unchanged median proves nothing."""
+        for spec in ("baseline", "slack_plus"):
+            with self.subTest(spec=spec):
+                with self._tree() as tree:
+                    bls = self._stage(tree)
+                    code, _ = self._run(tree, spec, bls)
+                    self.assertEqual(code, 0)
+                    with_p = self._median(tree, spec)
+
+                with self._tree() as tree:
+                    bls = self._stage(tree)
+                    curated = tree.root / "data" / "curated"
+                    rows = candidate_rows("C")
+                    write_rows(curated / YEAR_FILE, rows)
+                    write_rows(curated / ALIAS, rows)
+                    document = json.loads((curated / YEAR_FILE).read_text())
+                    policy = install_test_only_approval(
+                        tree.root, document, approval_id="TEST_ONLY_CANDIDATE_C")
+                    with patch.object(weights_identity_module,
+                                      "APPROVED_IDENTITIES_PATH", policy):
+                        code, _ = self._run(tree, spec, bls)
+                    self.assertEqual(code, 0)
+                    with_c = self._median(tree, spec)
+
+                self.assertNotAlmostEqual(with_p, with_c, places=3)
+                self.assertAlmostEqual(with_p - with_c, 0.28144678, places=6)

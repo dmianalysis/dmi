@@ -26,7 +26,6 @@ from scripts.compute_dmi import (
     generate_release_note_html,
     load_cpi_data,
     load_slack_data,
-    load_weights,
     save_dmi_output,
 )
 # Shared with scripts.test_bls_api, so fetching and computation always
@@ -327,8 +326,22 @@ def main() -> int:
         raise SystemExit(f"Missing staged CPI file for {reference_period}: {cpi_path}")
 
     print("\nLoading data...")
-    weights_df = load_weights(weights_path)
-    print(f"  ✓ Weights: {len(weights_df)} records")
+    # Compute from the rows the guard verified, not from a second read of the
+    # file. Re-opening weights_path here would reopen the gap the guard closes:
+    # anything that replaced the file between the check and this line would be
+    # used, and the approval printed above would describe weights that were
+    # never used. Both specifications take this same path.
+    weights_df = pd.DataFrame(approval["rows"])
+    if len(weights_df) != approval["record"]["row_count"]:
+        raise SystemExit(
+            f"Refusing to compute {reference_period} ({spec}): the approved "
+            f"snapshot carries {len(weights_df)} rows, not "
+            f"{approval['record']['row_count']}"
+        )
+    print(
+        f"  ✓ Weights: {len(weights_df)} records from the approved snapshot "
+        f"({approval['numeric_digest'][:16]}...)"
+    )
 
     cpi_df = load_cpi_data(cpi_path)
     print(f"  ✓ CPI data: {len(cpi_df)} periods from {cpi_path.name}")
