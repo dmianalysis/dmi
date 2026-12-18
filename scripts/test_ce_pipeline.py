@@ -31,19 +31,21 @@ from pathlib import Path
 from dmi_pipeline.agents.ce_weights_builder import (
     CETableError,
     CandidateError,
-    DEFAULT_CANDIDATES_PATH,
     build_candidate_weights,
     candidate_ids,
     extract_ce_ledger,
-    load_candidates_artifact,
-    rules_fingerprint,
+    CODE_ROOT,
+    DEFAULT_CANDIDATES_PATH,
+    authoritative_provenance,
+    reviewed_contract,
     UnsupportedCETable,
     write_candidate_outputs,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-BUILDER_REVISION = "ce_weights_builder/0.2.0"
-CALCULATION_REVISION = "ce_candidate_calculation/0.2.0"
+# The calculation and builder revisions are properties of the library, not of
+# this command, so they are imported rather than restated. Restating them here
+# let the command and the library disagree.
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -116,8 +118,12 @@ def main(argv=None) -> int:
     # supply another rules file: a candidate export is a claim about a reviewed
     # recipe, and a build is not entitled to redefine what "C" means. Tests that
     # need alternative rules call the library directly with candidates=...
-    candidates_artifact = REPO_ROOT / DEFAULT_CANDIDATES_PATH
-    candidates = load_candidates_artifact(candidates_artifact)
+    #
+    # They come from the running code's own checkout through reviewed_contract(),
+    # which also checks them against the digests the library holds. Reading the
+    # file directly would skip that check.
+    candidates = reviewed_contract()
+    candidates_artifact = CODE_ROOT / DEFAULT_CANDIDATES_PATH
     if args.candidate not in candidate_ids(candidates):
         print(
             f"✗ unknown candidate {args.candidate!r}; "
@@ -179,14 +185,12 @@ def main(argv=None) -> int:
             candidate,
             args.output_dir,
             repo_root=REPO_ROOT,
-            source_release_id=f"BLS_CE_{ledger.weights_year}_TABLE_{ledger.table_number}",
             build_run_id=run_id,
-            policy_revision=str(candidates.get("artifact_version")),
-            calculation_revision=CALCULATION_REVISION,
-            builder_revision=BUILDER_REVISION,
-            candidates_artifact_version=str(candidates.get("artifact_version")),
-            rules_sha256=rules_fingerprint(candidates["common_rules"]),
             git_sha=_git_sha(),
+            # Every other provenance field follows from the verified source and
+            # the library, so it is derived from the one shared helper the
+            # writer validates against rather than restated here.
+            **authoritative_provenance(ledger, candidates),
         )
     except CandidateError as exc:
         print(f"✗ CandidateError: {exc}", file=sys.stderr)

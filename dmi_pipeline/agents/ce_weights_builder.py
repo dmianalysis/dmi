@@ -80,10 +80,54 @@ STRUCTURAL_LABELS = ("Mean", "Share", "SE", "RSE")
 #: the offline tests parse generated and deliberately malformed workbooks
 #: through the real parser; such a build is stamped as test-only so it can
 #: never be mistaken for, or presented as, the reviewed export.
+#: The checkout the *running code* belongs to.
+#:
+#: Authority over the reviewed workbook, mapping, recipe, schemas and protected
+#: paths is resolved from here and nowhere else. A caller-supplied ``repo_root``
+#: is descriptive provenance -- it says where an operation is working -- and is
+#: never allowed to select or weaken the authority, because a caller that can
+#: choose the definitions can define its own source as trusted. This is derived
+#: from the module's own location, so it is correct in a legitimate worktree or
+#: forward-compatibility copy, and needs no current directory, environment
+#: variable, user-specific path, Git invocation or network access.
+CODE_ROOT = Path(__file__).resolve().parents[2]
+
+#: The 2023 BLS CE Table 1101 quintile workbook, pinned in code.
+#:
+#: The reviewed definitions carry this too, but a definitions file is data and
+#: the fingerprint below is what proves it has not been substituted. Holding
+#: the pin in code as well means an altered definitions file cannot quietly
+#: become its own authority.
+REVIEWED_WORKBOOK_SHA256 = (
+    "ae0b61ad8e61b3b39466dad03d4e62fb39c13b155d9743a9adc1e15a5e791647"
+)
+
+#: Canonical-JSON digest of the *whole* reviewed definition.
+#:
+#: ``rules_fingerprint`` deliberately covers only ``common_rules`` minus the
+#: reviewed variants, so it cannot see a changed workbook pin, a changed
+#: ``applies_to`` block or changed variants. This digest covers all of it.
+REVIEWED_DEFINITION_SHA256 = (
+    "2c27da3585522c089669684a79e00140844c516077a0fb0b4e4bc6d062bda3c2"
+)
+
+#: Revisions of the calculation and the builder, which are properties of this
+#: code rather than of a caller's arguments.
+CALCULATION_REVISION = "ce_candidate_calculation/0.2.0"
+BUILDER_REVISION = "ce_weights_builder/0.2.0"
+
 SOURCE_TRUST_PINNED = "pinned"
 SOURCE_TRUST_TEST_ONLY = "test-only-unverified"
 
+#: Subtrees a research candidate may never be written into.
+#:
+#: ``data`` is listed whole, not only its known children. Listing
+#: ``data/curated``, ``data/outputs``, ``data/raw`` and ``data/staging``
+#: individually left ``data/<anything-else>`` writable, so an export could drop
+#: untracked files into the repository's data tree. The children are kept for
+#: explicitness; ``data`` is what makes the rule complete.
 PROTECTED_SUBTREES = (
+    Path("data"),
     Path("data/curated"),
     Path("data/outputs"),
     Path("data/raw"),
@@ -170,22 +214,103 @@ def rules_fingerprint(rules: Dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def reviewed_contract(repo_root: Path) -> Dict:
-    """The reviewed candidate definitions, read from the repository itself.
+def authoritative_provenance(ledger: CELedger, reviewed: Dict) -> Dict[str, str]:
+    """The provenance fields that follow from the verified source and the code.
 
-    An export must not be defined by whatever its caller passes in. This reads
-    the committed artifact from the trusted checkout, so the expected mapping,
-    recipe, group set, category set and source pin all come from reviewed code
-    rather than from the object under inspection.
+    These are not a caller's to assert. ``source_release_id`` follows from the
+    verified year and table; the artifact version follows from the reviewed
+    definitions; the calculation and builder revisions are properties of this
+    module. Only genuinely run-specific metadata -- ``build_run_id``,
+    ``created_at``, ``git_sha`` -- stays with the caller.
+
+    The artifact version is used for ``policy_revision`` as well, which is the
+    revision of the *candidate* rules. It is deliberately unrelated to the
+    operational approval policy in
+    ``registry/policies/approved_weight_identities_v0_1.json``; a candidate
+    export does not touch that policy.
     """
-    path = Path(repo_root) / DEFAULT_CANDIDATES_PATH
+    return {
+        "source_release_id": (
+            f"BLS_CE_{ledger.weights_year}_TABLE_{ledger.table_number}"
+        ),
+        "policy_revision": str(reviewed["artifact_version"]),
+        "candidates_artifact_version": str(reviewed["artifact_version"]),
+        "calculation_revision": CALCULATION_REVISION,
+        "builder_revision": BUILDER_REVISION,
+        "rules_sha256": rules_fingerprint(reviewed["common_rules"]),
+    }
+
+
+def definition_fingerprint(document: Dict) -> str:
+    """Canonical digest of a whole candidate-definitions document."""
+    payload = json.dumps(document, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def reviewed_contract(repo_root: Optional[Path] = None) -> Dict:
+    """The reviewed candidate definitions, from the running code's own checkout.
+
+    ``repo_root`` is accepted for call compatibility and is *descriptive*: it
+    never selects the definitions. An earlier revision resolved the artifact
+    from the caller's root, so passing a copied root whose
+    ``applies_to.workbook_sha256`` had been changed made a substituted workbook
+    its own authority -- a different workbook was parsed, labelled ``pinned``,
+    and accepted. Authority now comes from :data:`CODE_ROOT`, and the document
+    found there must match the digests this module holds.
+
+    Fails closed: a missing, unreadable, substituted or internally inconsistent
+    definition raises rather than falling back to anything.
+    """
+    path = CODE_ROOT / DEFAULT_CANDIDATES_PATH
     if not path.is_file():
         raise CandidateError(
-            f"the reviewed candidate definitions are missing from the checkout: "
-            f"{path} does not exist. A candidate export cannot be verified "
-            "against definitions that are not there."
+            f"the reviewed candidate definitions are missing from the running "
+            f"code's own checkout: {path} does not exist. A candidate export "
+            "cannot be verified against definitions that are not there."
         )
-    return load_candidates_artifact(path)
+    document = load_candidates_artifact(path)
+
+    found = definition_fingerprint(document)
+    if found != REVIEWED_DEFINITION_SHA256:
+        raise CandidateError(
+            f"the reviewed candidate definitions at {path} are not the reviewed "
+            f"definitions this code was built against.\n"
+            f"  expected sha256 {REVIEWED_DEFINITION_SHA256}\n"
+            f"  found    sha256 {found}\n"
+            "A change to the definitions needs its own review, and the "
+            "fingerprint in the code updated with it."
+        )
+    pinned = document.get("applies_to", {}).get("workbook_sha256")
+    if pinned != REVIEWED_WORKBOOK_SHA256:
+        raise CandidateError(
+            f"the reviewed definitions pin workbook_sha256={pinned!r}, but this "
+            f"code pins {REVIEWED_WORKBOOK_SHA256!r}"
+        )
+
+    if repo_root is not None:
+        supplied = Path(repo_root).resolve()
+        if supplied != CODE_ROOT:
+            candidate_path = supplied / DEFAULT_CANDIDATES_PATH
+            if candidate_path.is_file():
+                try:
+                    other = load_candidates_artifact(candidate_path)
+                except (OSError, ValueError, CandidateError):
+                    other = None
+                if other is not None and definition_fingerprint(other) != found:
+                    raise CandidateError(
+                        f"the definitions under the supplied root {supplied} "
+                        "differ from the reviewed definitions in the running "
+                        "code's checkout. A supplied root cannot redefine what "
+                        "is reviewed; remove the copy or run from the checkout "
+                        "whose definitions are intended."
+                    )
+    return document
+
+
+def trusted_path(relative) -> Path:
+    """A reviewed artifact or schema, located from the running code."""
+    return CODE_ROOT / relative
 
 
 def reviewed_group_ids(rules: Dict) -> Tuple[str, ...]:
@@ -1099,6 +1224,39 @@ def _candidate_disagreements(
     it.
     """
     problems: List[str] = []
+    # Compare key sets in both directions. Iterating only over the derived keys
+    # would silently discard anything extra the caller supplied -- a Q6
+    # denominator or a CPI_X amount simply never being looked at.
+    for name, mine, theirs in (
+        ("denominators", set(claimed.denominators), set(derived.denominators)),
+        ("amounts", set(claimed.amounts), set(derived.amounts)),
+        ("weights", set(claimed.weights), set(derived.weights)),
+        ("reconciliation", set(claimed.reconciliation), set(derived.reconciliation)),
+    ):
+        if mine != theirs:
+            problems.append(
+                f"{name} covers groups {sorted(mine)}, not the reviewed "
+                f"{sorted(theirs)}: unexpected {sorted(mine - theirs)}, "
+                f"missing {sorted(theirs - mine)}"
+            )
+    for name, supplied in (("amounts", claimed.amounts), ("weights", claimed.weights)):
+        reference = getattr(derived, name)
+        for gid in sorted(set(supplied) & set(reference)):
+            mine, theirs = set(supplied[gid]), set(reference[gid])
+            if mine != theirs:
+                problems.append(
+                    f"{name}[{gid}] covers {sorted(mine)}, not the reviewed "
+                    f"{sorted(theirs)}: unexpected {sorted(mine - theirs)}, "
+                    f"missing {sorted(theirs - mine)}"
+                )
+    if set(claimed.ledger.items) != set(derived.ledger.items):
+        problems.append(
+            "the ledger's source items are not the reviewed set: unexpected "
+            f"{sorted(set(claimed.ledger.items) - set(derived.ledger.items))}, "
+            f"missing {sorted(set(derived.ledger.items) - set(claimed.ledger.items))}"
+        )
+    if problems:
+        return problems
     if claimed.candidate_id != derived.candidate_id:
         problems.append(
             f"candidate_id {claimed.candidate_id!r} does not match the "
@@ -1152,6 +1310,227 @@ def _candidate_disagreements(
             f"numeric_digest {claimed.numeric_digest()} is not the digest of the "
             f"weights derived from the source cells ({derived.numeric_digest()})"
         )
+    return problems
+
+
+def ledger_from_document(ledger_doc: Dict) -> CELedger:
+    """Rebuild a :class:`CELedger` from a serialized ledger document.
+
+    The document states every source coordinate and cell, so the whole
+    calculation can be recomputed from it without the workbook. That is what
+    lets standalone validation check arithmetic it would otherwise have to take
+    on trust. It establishes that the figures follow from the *stated* cells --
+    not that those cells are the workbook's, which needs the bytes.
+    """
+    source = ledger_doc["source"]
+    group_columns, group_headers = {}, {}
+    group_ids = []
+    for entry in ledger_doc["groups"]:
+        gid = entry["group_id"]
+        group_ids.append(gid)
+        group_columns[gid] = int(entry["column_index"])
+        group_headers[gid] = entry["header"]
+    items = {}
+    for entry in ledger_doc["items"]:
+        label = entry["ce_item_label"]
+        items[label] = LedgerItem(
+            ce_item_label=label,
+            indent=int(entry["indent"]),
+            label_row=int(entry["label_row"]),
+            mean_row=int(entry["mean_row"]),
+            share_row=int(entry["share_row"]),
+            disposition=entry["disposition"],
+            parent_label=entry.get("parent_label"),
+            shares={gid: Decimal(str(entry["shares"][gid])) for gid in group_ids},
+        )
+    return CELedger(
+        sheet_name=source["sheet_name"],
+        workbook_path=source["workbook_path"],
+        workbook_sha256=source["workbook_sha256"],
+        source_trust=source["source_trust"],
+        table_number=int(source["bls_table_number"]),
+        weights_year=int(source["weights_year"]),
+        grouping=source["grouping"],
+        group_columns=group_columns,
+        group_headers=group_headers,
+        block_first_row=int(source["expenditure_block"]["first_row"]),
+        block_last_row=int(source["expenditure_block"]["last_row"]),
+        items=items,
+        group_ids=tuple(group_ids),
+        source_bytes=None,
+    )
+
+
+def _contract_problems(weights_doc: Dict, ledger_doc: Dict, reviewed: Dict) -> List[str]:
+    """Claims in the pair that contradict the trusted definition.
+
+    None of this needs the workbook: every value here is compared against the
+    reviewed contract held by the running code.
+    """
+    problems: List[str] = []
+    metadata = weights_doc.get("metadata", {})
+    applies = reviewed["applies_to"]
+    rules = reviewed["common_rules"]
+
+    declared = metadata.get("candidate_id")
+    known = candidate_ids(reviewed)
+    if declared not in known:
+        return [f"candidate_id {declared!r} is not a reviewed candidate ({known})"]
+    try:
+        variant = _variant(reviewed, declared)
+    except CandidateError as exc:
+        return [str(exc)]
+
+    if metadata.get("mapping_id") != variant["mapping_id"]:
+        problems.append(
+            f"candidate {declared!r} declares mapping_id "
+            f"{metadata.get('mapping_id')!r}, but the reviewed mapping for it is "
+            f"{variant['mapping_id']!r}"
+        )
+    pin = rules["reviewed_variants"][declared]
+    if list(variant["food_numerator"]["add_ce_items"]) != list(
+            pin["food_numerator_add_ce_items"]):
+        problems.append(
+            f"candidate {declared!r} does not carry its reviewed food numerator"
+        )
+
+    expected = {
+        "crosswalk_version": str(reviewed["artifact_version"]),
+        "policy_revision": str(reviewed["artifact_version"]),
+        "calculation_revision": CALCULATION_REVISION,
+        "builder_revision": BUILDER_REVISION,
+        "rules_sha256": rules_fingerprint(rules),
+        "bls_table_number": int(applies["bls_table_number"]),
+        "source_release_id": (
+            f"BLS_CE_{int(applies['weights_year'])}_TABLE_"
+            f"{int(applies['bls_table_number'])}"
+        ),
+    }
+    for field, want in expected.items():
+        got = metadata.get(field)
+        if got != want:
+            problems.append(
+                f"metadata {field}={got!r} contradicts the reviewed definition "
+                f"({want!r})"
+            )
+    if weights_doc.get("weights_year") != int(applies["weights_year"]):
+        problems.append(
+            f"weights_year {weights_doc.get('weights_year')!r} is not the "
+            f"reviewed {int(applies['weights_year'])}"
+        )
+    if weights_doc.get("grouping") != applies["grouping"]:
+        problems.append(
+            f"grouping {weights_doc.get('grouping')!r} is not the reviewed "
+            f"{applies['grouping']!r}"
+        )
+
+    trust = metadata.get("source_trust")
+    if trust not in (SOURCE_TRUST_PINNED, SOURCE_TRUST_TEST_ONLY):
+        problems.append(f"source_trust {trust!r} is not a known trust level")
+    elif trust == SOURCE_TRUST_PINNED:
+        # A pinned claim is checkable here only against the pinned digest.
+        # Matching it is a consistency check, not authentication: only the
+        # writer, which holds the bytes, can establish that they hash to it.
+        if metadata.get("source_checksum") != REVIEWED_WORKBOOK_SHA256:
+            problems.append(
+                f"this pair claims source_trust={SOURCE_TRUST_PINNED!r} but "
+                f"records source_checksum={metadata.get('source_checksum')!r}, "
+                f"which is not the reviewed workbook "
+                f"({REVIEWED_WORKBOOK_SHA256!r}). A pinned export is defined "
+                "against one workbook."
+            )
+    if ledger_doc.get("source", {}).get("source_trust") != trust:
+        problems.append("the two documents disagree on source_trust")
+    for field, key in (("bls_table_number", "bls_table_number"),
+                       ("weights_year", "weights_year"),
+                       ("grouping", "grouping")):
+        got = ledger_doc.get("source", {}).get(key)
+        want = applies[key] if key != "bls_table_number" else int(applies[key])
+        if key == "weights_year":
+            want = int(applies[key])
+        if got != want:
+            problems.append(
+                f"the ledger records {key}={got!r}, not the reviewed {want!r}"
+            )
+    return problems
+
+
+def _recomputation_problems(
+    weights_doc: Dict, ledger_doc: Dict, reviewed: Dict
+) -> List[str]:
+    """Recompute the whole calculation from the ledger's own stated cells.
+
+    This reuses :func:`build_candidate_weights` -- the same arithmetic the build
+    uses -- on a ledger rebuilt from the document, so there is one
+    implementation of the recipe rather than two that can drift.
+    """
+    declared = weights_doc.get("metadata", {}).get("candidate_id")
+    try:
+        restated = ledger_from_document(ledger_doc)
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        return [f"the ledger document cannot be read back as a ledger: {exc}"]
+    try:
+        expected = build_candidate_weights(restated, declared, candidates=reviewed)
+    except CandidateError as exc:
+        return [
+            "the figures in this pair do not follow from the cells the ledger "
+            f"itself states: {exc}"
+        ]
+
+    problems: List[str] = []
+    for gid in sorted(expected.amounts):
+        for cid in sorted(expected.amounts[gid]):
+            got = ledger_doc.get("amounts_percentage_points", {}).get(gid, {}).get(cid)
+            want = str(expected.amounts[gid][cid])
+            if got != want:
+                problems.append(
+                    f"{gid}/{cid}: amount {got!r} does not follow from the cells "
+                    f"the ledger states ({want!r})"
+                )
+    for gid in sorted(expected.denominators):
+        got = ledger_doc.get("denominators_percentage_points", {}).get(gid)
+        want = str(expected.denominators[gid])
+        if got != want:
+            problems.append(
+                f"{gid}: denominator {got!r} does not follow from the stated "
+                f"cells ({want!r})"
+            )
+    for gid in sorted(expected.reconciliation):
+        for key in sorted(expected.reconciliation[gid]):
+            got = ledger_doc.get("reconciliation", {}).get(gid, {}).get(key)
+            want = expected.reconciliation[gid][key]
+            if got != want:
+                problems.append(
+                    f"{gid}: reconciliation {key}={got!r} does not follow from "
+                    f"the stated cells ({want!r})"
+                )
+    for gid in sorted(expected.weights):
+        for cid in sorted(expected.weights[gid]):
+            got = (ledger_doc.get("weights", {}).get(gid, {}) or {}).get(cid)
+            want = expected.weights[gid][cid]
+            if got != want:
+                problems.append(
+                    f"{gid}/{cid}: weight {got!r} does not follow from the "
+                    f"stated cells ({want!r})"
+                )
+    rows = {(r.get("group_id"), r.get("category_id")): r.get("weight")
+            for r in weights_doc.get("rows") or []}
+    for (gid, cid), want in (
+            ((g, c), expected.weights[g][c])
+            for g in expected.weights for c in expected.weights[g]):
+        if rows.get((gid, cid)) != want:
+            problems.append(
+                f"{gid}/{cid}: the weights document's row {rows.get((gid, cid))!r} "
+                f"does not follow from the stated cells ({want!r})"
+            )
+    digest = expected.numeric_digest()
+    for label, got in (("weights document", weights_doc.get("metadata", {}).get("numeric_digest")),
+                       ("ledger", ledger_doc.get("numeric_digest"))):
+        if got != digest:
+            problems.append(
+                f"the {label} declares numeric_digest {got!r}, but the cells it "
+                f"states give {digest!r}"
+            )
     return problems
 
 
@@ -1352,11 +1731,13 @@ def validate_candidate_documents(
     """
     from jsonschema import Draft202012Validator, FormatChecker
 
-    repo_root = Path(repo_root)
+    # Schemas are authority, so they are read from the running code's own
+    # checkout. Reading them from a caller-supplied root would let an alternate
+    # root supply a weaker contract.
     problems: List[str] = []
     for label, document, schema_path in (
-        ("weights", weights_doc, repo_root / WEIGHTS_SCHEMA),
-        ("ledger", ledger_doc, repo_root / LEDGER_SCHEMA),
+        ("weights", weights_doc, trusted_path(WEIGHTS_SCHEMA)),
+        ("ledger", ledger_doc, trusted_path(LEDGER_SCHEMA)),
     ):
         schema = json.loads(schema_path.read_text())
         Draft202012Validator.check_schema(schema)
@@ -1380,12 +1761,21 @@ def validate_candidate_documents(
     # them on a document that failed its schema would raise on a missing field
     # instead of reporting the schema problem that explains it.
     if not problems:
-        rules = reviewed_contract(repo_root)["common_rules"]
+        reviewed = reviewed_contract(repo_root)
+        rules = reviewed["common_rules"]
         problems.extend(_cross_document_problems(
             weights_doc, ledger_doc,
             reviewed_groups=reviewed_group_ids(rules),
             reviewed_categories=reviewed_category_ids(rules),
         ))
+        # Everything this layer can establish without the workbook: the pair's
+        # claims against the trusted contract, and the arithmetic recomputed
+        # from the cells the ledger itself states.
+        if not problems:
+            problems.extend(_contract_problems(weights_doc, ledger_doc, reviewed))
+        if not problems:
+            problems.extend(
+                _recomputation_problems(weights_doc, ledger_doc, reviewed))
     if problems:
         raise CandidateError(
             "new candidate documents failed validation:\n  "
@@ -1649,16 +2039,22 @@ def _is_rfc3339_utc(value) -> bool:
 
 
 def _reject_protected(destination: Path, repo_root: Path) -> None:
-    """Refuse a destination that resolves inside a protected subtree."""
+    """Refuse a destination that resolves inside a protected subtree.
+
+    Both the supplied root and the running code's own checkout are checked.
+    Checking only the supplied root would let an alternate root authorize
+    writes into the real checkout's protected paths.
+    """
     resolved = destination.resolve()
-    root = repo_root.resolve()
-    for subtree in PROTECTED_SUBTREES:
-        protected = (root / subtree).resolve()
-        if resolved == protected or protected in resolved.parents:
-            raise CandidateError(
-                f"refusing to write inside the protected subtree {subtree}: {resolved}. "
-                "A research candidate must be written to an explicit directory of its own."
-            )
+    roots = {Path(repo_root).resolve(), CODE_ROOT}
+    for root in sorted(roots):
+        for subtree in PROTECTED_SUBTREES:
+            protected = (root / subtree).resolve()
+            if resolved == protected or protected in resolved.parents:
+                raise CandidateError(
+                    f"refusing to write inside the protected subtree {subtree}: {resolved}. "
+                    "A research candidate must be written to an explicit directory of its own."
+                )
 
 
 def build_weights_document(
@@ -1842,6 +2238,103 @@ def _assert_serialized_matches(
         )
 
 
+#: Per-item fields a serialized ledger must carry unchanged from the source.
+_SERIALIZED_ITEM_FIELDS = (
+    "indent", "label_row", "mean_row", "share_row", "disposition",
+    "parent_label",
+)
+
+
+def _assert_staged_ledger_matches_source(
+    ledger_doc: Dict, verified: CandidateWeights
+) -> None:
+    """Every stated coordinate and header must match the verified source.
+
+    The arithmetic checks elsewhere cannot see a wrong row number: the figures
+    still reconcile, and the document round-trips. Only a comparison against
+    the ledger reparsed from the verified bytes catches it.
+    """
+    problems: List[str] = []
+    source = verified.ledger
+    stated = ledger_doc.get("source", {})
+    for key, want in (
+        ("sheet_name", source.sheet_name),
+        ("workbook_sha256", source.workbook_sha256),
+        ("source_trust", source.source_trust),
+        ("bls_table_number", source.table_number),
+        ("weights_year", source.weights_year),
+        ("grouping", source.grouping),
+    ):
+        if stated.get(key) != want:
+            problems.append(
+                f"the serialized ledger states source.{key}="
+                f"{stated.get(key)!r}, verified {want!r}"
+            )
+    block = stated.get("expenditure_block", {}) or {}
+    for key, want in (("first_row", source.block_first_row),
+                      ("last_row", source.block_last_row)):
+        if block.get(key) != want:
+            problems.append(
+                f"the serialized ledger states expenditure_block.{key}="
+                f"{block.get(key)!r}, verified {want!r}"
+            )
+
+    groups = {entry.get("group_id"): entry for entry in ledger_doc.get("groups", [])}
+    if set(groups) != set(source.group_ids):
+        problems.append(
+            f"the serialized ledger covers groups {sorted(groups)}, verified "
+            f"{sorted(source.group_ids)}"
+        )
+    for gid in sorted(set(groups) & set(source.group_ids)):
+        entry = groups[gid]
+        if entry.get("column_index") != source.group_columns[gid]:
+            problems.append(
+                f"group {gid}: column_index {entry.get('column_index')!r}, "
+                f"verified {source.group_columns[gid]!r}"
+            )
+        if entry.get("column") != _col_letter(source.group_columns[gid]):
+            problems.append(
+                f"group {gid}: column {entry.get('column')!r}, verified "
+                f"{_col_letter(source.group_columns[gid])!r}"
+            )
+        if entry.get("header") != source.group_headers[gid]:
+            problems.append(
+                f"group {gid}: header {entry.get('header')!r}, verified "
+                f"{source.group_headers[gid]!r}"
+            )
+
+    items = {entry.get("ce_item_label"): entry
+             for entry in ledger_doc.get("items", [])}
+    if set(items) != set(source.items):
+        problems.append(
+            f"the serialized ledger's items are not the verified set: "
+            f"unexpected {sorted(set(items) - set(source.items))}, missing "
+            f"{sorted(set(source.items) - set(items))}"
+        )
+    for label in sorted(set(items) & set(source.items)):
+        entry, item = items[label], source.items[label]
+        for field in _SERIALIZED_ITEM_FIELDS:
+            got, want = entry.get(field), getattr(item, field)
+            if got != want:
+                problems.append(
+                    f"item {label!r}: the serialized {field} is {got!r}, "
+                    f"verified {want!r}"
+                )
+        for gid in sorted(source.group_ids):
+            got = (entry.get("shares") or {}).get(gid)
+            want = str(item.shares[gid])
+            if got != want:
+                problems.append(
+                    f"item {label!r} {gid}: the serialized share {got!r}, "
+                    f"verified {want!r}"
+                )
+    if problems:
+        raise CandidateError(
+            "the serialized ledger does not describe the verified source:\n  "
+            + "\n  ".join(problems)
+        )
+
+
 def write_candidate_outputs(
     candidate: CandidateWeights,
     output_dir: Path,
@@ -1886,6 +2379,30 @@ def write_candidate_outputs(
         candidates_artifact_version=candidates_artifact_version,
     )
 
+    # Provenance that follows from the verified source and from this code is
+    # not a caller's to assert. A contradictory claim is refused rather than
+    # written, and rather than silently overwritten.
+    authority = authoritative_provenance(verified.ledger, reviewed_contract(repo_root))
+    supplied = {
+        "source_release_id": source_release_id,
+        "policy_revision": policy_revision,
+        "calculation_revision": calculation_revision,
+        "builder_revision": builder_revision,
+        "candidates_artifact_version": candidates_artifact_version,
+        "rules_sha256": rules_sha256,
+    }
+    contradictions = [
+        f"{field}={supplied[field]!r} contradicts the authoritative "
+        f"{authority[field]!r}"
+        for field in sorted(authority)
+        if str(supplied[field]) != str(authority[field])
+    ]
+    if contradictions:
+        raise CandidateError(
+            "the export declares provenance that contradicts the verified "
+            "source and the running code:\n  " + "\n  ".join(contradictions)
+        )
+
     if output_dir.is_symlink() or output_dir.exists():
         what = (
             "a symlink" if output_dir.is_symlink()
@@ -1925,6 +2442,10 @@ def write_candidate_outputs(
     # contract never reaches disk at all. The historical files predate these
     # requirements and are preserved as they are; new documents are strict.
     validate_candidate_documents(weights_doc, ledger_doc, repo_root=repo_root)
+    _assert_serialized_matches(
+        {"weights": weights_doc, "ledger": ledger_doc}, verified,
+        rules_sha256=rules_sha256)
+    _assert_staged_ledger_matches_source(ledger_doc, verified)
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(
@@ -1960,6 +2481,11 @@ def write_candidate_outputs(
         # comparison that can see schema-valid corruption of the serialized
         # numbers themselves.
         _assert_serialized_matches(serialized, verified, rules_sha256=rules_sha256)
+        # Compare the staged ledger against a ledger reparsed from the verified
+        # bytes, so a construction fault introduced after verification -- an
+        # altered share_row, say -- fails even though the document round-trips
+        # perfectly and its arithmetic is untouched.
+        _assert_staged_ledger_matches_source(serialized["ledger"], verified)
         for kind in names:
             if serialized[kind] != {"weights": weights_doc, "ledger": ledger_doc}[kind]:
                 raise CandidateError(

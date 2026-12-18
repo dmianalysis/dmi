@@ -225,11 +225,28 @@ The expected group and category sets come from the reviewed contract, never from
 the pair being inspected. Inferring them from the documents would make a pair
 that consistently dropped or renamed a group self-consistent, and so acceptable.
 
-**What internal validation cannot do** is tell whether those cells are the
-source's cells, whether the recipe applied is the one requested, or whether the
-trust label is true. It reads the ledger's own numbers, so a pair in which the
-cells were altered, a different recipe was used, or `source_trust` was forged is
-perfectly coherent. Every one of those passed internal validation.
+It also enforces everything else it can establish without the workbook, and
+that is more than it first appears. The declared candidate resolves to a
+reviewed mapping and a reviewed food rule; the artifact version, policy
+revision, calculation revision, builder revision, rules fingerprint, year,
+grouping and table are compared against the trusted definition; and — most of
+the work — the entire calculation is **recomputed from the cells the ledger
+itself states**, through the same `build_candidate_weights` the build uses. A
+relabelled candidate, a swapped amount, a swapped source share, a re-labelled
+exclusion, a false rules fingerprint and a `pinned` claim recording the wrong
+checksum are all contradictions in the document, and all are refused here.
+
+An earlier revision of this document claimed internal validation could not see
+those. That was too generous to the mutations: it reads the ledger's own
+numbers, but the reviewed recipe is enough to say what those numbers should be.
+
+**What internal validation genuinely cannot do** is authenticate the bytes. If
+the cells and every figure derived from them move together — a different
+workbook parsed end to end — the pair is coherent and recomputes correctly, and
+only the bytes can show it is not the reviewed source. A `pinned` claim whose
+recorded checksum *matches* the reviewed digest is a consistency check, not
+authentication; only the writer, which holds the bytes, can establish that they
+hash to it.
 
 **Source verification** (`verify_candidate_against_source`) answers the other
 question: does this candidate follow from the reviewed source and the reviewed
@@ -250,6 +267,50 @@ A correct sum is never accepted as evidence. Swapping two categories, or two
 parent shares, leaves every total intact; only a comparison against
 independently derived amounts sees it.
 
+### Where authority comes from
+
+The reviewed workbook pin, mapping, recipe, group and category sets, schemas
+and protected paths are resolved from the checkout **the running code belongs
+to**, derived from the module's own location. A caller-supplied `repo_root` is
+descriptive — it says where an operation is working — and never selects the
+definitions.
+
+That distinction is not academic. When the artifact was read from the caller's
+root, copying the definitions elsewhere and changing one field,
+`applies_to.workbook_sha256`, made a substituted workbook its own authority: a
+different workbook was parsed, both documents were labelled `pinned`, and the
+pair was accepted. A caller that can choose the definitions can define its own
+source as trusted.
+
+Because the root follows the code, a legitimate worktree or
+forward-compatibility copy works unchanged, and nothing depends on the current
+directory, an environment variable, a user-specific path, a Git invocation or
+the network. The code additionally holds the reviewed workbook digest and a
+canonical digest of the *whole* definition, so a substituted or edited artifact
+in the checkout itself fails closed. `rules_fingerprint` covers only
+`common_rules` minus the reviewed variants, so it cannot see a changed workbook
+pin — hence the second, wider digest.
+
+Protected paths are checked against the running code's checkout as well as the
+supplied root, so an alternate root cannot authorize a write into the real
+checkout. `data` is protected whole rather than by its known children, which had
+left `data/<anything-else>` writable.
+
+### Provenance is derived, not asserted
+
+`source_release_id` follows from the verified year and table
+(`BLS_CE_2023_TABLE_1101`); `policy_revision` and the artifact version follow
+from the reviewed definitions (`0.3.0`); `calculation_revision` and
+`builder_revision` are properties of this code. The command line and the library
+take all of them from one helper, and a contradictory claim is refused rather
+than written or silently corrected. Only `build_run_id`, `created_at` and
+`git_sha` remain the caller's.
+
+`policy_revision` here is the revision of the *candidate* rules. It is
+deliberately unrelated to the operational approval policy version in
+`registry/policies/approved_weight_identities_v0_1.json`; a candidate export
+does not touch that policy.
+
 ### What the writer requires
 
 A real export must satisfy, in order: the rules fingerprint recomputed from the
@@ -262,6 +323,17 @@ calculation agreeing on every amount, denominator, weight, reconciliation figure
 and the numerical digest; and `I_A - I_C = B` for every group, which no single
 candidate can establish alone. The output filename comes from the verified
 identity, so a relabelled object cannot choose its own name.
+
+Key sets are compared in both directions. Iterating only over the derived keys
+silently discarded anything extra a caller supplied — a `Q6` denominator or a
+`CPI_X` amount was simply never looked at, and the export succeeded without it.
+
+Both documents are then checked in memory *and* re-read from the staged bytes,
+each time against the verified calculation and against a ledger reparsed from
+the verified source. The second comparison is what catches a construction fault
+introduced after verification: an altered `share_row` leaves the arithmetic
+reconciling and the document round-tripping perfectly, so only the reparsed
+source disagrees with it.
 
 Each build produces a weights document that validates against the intended
 [`schemas/weights.schema.json`](../../schemas/weights.schema.json), with full
