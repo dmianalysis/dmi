@@ -250,6 +250,9 @@ validation.
 - **[Deployment Guide](docs/DEPLOYMENT_GUIDE.md)** — release + deploy
   procedure
 - **[Release Calendar](docs/RELEASE_CALENDAR.md)** — publication cadence
+- **[Forward Compatibility](docs/engineering/FORWARD_COMPATIBILITY.md)** —
+  the engineering standard for tests that depend on the published state,
+  and the simulation that enforces it
 - **[v0.1.12 Alignment Audit](docs/repair/V0.1.12_ALIGNMENT_AUDIT.md)** —
   the repair record backing this release
 - **[Core Withdrawal Notice](docs/repair/CORE_WITHDRAWAL.md)** — why Core

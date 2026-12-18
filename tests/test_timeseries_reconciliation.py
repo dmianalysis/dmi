@@ -80,9 +80,8 @@ from scripts.unavailable_periods import (
     gap_problems,
     intervening_months,
     load_registry,
-    month_index,
+    next_eligible_period,
     reasons,
-    release_id_for,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -857,23 +856,6 @@ def reviewed_periods(tree: "_IsolatedTree" = None) -> set[str]:
     path = tree.registry_path if tree else ROOT / REGISTRY_RELATIVE
     entries, _ = load_registry(path)
     return set(entries)
-
-
-def next_eligible_period(latest_release_id: str, registry_path: Path) -> str:
-    """The next reference period eligible for publication after one.
-
-    The first month after ``latest_release_id`` that the reviewed
-    registry at ``registry_path`` does not list. See ``next_release_id``
-    for why that, and not the next calendar month.
-
-    Path-based, so the finalization tests can derive the same month from
-    the same contract without a second copy of the rule.
-    """
-    reviewed, _ = load_registry(registry_path)
-    index = month_index(latest_release_id) + 1
-    while release_id_for(index) in reviewed:
-        index += 1
-    return release_id_for(index)
 
 
 def next_release_id(tree: "_IsolatedTree" = None) -> str:
