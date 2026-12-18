@@ -1,11 +1,13 @@
 # Published Time-Series Calendar Gaps
 
 **Status:** 2026-01 **repaired** on 2026-12-17 (§2.4), with a standing
-reconciliation control to prevent recurrence (§6); 2025-10 still needs a
-reviewer decision (§3); 2026-10 is a reviewed exception and is correct as it
-stands (§4).
+reconciliation control to prevent recurrence (§6); 2025-10 is **proposed**
+as a reviewed exception in `dmianalysis/dmi#49` and takes effect when that
+pull request is merged (§3); 2026-10 is a reviewed exception and is correct
+as it stands (§4).
 **Record date:** 2026-12-16
 **Repair date:** 2026-12-17
+**Classification date:** 2025-10 on merge of `dmianalysis/dmi#49`
 **Scope:** `data/outputs/published/dmi_timeseries.json` only. No published DMI
 value, release manifest or calculation is implicated.
 **Related:** `registry/unavailable_periods.json`,
@@ -27,13 +29,16 @@ and has been repaired; two are not defects:
 
 | Month | Release published? | Registry entry? | Classification |
 | --- | --- | --- | --- |
-| 2025-10 | No | No | Absent, unclassified — needs review (§3) |
+| 2025-10 | No | **On merge** (`dmianalysis/dmi#49`) | Reviewed exception: required inputs were never published (§3) |
 | 2026-01 | **Yes** | No | Dataset gap — **repaired 2026-12-17** (§2.4) |
 | 2026-10 | No | **Yes** (`dmianalysis/dmi#40`) | Reviewed exception; correct |
 
 These are three different things and the dashboard labels them as three
-different things. Only 2026-10 is an approved unavailable reference period.
-Two calendar months remain absent, both correctly.
+different things. Two calendar months remain absent, both correctly, and on
+merge of `dmianalysis/dmi#49` both are approved unavailable reference
+periods — each with its own reason, sources and approving pull request, and
+neither borrowing the other's. Listing a month publishes nothing: the series
+still carries no observation for either.
 
 ---
 
@@ -484,11 +489,18 @@ fourteen years of legitimate history. (Those two figures are this
 record's, not a test's: the manifest-era share grows with every
 release.)
 
-**An absent calendar month is not a defect.** October 2025 is absent and
-unclassified pending a reviewer's decision; October 2026 is an approved
-unavailable period. Neither is an error and the control infers nothing from
-a gap. What it checks is the inverse: a month the manifest says was
-*published* must be in the series.
+**An absent calendar month is not a defect.** Both October 2025 and
+October 2026 are absent, and on merge of `dmianalysis/dmi#49` both are
+approved unavailable periods. Neither is an error and the control infers
+nothing from a gap — it did not infer one when October 2025 was still
+unclassified, and classifying it changes nothing the control checks. What
+it checks is the inverse: a month the manifest says was *published* must be
+in the series.
+
+The control also does not require a reviewed month to predate or postdate
+the manifest. October 2025 sits before the manifest's first release and
+October 2026 within it; both are legitimate, and an entry is never read as
+evidence about publication (§5.1).
 
 ### 6.3 Where it runs
 

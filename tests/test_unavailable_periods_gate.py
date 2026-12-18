@@ -43,6 +43,8 @@ from scripts.unavailable_periods import (
     gap_problems,
     intervening_months,
     load_registry,
+    month_index,
+    release_id_for,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +116,39 @@ class TestRegistry(unittest.TestCase):
         self.assertIn("lapse in federal government appropriations", entry["detail"])
         self.assertIn("not estimated, interpolated or backfilled", entry["detail"])
         self.assertEqual(entry["approved_in"], "dmianalysis/dmi#40")
+
+    def test_october_2025_provenance(self):
+        entry = load_registry(REGISTRY)[0]["2025-10"]
+        self.assertEqual(
+            entry["reason"],
+            "required October 2025 CPI-U category indexes and the official "
+            "U-3 unemployment rate are unavailable")
+        urls = {s["url"] for s in entry["sources"]}
+        self.assertEqual(urls, {
+            "https://www.bls.gov/cpi/additional-resources/"
+            "2025-federal-government-shutdown-impact-cpi-faq.htm",
+            "https://www.bls.gov/cps/methods/"
+            "2025-federal-government-shutdown-impact-cps.htm",
+            "https://www.bls.gov/news.release/archives/cpi_12182025.htm",
+            "https://www.bls.gov/news.release/archives/empsit_12162025.htm",
+        })
+        # Both inputs, not CPI alone: the household survey was not run.
+        self.assertIn("Current Population Survey", entry["detail"])
+        self.assertIn("lack required category indexes", entry["detail"])
+        self.assertIn("unestimated", entry["detail"])
+        self.assertEqual(entry["approved_in"], "dmianalysis/dmi#49")
+
+    def test_no_october_2025_value_exists(self):
+        self.assertFalse(list(OUTPUTS.glob("dmi_release_2025-10*")))
+        self.assertFalse(list(OUTPUTS.glob("qa_report_2025-10*")))
+        for name in ("releases.json", "latest.json"):
+            ids = {r["release_id"]
+                   for r in json.loads((OUTPUTS / name).read_text())["releases"]}
+            self.assertNotIn("2025-10", ids)
+        series = json.loads(
+            (OUTPUTS / "published" / "dmi_timeseries.json").read_text())
+        self.assertEqual(
+            [o for o in series["observations"] if o["period"] == "2025-10"], [])
 
     def test_no_october_2026_value_exists(self):
         self.assertFalse(list(OUTPUTS.glob("dmi_release_2026-10*")))
@@ -411,6 +446,57 @@ class TestGapRule(unittest.TestCase):
         bad["sources"] = []
         self.write(bad)
         self.assertNotEqual(gap_problems("2026-10", {"2026-09"}, self.path), [])
+
+
+class TestEveryReviewedMonthIsRefusedAsATarget(unittest.TestCase):
+    """No reviewed month may be finalized, and no unreviewed month skipped.
+
+    Both cases are derived from the committed registry and manifest rather
+    than named here, so classifying another month does not make this stale
+    and no count is frozen. The registry must not be empty, since an empty
+    one would satisfy the loop vacuously.
+    """
+
+    def setUp(self):
+        self.entries = load_registry(REGISTRY)[0]
+        self.published = {
+            r["release_id"]
+            for r in json.loads((OUTPUTS / "releases.json").read_text())
+                ["releases"]}
+
+    def test_the_registry_is_not_empty(self):
+        self.assertTrue(self.entries, "nothing below would be exercised")
+
+    def test_each_reviewed_month_is_refused_as_a_publication_target(self):
+        for release_id in sorted(self.entries):
+            with self.subTest(release_id=release_id):
+                problems = gap_problems(release_id, self.published, REGISTRY)
+                self.assertTrue(
+                    problems,
+                    f"{release_id} is reviewed as unavailable, so finalizing "
+                    "it must be refused")
+                self.assertTrue(
+                    any(release_id in p and "cannot be finalized" in p
+                        for p in problems), problems)
+
+    def test_no_reviewed_month_is_also_published(self):
+        self.assertEqual(sorted(set(self.entries) & self.published), [])
+
+    def test_skipping_an_unreviewed_month_is_refused(self):
+        """A target two months past the latest release, over a free month."""
+        latest = max(self.published)
+        skipped = release_id_for(month_index(latest) + 1)
+        target = release_id_for(month_index(latest) + 2)
+        self.assertNotIn(skipped, self.entries,
+                         "the premise is that the skipped month is unreviewed")
+
+        problems = gap_problems(target, self.published, REGISTRY)
+        self.assertTrue(problems, f"{target} skips {skipped} unreviewed")
+        self.assertTrue(any(skipped in p and "no reviewed entry" in p
+                            for p in problems), problems)
+
+        # And the month immediately after the latest release is publishable.
+        self.assertEqual(gap_problems(skipped, self.published, REGISTRY), [])
 
 
 # -- Finalization end to end -------------------------------------------------
