@@ -26,12 +26,18 @@ from scripts.compute_dmi import (
     generate_release_note_html,
     load_cpi_data,
     load_slack_data,
-    load_weights,
     save_dmi_output,
 )
 # Shared with scripts.test_bls_api, so fetching and computation always
 # read and write the same staging files for a given reference period.
 from scripts.reference_period import staging_window_for_period
+# The operational weights boundary. The monthly workflow reads weights_year
+# from the latest alias and this runner opens the year-specific file, so this
+# is where both are checked against the committed approved-identity pin.
+from scripts.weights_identity import (
+    WeightsIdentityError,
+    assert_approved_weights,
+)
 
 MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -284,10 +290,28 @@ def main() -> int:
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
-    weights_path = Path(f"data/curated/weights_by_group_{weights_year}.json")
+    curated_dir = Path("data/curated")
+    weights_path = curated_dir / f"weights_by_group_{weights_year}.json"
 
     if not weights_path.exists():
         raise SystemExit(f"Missing weights file for requested weights_year={weights_year}: {weights_path}")
+
+    # Refuse to compute anything from a weight set that has not been approved.
+    # This runs before any release output is written, and it checks the latest
+    # alias as well as the year file, so replacing either of them — or both
+    # together under an already-published weights_year — stops here instead of
+    # silently restating the series. Both specifications pass through it, so
+    # they cannot diverge on which weights they used.
+    try:
+        approval = assert_approved_weights(weights_year, curated_dir=curated_dir)
+    except WeightsIdentityError as exc:
+        raise SystemExit(
+            f"Refusing to compute {reference_period} ({spec}): {exc}"
+        ) from exc
+    print(
+        f"  ✓ Weights identity approved: {approval['approval_id']} "
+        f"({approval['numeric_digest'][:16]}...)"
+    )
     
     cpi_path = Path(f"data/staging/cpi_levels_{start_year}_{end_year}.json")
     
@@ -302,8 +326,22 @@ def main() -> int:
         raise SystemExit(f"Missing staged CPI file for {reference_period}: {cpi_path}")
 
     print("\nLoading data...")
-    weights_df = load_weights(weights_path)
-    print(f"  ✓ Weights: {len(weights_df)} records")
+    # Compute from the rows the guard verified, not from a second read of the
+    # file. Re-opening weights_path here would reopen the gap the guard closes:
+    # anything that replaced the file between the check and this line would be
+    # used, and the approval printed above would describe weights that were
+    # never used. Both specifications take this same path.
+    weights_df = pd.DataFrame(approval["rows"])
+    if len(weights_df) != approval["record"]["row_count"]:
+        raise SystemExit(
+            f"Refusing to compute {reference_period} ({spec}): the approved "
+            f"snapshot carries {len(weights_df)} rows, not "
+            f"{approval['record']['row_count']}"
+        )
+    print(
+        f"  ✓ Weights: {len(weights_df)} records from the approved snapshot "
+        f"({approval['numeric_digest'][:16]}...)"
+    )
 
     cpi_df = load_cpi_data(cpi_path)
     print(f"  ✓ CPI data: {len(cpi_df)} periods from {cpi_path.name}")
