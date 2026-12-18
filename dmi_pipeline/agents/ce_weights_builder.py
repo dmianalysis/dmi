@@ -194,8 +194,20 @@ class CELedger:
     def share(self, label: str, group_id: str) -> Decimal:
         return self.items[label].shares[group_id]
 
+    #: Dispositions a top-level spending item can carry. Anything else is
+    #: subordinate detail that the recipe reaches into but that is not part of
+    #: the parent total T.
+    TOP_LEVEL_DISPOSITIONS = ("mapped", "variant_dependent", "excluded_out_of_scope")
+
     def top_level_labels(self) -> List[str]:
-        return [k for k, v in self.items.items() if v.indent == 2]
+        """The parents whose shares make up T.
+
+        Keyed on disposition, not on a hardcoded indent, so a change to
+        ``hierarchy.top_level_indent`` cannot silently drop a parent from the
+        budget total.
+        """
+        return [k for k, v in self.items.items()
+                if v.disposition in self.TOP_LEVEL_DISPOSITIONS]
 
     def total_T(self, group_id: str) -> Decimal:
         return sum(
@@ -658,9 +670,17 @@ def build_candidate_weights(
     recipe = {r["category_id"]: r for r in rules["recipe"]}
     category_ids = tuple(sorted(recipe))
     food_rule = variant["food_numerator"]
+    base_food = list(recipe["CPI_FOOD_BEVERAGES"].get("add_ce_items", ()))
+    dropped = [label for label in base_food if label not in food_rule["add_ce_items"]]
+    if dropped:
+        raise CandidateError(
+            f"candidate {candidate_id!r} declares a food numerator that omits "
+            f"{dropped} from the shared recipe. The variant's add_ce_items is read "
+            "as the whole numerator, so an omission here would be ignored rather "
+            "than applied."
+        )
     food_extra = [
-        label for label in food_rule["add_ce_items"]
-        if label not in recipe["CPI_FOOD_BEVERAGES"]["add_ce_items"]
+        label for label in food_rule["add_ce_items"] if label not in base_food
     ]
 
     # --- the transfer, checked before it is used ------------------------

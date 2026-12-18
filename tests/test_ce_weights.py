@@ -904,6 +904,40 @@ class TestCandidateIdentities(unittest.TestCase):
                                    built_c.weights[group]["CPI_FOOD_BEVERAGES"])
 
 
+class TestRulesetConsistency(unittest.TestCase):
+    """Guards against a ruleset edit that would be read differently than written."""
+
+    def test_the_parent_total_follows_disposition_not_a_hardcoded_indent(self):
+        with _Tmp() as tmp:
+            ledger, _ = valid_build(tmp)
+        self.assertEqual(sorted(ledger.top_level_labels()),
+                         sorted(l for l, c in FIXTURE["cells"].items()
+                                if c["indent"] == 2))
+        self.assertNotIn("Telephone services", ledger.top_level_labels())
+        self.assertEqual(len(ledger.top_level_labels()), 14)
+
+    def test_a_food_numerator_that_drops_a_shared_item_is_refused(self):
+        """The variant list is the whole numerator, so an omission must not pass."""
+        artifact = copy.deepcopy(candidates())
+        for variant in artifact["variants"]:
+            if variant["candidate_id"] == "A":
+                variant["food_numerator"]["add_ce_items"] = ["Alcoholic beverages"]
+        with _Tmp() as tmp:
+            path = write_valid_2023(tmp / "ce.xlsx")
+            with self.assertRaises(CandidateError) as caught:
+                build(path, "A", artifact=artifact)
+        self.assertIn("omits ['Food']", str(caught.exception))
+
+    def test_the_shipped_variants_declare_their_full_numerator(self):
+        artifact = candidates()
+        base = next(r for r in artifact["common_rules"]["recipe"]
+                    if r["category_id"] == "CPI_FOOD_BEVERAGES")["add_ce_items"]
+        for variant in artifact["variants"]:
+            with self.subTest(candidate=variant["candidate_id"]):
+                for label in base:
+                    self.assertIn(label, variant["food_numerator"]["add_ce_items"])
+
+
 class TestNumericDigest(unittest.TestCase):
 
     def test_duplicate_keys_are_rejected_before_hashing(self):
