@@ -2374,7 +2374,8 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
     def test_an_absent_archive_stays_a_diagnostic_and_preserves_P(
             self, tmp_path, capsys):
         """State one: no candidate at all. Absence is reported, not refused."""
-        root, _ = self._stage(tmp_path)
+        root, baseline = self._stage(tmp_path)
+        baseline_comparable = baseline["history"]["impact"]["comparable_month_count"]
         (root / self.ARCHIVE).unlink()
         code, err, written = self._run(root, tmp_path / "out", capsys)
         assert code == 0 and err == "" and len(written) == 4
@@ -2393,10 +2394,19 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
         assert slot["published_P_dmi_by_group"] == published
         assert slot["scores"] is None and slot["comparisons"] is None
 
+        # Relationships, not a fixed snapshot: a later published release
+        # legitimately lengthens the calendar, so what must hold is that the
+        # slot survives, the gaps are untouched, and exactly one month has
+        # dropped out of the comparable population.
         results = json.loads((tmp_path / "out/results.json").read_text())
-        assert len(months) == 191
-        assert sum(m["observed"] for m in months) == 189
-        assert results["history"]["impact"]["comparable_month_count"] == 188
+        gaps = [m for m in months if not m["observed"]]
+        assert len(months) == sum(m["observed"] for m in months) + len(gaps)
+        assert slot in months and slot["observed"] is True
+        scorable = [m for m in months
+                    if m["observed"] and has_candidate_scores(m)]
+        assert slot not in scorable
+        assert (results["history"]["impact"]["comparable_month_count"]
+                == len(scorable) == baseline_comparable - 1)
         assert results["pr50_adjudication"]["applicable"] is False
         assert results["pr50_adjudication"]["proposed_correction"] is None
 
@@ -2551,14 +2561,43 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
         """
         root, results = self._stage(tmp_path)
         reviewed = {c["case_id"] for c in results["case_audit"]["cases"]}
-        absent, extra = "2026-01|baseline", "2025-11|baseline"
+
+        # Derive both ends rather than naming them: a published month whose
+        # artifact is present but which the manifest does not list, and a
+        # baseline case the manifest does list. Naming 2026-01 and 2025-11
+        # would hardcode this snapshot, and a later release moves both.
+        manifest = json.loads(
+            (root / "data/outputs/releases.json").read_text())
+        listed = {r["release_id"] for r in manifest["releases"]}
+        series = json.loads(
+            (root / "data/outputs/published/dmi_timeseries.json").read_text())
+        candidates = sorted(
+            p for p in {o["period"] for o in series["observations"]}
+            if p not in listed
+            and (root / f"data/outputs/dmi_release_{p}.json").is_file()
+        )
+        assert candidates, "need a published month with an artifact, unlisted"
+        substitute = candidates[-1]
+        # The release being replaced must be baseline-only and must not be the
+        # current one. Replacing a release that also has a Slack Plus artifact
+        # would point the manifest at a specification the substitute has no
+        # artifact for, and the run would refuse on the missing-artifact path
+        # instead of reaching the population check this test is aimed at.
+        replaceable = sorted(
+            r["release_id"] for r in manifest["releases"]
+            if set(r.get("spec_urls", {})) == {"baseline"}
+            and r["release_id"] != manifest.get("current_release_id")
+            and f"{r['release_id']}|baseline" in reviewed
+        )
+        assert replaceable, "need a baseline-only manifest release to replace"
+        replaced = replaceable[-1]
+        absent, extra = f"{replaced}|baseline", f"{substitute}|baseline"
         assert absent in reviewed and extra not in reviewed
-        assert (root / "data/outputs/dmi_release_2025-11.json").is_file(), (
-            "this test needs a month whose artifact is present")
+        assert f"{substitute}|slack_plus" not in reviewed
 
         def change(doc):
-            row, = [r for r in doc["releases"] if r["release_id"] == "2026-01"]
-            row["release_id"] = "2025-11"
+            row, = [r for r in doc["releases"] if r["release_id"] == replaced]
+            row["release_id"] = substitute
         self._edit(root, "data/outputs/releases.json", change)
 
         code, err, written = self._run(root, tmp_path / "out", capsys)
@@ -2567,7 +2606,9 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
         fresh = json.loads((tmp_path / "out/results.json").read_text())
         audit = fresh["case_audit"]
         got = {c["case_id"] for c in audit["cases"]}
-        assert audit["case_count"] == len(got) == len(reviewed) == 19
+        # the count is unchanged, which is the whole point: arithmetic alone
+        # cannot certify the population
+        assert audit["case_count"] == len(got) == len(reviewed)
         assert reviewed - got == {absent}
         assert got - reviewed == {extra}
 
@@ -2584,7 +2625,7 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
         assert fresh["snapshot"]["mode"]["is_the_verified_study"] is False
 
         blob = json.dumps(fresh)
-        assert "Across 19 reviewed cases" not in blob
+        assert f"Across {len(reviewed)} reviewed cases" not in blob
 
 
 RESULTS_DIR = REPO_ROOT / "research/results/2026-12-19-fc4e39f"
