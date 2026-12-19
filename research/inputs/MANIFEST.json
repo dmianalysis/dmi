@@ -1,0 +1,51 @@
+{
+  "research_only": true,
+  "notice": "Research only. Not published, approved, activated or deployed. These rows are external review evidence; they do not reconstruct the project's original retrieval process and they do not recover a missing original raw file.",
+  "purpose": "The published CPI level files under data/staging/ disagree about the category labelled CPI_OTHER. These rows carry both candidate series at full precision so the disagreement can be resolved offline, without a network request, against the project's own registry/series_catalog_v0_1.json.",
+  "files": {
+    "bls_cpi_u_other_vs_all_items_2023_2024.csv": {
+      "sha256": "fdb8ab27c844a6d7d7641d204c2f49776c342b42b2896ba46dd5353f1b7a4328",
+      "rows": 48,
+      "columns": {
+        "series_id": "the BLS CPI-U series identifier",
+        "category_id": "the DMI category id that registry/series_catalog_v0_1.json maps this series to",
+        "series_label": "the row label as the BLS release prints it",
+        "period": "YYYY-MM reference month of the index level",
+        "index_level": "the unadjusted CPI-U U.S. city average index level, 1982-84 = 100, as printed",
+        "reported_in_release_for": "the release month whose tables carry this level",
+        "release_table": "which table of that release the level was read from",
+        "independently_verified": "yes if this cell was read verbatim from the BLS release page during the PR #51 revision; no if it rests on the independent reviewer's transcription",
+        "release_url": "the BLS news release archive URL"
+      }
+    }
+  },
+  "series": {
+    "CUUR0000SA0": {
+      "label": "All items",
+      "category_id": "CPI_ALL_ITEMS",
+      "release_table": "Table 1, Consumer Price Index for All Urban Consumers (CPI-U): U.S. city average, by expenditure category",
+      "column": "Unadjusted indexes"
+    },
+    "CUUR0000SAG": {
+      "label": "Other goods and services",
+      "category_id": "CPI_OTHER",
+      "release_table": "Table 3, Consumer Price Index for All Urban Consumers (CPI-U): U.S. city average, special aggregate indexes",
+      "column": "Unadjusted indexes"
+    }
+  },
+  "units": "index level, 1982-84 = 100, not seasonally adjusted, U.S. city average",
+  "coverage": {
+    "periods": "2023-01 .. 2024-12, every month",
+    "cells": 48,
+    "independently_verified_cells": 9,
+    "independently_verified_detail": "All items for 2023-01, 2024-01, 2023-06, 2024-06, 2023-12 and 2024-12, and Other goods and services for 2023-01, 2024-01 and 2023-12, were read verbatim from the cited BLS release pages during this revision. The remaining 39 cells rest on the independent reviewer's transcription and are labelled as such in the CSV."
+  },
+  "transformation": "None. The levels are recorded exactly as printed. The study forms a 12-month log relative as ln(level[reference] / level[reference minus 12 months]) at the point of use; nothing is pre-computed here.",
+  "no_network": "These rows exist so that no test and no normal run of the research command makes a live request. Nothing in research/ fetches anything.",
+  "attribution": {
+    "primary_data": "U.S. Bureau of Labor Statistics, Consumer Price Index for All Urban Consumers (CPI-U), news release archive, https://www.bls.gov/bls/news-release/cpi.htm",
+    "transcription": "Transcribed and attributed by the independent review of PR #51 at 204f7f5536a276cf71ca935454e85fd0383266ca; nine cells re-verified against the BLS releases during this revision.",
+    "methodology": "Thomas C. Williams, The Distributional Misery Index, v0.4.6, https://zenodo.org/records/21881671, especially sections 8.3 and 8.4.",
+    "category_mapping": "registry/series_catalog_v0_1.json in this repository, which maps CUUR0000SA0 to CPI_ALL_ITEMS and CUUR0000SAG to CPI_OTHER."
+  }
+}
