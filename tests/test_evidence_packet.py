@@ -1,0 +1,375 @@
+"""E02 — protected paths, leakage, and the private evidence packet.
+
+The independent review of 0e791f8 found E02 absent from the acceptance matrix
+entirely: the row existed in the brief and no row in the runner covered it. So
+the one acceptance condition about *the submission itself* — no leakage, no
+unauthorized diff, a packet that verifies from a fresh extraction — was the
+one condition nothing checked.
+
+These tests are deliberately git-free where they can be. A mutation copy has
+no ``.git`` directory, so a test that asks git a question "passes" in a mutant
+for the wrong reason — which is exactly how mutation M3 appeared to be caught
+in the previous round when it was not. The protected-path test skips
+explicitly when git is unavailable rather than quietly succeeding.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from scripts import verify_evidence_packet as verifier
+
+ROOT = Path(__file__).resolve().parent.parent
+
+#: Trees this change must not touch at all.
+PROTECTED = ("data", "registry", "deploy", "web", "research")
+
+#: Only this workflow may decide a production deployment.
+DEPLOY_AUTHORITY = ".github/workflows/deploy_production.yml"
+
+#: Things that must never appear in a tracked file, as regular expressions.
+#:
+#: Precision matters here more than reach. ``/Users/`` alone matches
+#: ``.env.example`` documenting a variable, three existing tests that name the
+#: prefix in order to assert its absence, and this file's own patterns. A
+#: scan that has to be suppressed per file stops being a scan. So each pattern
+#: describes a real leak: a home directory with a name after it, a credential
+#: with a value after it — not the shape of one being discussed.
+LEAK_PATTERNS = (
+    # A home directory that EXISTS on the machine running this test.
+    # See _home_directory_leaks: a placeholder in prose does not
+    # resolve here and this machine's real home does. That is the
+    # property, and it needs no username written down — which would
+    # itself be the leak.
+    # NOT /home/<name>/: the deployment host's home directory is
+    # documented repository content, named all through docs/repair/
+    # and the deploy workflows. This scan is about THIS machine
+    # leaking into the repository, not about the server whose path
+    # is the whole point of those files.
+    # A credential with something credential-shaped after the '='.
+    r"registrationkey=[A-Za-z0-9]{8,}",
+    r"BLS_API_KEY=[\"']?(?!your_|<|\$)[A-Za-z0-9]{8,}",
+    r"api_key=[A-Za-z0-9]{8,}",
+    # This session's own scratch and worktree paths.
+    r"claude-502",
+    r"scratchpad/wthold",
+    # A 32-hex BLS key, which is what one actually looks like.
+    r"\b[0-9a-f]{32}\b(?=.*(?:key|credential|registration))",
+)
+
+
+#: Where a user's home lives, per platform. A path under one of these that
+#: resolves on the machine running the test is this machine leaking into the
+#: repository; the same shape that does not resolve is prose.
+_HOME_ROOTS = ("/Users/", "/home/")
+
+_HOME_SHAPE = None
+
+
+def _home_directory_leaks(text: str) -> list:
+    """Home-directory paths in ``text`` that exist on THIS machine.
+
+    Asking the filesystem is what separates a leak from a discussion of one,
+    and it needs no username written down.
+    """
+    global _HOME_SHAPE
+    if _HOME_SHAPE is None:
+        import re
+        _HOME_SHAPE = re.compile(
+            r"(?:" + "|".join(re.escape(root) for root in _HOME_ROOTS)
+            + r")[A-Za-z0-9._-]{1,32}")
+    found = []
+    for match in _HOME_SHAPE.finditer(text):
+        try:
+            if Path(match.group(0)).is_dir():
+                found.append(match.group(0))
+        except OSError:
+            continue
+    return found
+
+
+def _git(*args):
+    return subprocess.run(["git", *args], cwd=str(ROOT),
+                          capture_output=True, text=True)
+
+
+class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
+
+    def setUp(self):
+        if not (ROOT / ".git").exists():
+            self.skipTest("no git checkout here, so a diff cannot be taken; "
+                          "skipping rather than passing for the wrong reason")
+
+    def test_no_protected_tree_is_modified(self):
+        base = _git("merge-base", "HEAD", "origin/main")
+        if base.returncode != 0:
+            self.skipTest("origin/main is not available in this checkout")
+        changed = _git("diff", "--name-only", base.stdout.strip(), "HEAD",
+                       "--", *PROTECTED)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertEqual(
+            changed.stdout.strip(), "",
+            "data/, registry/, deploy/, web/ and research/ must be "
+            "byte-identical to the base of this change")
+
+    def test_no_existing_schema_is_modified(self):
+        base = _git("merge-base", "HEAD", "origin/main")
+        if base.returncode != 0:
+            self.skipTest("origin/main is not available in this checkout")
+        modified = _git("diff", "--name-only", "--diff-filter=M",
+                        base.stdout.strip(), "HEAD", "--", "schemas")
+        self.assertEqual(
+            modified.stdout.strip(), "",
+            "schemas/ may gain files; it may not change one that exists")
+
+    def test_only_one_workflow_decides_production(self):
+        """Not a diff: a property of the tree as it stands."""
+        import yaml
+        deciders = []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            document = yaml.safe_load(path.read_text())
+            triggers = document.get("on") or document.get(True) or {}
+            if not isinstance(triggers, dict) or "push" not in triggers:
+                continue
+            branches = (triggers.get("push") or {}).get("branches") or []
+            if "main" in branches:
+                deciders.append(
+                    path.relative_to(ROOT).as_posix())
+        self.assertEqual(deciders, [DEPLOY_AUTHORITY],
+                         "exactly one workflow may be reached by a push to "
+                         "main; a new one is a new route to production")
+
+    def test_no_tracked_file_leaks_a_private_path_or_credential(self):
+        listing = _git("ls-files")
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        import re
+        compiled = [(pattern, re.compile(pattern)) for pattern in LEAK_PATTERNS]
+        offenders = []
+        for relative in listing.stdout.split("\n"):
+            if not relative:
+                continue
+            path = ROOT / relative
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for home in _home_directory_leaks(text):
+                line = text[:text.index(home)].count("\n") + 1
+                offenders.append(
+                    f"{relative}:{line} names a home directory that exists "
+                    "on this machine")
+            for pattern, expression in compiled:
+                match = expression.search(text)
+                if match:
+                    # The matched text itself is NOT reported: that would put
+                    # the leak in the test output, which is the thing being
+                    # prevented. The pattern and the line number locate it.
+                    line = text[:match.start()].count("\n") + 1
+                    offenders.append(f"{relative}:{line} matched {pattern!r}")
+        self.assertEqual(offenders, [], offenders)
+
+    def test_the_leak_scan_is_not_vacuous(self):
+        """Each pattern catches a real leak and spares its discussion."""
+        import re
+        leaks = ("registrationkey=abcdef0123456789",
+                 'BLS_API_KEY="abcdef0123456789"',
+                 "api_key=abcdef0123456789",
+                 "/private/tmp/claude-502/s/1/scratchpad",
+                 "scratchpad/wthold/dmi_capture")
+        spared = ("`/Users/...`",
+                  # The deployment host's own home directory: documented
+                  # repository content, named all through docs/repair/.
+                  "/home/dmianalysis/public_html/",
+                  "BLS_API_KEY=your_bls_api_key_here",
+                  'export BLS_API_KEY="your_key_here"',
+                  "BLS_API_KEY=$SECRET",
+                  '_LOCAL_PATH_PREFIXES = ("/Users/", "/home/")')
+        expressions = [re.compile(p) for p in LEAK_PATTERNS]
+        for sample in leaks:
+            with self.subTest(leak=sample):
+                self.assertTrue(any(e.search(sample) for e in expressions),
+                                f"{sample!r} should be caught")
+        for sample in spared:
+            with self.subTest(spared=sample):
+                self.assertFalse(any(e.search(sample) for e in expressions),
+                                 f"{sample!r} should not be caught")
+
+    def test_the_home_directory_check_asks_the_filesystem(self):
+        """A real home is caught; the same shape in prose is not.
+
+        The distinction a pattern cannot draw. ``/Users/me/x.md`` in a
+        document telling you not to write local paths is prose; this machine's
+        own home is a leak. Neither can be told from the other by its shape,
+        and writing the real username into a test to exclude it would put the
+        thing being prevented into the repository. Asking the filesystem
+        settles it, and keeps working when the operator changes.
+        """
+        real = str(Path.home())
+        self.assertTrue(_home_directory_leaks(f"see {real}/dev/dmi/x"),
+                        "this machine's own home must be caught")
+        for prose in ("/Users/me/x.md", "/Users/someone/dev/dmi/x.sh",
+                      "`/Users/...`", "/home/me/notes.txt",
+                      "/Users/nobody-at-all-9f3b/x",
+                      # The deployment host's documented home, which is not
+                      # on this machine.
+                      "/home/dmianalysis/public_html/"):
+            with self.subTest(prose=prose):
+                self.assertEqual(_home_directory_leaks(prose), [],
+                                 f"{prose!r} does not resolve here")
+
+    def test_the_capture_package_hardcodes_no_absolute_path(self):
+        for path in sorted((ROOT / "dmi_capture").glob("*.py")):
+            text = path.read_text()
+            with self.subTest(module=path.name):
+                self.assertNotIn("/Users/", text)
+                self.assertNotIn("/Volumes/", text)
+                self.assertNotIn("C:\\\\", text)
+
+
+class TestE02ThePacketVerifier(unittest.TestCase):
+    """The verifier itself, against packets built for the purpose.
+
+    It is checked here rather than only against the real packet, because a
+    test that can only run where the real packet happens to be is not a test.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="dmi-packet-test-")
+        self.base = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.packet = self.base / "packet-under-test"
+        (self.packet / "01_baseline").mkdir(parents=True)
+        (self.packet / "packet").mkdir()
+        (self.packet / "01_baseline" / "a.md").write_text("alpha\n")
+        (self.packet / "01_baseline" / "b.json").write_text('{"k": 1}\n')
+        (self.packet / "00_README.md").write_text("readme\n")
+        self._seal()
+
+    def _seal(self):
+        payloads = sorted(
+            p.relative_to(self.packet).as_posix()
+            for p in self.packet.rglob("*")
+            if p.is_file() and p.relative_to(self.packet).as_posix()
+            not in verifier.SELF_EXCLUDED)
+        lines = [f"{verifier.digest(self.packet / rel)}  {rel}"
+                 for rel in payloads]
+        (self.packet / "packet" / "SHA256SUMS.txt").write_text(
+            "\n".join(lines) + "\n")
+
+    def _zip(self) -> Path:
+        archive = self.base / "packet-under-test.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for path in sorted(self.packet.rglob("*")):
+                if path.is_file():
+                    bundle.write(path, f"{self.packet.name}/"
+                                       f"{path.relative_to(self.packet).as_posix()}")
+        return archive
+
+    def test_a_sound_packet_verifies(self):
+        report = verifier.check_tree(self.packet)
+        self.assertTrue(report["ok"], report["problems"])
+        self.assertEqual(report["payloads_declared"], 3)
+        self.assertEqual(report["payloads_verified"], 3)
+
+    def test_a_changed_payload_is_caught(self):
+        (self.packet / "01_baseline" / "a.md").write_text("altered\n")
+        report = verifier.check_tree(self.packet)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("01_baseline/a.md" in p
+                            for p in report["problems"]), report["problems"])
+
+    def test_a_removed_payload_is_caught(self):
+        (self.packet / "01_baseline" / "b.json").unlink()
+        report = verifier.check_tree(self.packet)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("missing: 01_baseline/b.json" in p
+                            for p in report["problems"]))
+
+    def test_an_added_file_is_caught(self):
+        (self.packet / "01_baseline" / "extra.txt").write_text("surprise\n")
+        report = verifier.check_tree(self.packet)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("not in the manifest" in p
+                            for p in report["problems"]))
+
+    def test_a_manifest_that_covers_itself_is_refused(self):
+        manifest = self.packet / "packet" / "SHA256SUMS.txt"
+        manifest.write_text(manifest.read_text()
+                            + f"{'0' * 64}  packet/SHA256SUMS.txt\n")
+        report = verifier.check_tree(self.packet)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("cannot cover the file that records it" in p
+                            for p in report["problems"]))
+
+    def test_a_duplicated_manifest_line_is_refused(self):
+        manifest = self.packet / "packet" / "SHA256SUMS.txt"
+        first = manifest.read_text().splitlines()[0]
+        manifest.write_text(manifest.read_text() + first + "\n")
+        with self.assertRaises(ValueError) as caught:
+            verifier.check_tree(self.packet)
+        self.assertIn("a second time", str(caught.exception))
+
+    def test_an_absent_manifest_is_refused(self):
+        (self.packet / "packet" / "SHA256SUMS.txt").unlink()
+        with self.assertRaises(FileNotFoundError):
+            verifier.check_tree(self.packet)
+
+    def test_a_zip_verifies_from_a_fresh_extraction(self):
+        archive = self._zip()
+        target = self.base / "fresh"
+        report = verifier.check_zip(archive, target)
+        self.assertTrue(report["ok"], report.get("problems"))
+        self.assertEqual(report["payloads_verified"], 3)
+        self.assertEqual(report["zip_bytes"], archive.stat().st_size)
+        self.assertEqual(len(report["zip_sha256"]), 64)
+
+    def test_extracting_into_a_non_empty_directory_is_refused(self):
+        archive = self._zip()
+        target = self.base / "dirty"
+        target.mkdir()
+        (target / "already-here.txt").write_text("x")
+        with self.assertRaises(ValueError) as caught:
+            verifier.check_zip(archive, target)
+        self.assertIn("is not empty", str(caught.exception))
+
+    def test_an_unsafe_member_path_is_refused(self):
+        archive = self.base / "evil.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("../escape.txt", "no")
+        report = verifier.check_zip(archive, self.base / "evil-out")
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("unsafe member path" in p
+                            for p in report["problems"]))
+
+    def test_the_command_line_returns_the_right_codes(self):
+        self.assertEqual(verifier.main([str(self.packet)]), verifier.EXIT_OK)
+        (self.packet / "00_README.md").write_text("tampered\n")
+        self.assertEqual(verifier.main([str(self.packet)]),
+                         verifier.EXIT_FAILED)
+        self.assertEqual(verifier.main([str(self.base / "nope.zip")]),
+                         verifier.EXIT_USAGE)
+        self.assertEqual(verifier.main([str(self._zip())]),
+                         verifier.EXIT_USAGE,
+                         "a ZIP without --extract-to is a usage error, not a "
+                         "guess at where to put it")
+
+    def test_ordinary_output_does_not_print_full_private_paths(self):
+        import io
+        from contextlib import redirect_stdout
+        (self.packet / "00_README.md").write_text("tampered\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            verifier.main([str(self.packet)])
+        self.assertNotIn(str(self.packet), out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            verifier.main([str(self.packet), "--verbose"])
+        self.assertIn(str(self.packet), out.getvalue())

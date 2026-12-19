@@ -5,9 +5,16 @@ are permitted while the [publication hold](PUBLICATION_HOLD.md) is in force, and
 both happen **outside this repository**: outside the checkout, outside any
 deployment tree, outside GitHub Actions.
 
+```bash
+export ARCHIVE=/Volumes/private/dmi-capture          # your private archive root
+export LOG=/Volumes/custody/dmi-receipts.jsonl       # held somewhere else
+python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" due
 ```
-python -m dmi_capture <command> --archive <private root> --receipt-log <path outside it>
-```
+
+Every command below is copy-and-paste runnable once those two are set. The
+first capture into a new archive also needs `--create-archive`: an absent
+destination is refused rather than invented, because the commonest way to lose
+a month is to capture it into a directory you mistyped.
 
 ## Why the pipeline cannot do this
 
@@ -79,24 +86,71 @@ python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
   capture-labor --period 2026-12 --api-key-file "$BLS_API_KEY_FILE" \
   --source-release-date 2027-01-08
 
-# Record what exists so far, so "labor only" is a state rather than a gap
+# Record what exists so far, so "labor only" is a state rather than a gap.
+# Note the id it prints: the complete assembly supersedes it.
 python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
   assemble --period 2026-12
+PARTIAL=asm-2026-12-...            # the id printed by the line above
 
 # Five days later, on CPI release day
 python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
   capture-prices --period 2026-12 --api-key-file "$BLS_API_KEY_FILE" \
   --source-release-date 2027-01-13
 
-# Join them, and write the independent 18-cell reconciliation
+# Join them, and write the 18-cell reconciliation against an attributed
+# reference you transcribed from the published release. Without --reference
+# the report's status is `pending_no_reference`: eighteen cells and zero
+# independent comparisons is not a reconciliation, and the report says so.
 python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
-  assemble --period 2026-12 --supersedes <partial id> \
+  assemble --period 2026-12 --supersedes "$PARTIAL" \
+  --reference ~/private/reference-2026-12.json \
   --reconciliation ~/private/reconciliation-2026-12.json
+ASSEMBLY=asm-2026-12-...           # the id printed by the line above
 
 python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" verify
 python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
-  replay --assembly <assembly id> --output ~/private/replay-2026-12.json
+  replay --assembly "$ASSEMBLY" --output ~/private/replay-2026-12.json
 ```
+
+Report destinations are **create-only** and private: an existing file is never
+truncated, and a path under `public`, `deploy`, `www`, a synchronised folder,
+the repository or the archive itself is refused. The destination is checked
+*before* anything is sealed, so a mistyped path cannot leave a sealed assembly
+behind with no report and a failing exit code.
+
+### The reference document
+
+```json
+{
+  "source": "BLS CPI news release, Table 2",
+  "source_url_or_citation": "https://www.bls.gov/news.release/cpi.t02.htm",
+  "release_date": "2027-01-13",
+  "vintage": "first release",
+  "retrieved_at_utc": "2027-01-13T14:02:11Z",
+  "precision": "as published, three decimals",
+  "values": {
+    "CPI_APPAREL@2026-12": 132.655,
+    "U3@2026-12": 4.1
+  }
+}
+```
+
+All five attribution fields are required. An unattributed number is refused,
+because "agrees" would then mean only that two unidentified numbers match. A
+reference covering some cells reports `pending_incomplete_reference`; a
+disagreement reports `disputed`, names the cell and records the difference.
+The status travels into the assembly and into the replay report, so a replay
+cannot present numbers as confirmed when nothing confirmed them.
+
+### Two captures that disagree
+
+If two complete receipts for the same dataset and period carry different
+bytes, `assemble` stops and names both, with their sealing times, release
+dates and vintages. Sealing order is when bytes arrived here; it is not
+evidence about what was published, so it cannot settle which is right. Choose
+with `--use-cpi`, `--use-u3` or `--use-u6`, and name the earlier assembly
+under `--supersedes`. Nothing is deleted either way. An identical retry is not
+a disagreement and needs no decision.
 
 `due` says what is outstanding:
 
@@ -161,7 +215,7 @@ every later integrity check untrue.
 
 ```bash
 python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
-  replay --assembly <id> --expected ~/private/private-calculation.json
+  replay --assembly "$ASSEMBLY" --expected ~/private/private-calculation.json
 ```
 
 A replay runs in a fresh temporary directory with the network denied, the API
@@ -194,10 +248,43 @@ owner-controlled backend enforces retention independently. File permissions are
 not proof — the owner can change them back — and neither is Git, which is
 rewritable and does not hold the archive anyway.
 
+**Independent custody is likewise unverified, and used to be overstated.** The
+receipt log living outside the archive root is reported as
+`receipt_log_outside_archive: observed`, which is a fact about paths. It was
+previously reported as `independent_receipt_custody: demonstrated`, which it
+is not: two sibling directories under one account, writable with one set of
+credentials, are not independent custody however far apart their paths are —
+this very process writes both. Custody stays `unverified` until the log sits
+on a backend whose write access is held separately, with routine-writer
+replacement and deletion shown to be refused and one restoration exercised.
+
+What the separation *does* buy, today, is the tamper check: the suite rewrites
+a payload together with its own manifest, and only the independently held log
+notices. That is real and it is not retention.
+
 One provenance limitation is recorded in every assembly rather than papered
 over: `data/raw/` in this repository holds only `.gitkeep`, so the CE workbook
 behind the approved 2023 weights is not present. The manifest records the
 digest the approval record states and marks the workbook
 `not_in_repository`. Provenance back to the workbook is **asserted by the
-approval, not verified here**. To verify it, place the workbook privately at
-that path and re-run `verify`.
+approval, not verified here**.
+
+To verify it, place the workbook privately at that path and run:
+
+```bash
+python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
+  verify --check-workbook
+```
+
+That hashes the file and compares it with the digest the approval states. It
+reports one of three things, and a file merely being present is not one of
+them: `verified_in_repository` when the digest matches,
+`present_but_does_not_match_the_approval` when a file is there and is not the
+workbook — provenance refused, not merely unverified — and `not_in_repository`
+when it is absent. Without the workbook the command fails, which is the
+honest answer rather than a silent pass.
+
+An earlier version reported `verified_in_repository` on the strength of
+`exists()` alone, so any file at that path was reported as verified
+provenance. The independent review demonstrated it with a file containing the
+bytes `not a CE workbook`.

@@ -40,7 +40,8 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from dmi_capture.archive import ASSEMBLY_SCHEMA, canonical_json, sha256_bytes, utcnow
-from dmi_capture.errors import ArchiveError, SelectionError
+from dmi_capture.errors import ArchiveError
+from dmi_capture.select import RECONCILIATION_PENDING, SelectionError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -89,6 +90,36 @@ def weights_binding(*, weights_year: int = 2023,
     workbook_relative = record.get("source_file")
     workbook_path = root / workbook_relative if workbook_relative else None
     workbook_present = bool(workbook_path and workbook_path.exists())
+    # Presence is not provenance. The previous version reported
+    # "verified_in_repository" on the strength of `exists()` alone, so any file
+    # at that path — the independent review used one containing the bytes
+    # "not a CE workbook" — was reported as verified provenance back to the CE
+    # source. Hash it and compare it with the digest the approval states.
+    expected_workbook = record.get("source_workbook_sha256")
+    workbook_digest = _digest(workbook_path) if workbook_present else None
+    workbook_matches = bool(
+        workbook_present and expected_workbook
+        and workbook_digest == expected_workbook)
+    if workbook_present and not workbook_matches:
+        workbook_status = "present_but_does_not_match_the_approval"
+        workbook_limitation = (
+            f"A file is present at {workbook_relative}, but it hashes to "
+            f"{workbook_digest}, while approval {verified['approval_id']!r} "
+            f"states {expected_workbook}. This is NOT the workbook the "
+            "approved weights were derived from. Provenance is refused, not "
+            "merely unverified: remove or replace the file.")
+    elif workbook_matches:
+        workbook_status = "verified_in_repository"
+        workbook_limitation = None
+    else:
+        workbook_status = "not_in_repository"
+        workbook_limitation = (
+            f"{workbook_relative} is not committed: data/raw/ holds only "
+            ".gitkeep. The digest recorded here is the one the approval "
+            "record states, not one this run computed. Provenance back to the "
+            "CE workbook is therefore asserted by the approval and NOT "
+            "independently verified. To verify it, place the workbook at that "
+            "path privately and run `dmi-capture verify --check-workbook`.")
 
     lock = lock_path(root)
     code_digests = {}
@@ -116,17 +147,12 @@ def weights_binding(*, weights_year: int = 2023,
         "approval_policy": APPROVAL_POLICY,
         "approval_policy_sha256": _digest(root / APPROVAL_POLICY),
         "source_workbook": workbook_relative,
-        "source_workbook_sha256": record.get("source_workbook_sha256"),
-        "source_workbook_status": (
-            "verified_in_repository" if workbook_present else "not_in_repository"),
-        "source_workbook_limitation": (
-            None if workbook_present else
-            f"{workbook_relative} is not committed: data/raw/ holds only "
-            ".gitkeep. The digest above is the one the approval record states, "
-            "not one this run computed. Provenance back to the CE workbook is "
-            "therefore asserted by the approval and NOT independently verified "
-            "here. To verify it, place the workbook at that path privately and "
-            "re-run `dmi-capture verify --check-workbook`."),
+        "source_workbook_sha256": expected_workbook,
+        "source_workbook_present": workbook_present,
+        "source_workbook_computed_sha256": workbook_digest,
+        "source_workbook_verified": workbook_matches,
+        "source_workbook_status": workbook_status,
+        "source_workbook_limitation": workbook_limitation,
         "mapping_artifact_sha256": record.get("mapping_artifact_sha256"),
         "policy_artifact_sha256": record.get("policy_artifact_sha256"),
         "series_catalog": CATALOG,
@@ -179,6 +205,7 @@ def assemble(
     labor_receipts: dict,
     cpi_receipt: Optional[dict] = None,
     selection: Optional[dict] = None,
+    reconciliation: Optional[dict] = None,
     weights_year: int = 2023,
     root: Optional[Path] = None,
     supersedes: Optional[str] = None,
@@ -238,6 +265,25 @@ def assemble(
             "locators": selection["locators"],
             "digest": sha256_bytes(canonical_json(
                 {k: repr(v) for k, v in sorted(selection["values"].items())})),
+        }
+        # Reconciliation status travels with the assembly, so a replay cannot
+        # present numbers as confirmed when nothing independent ever confirmed
+        # them, and cannot stay quiet about a cell that disagreed.
+        manifest["reconciliation"] = {
+            "status": (reconciliation or {}).get("status", RECONCILIATION_PENDING),
+            "compared": (reconciliation or {}).get("compared", 0),
+            "uncompared": (reconciliation or {}).get(
+                "uncompared", selection["cell_count"]),
+            "disagreements": (reconciliation or {}).get("disagreements", []),
+            "reference_attribution": (
+                (reconciliation or {}).get("reference_attribution")),
+            "note": (
+                "No attributed reference was supplied, so no cell in this "
+                "assembly has been independently confirmed. The numbers are "
+                "reproducible from the archived bytes; that is a different "
+                "claim from being right."
+                if not (reconciliation or {}).get("compared") else
+                "Reconciled against the attributed reference recorded above."),
         }
     else:
         manifest["incomplete_reason"] = (

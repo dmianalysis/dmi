@@ -58,6 +58,13 @@ argument space to show it. The policy supports exactly one `state`, `"held"`;
 any other value — and any key this version does not recognise, such as an added
 `expires_at` or `override` — is a configuration error that **still refuses**.
 
+A key declared **twice** is also a configuration error, and used not to be.
+`json.loads` keeps the last of a repeated key and discards the rest, so
+`{"state": "unknown", "state": "held"}` read as an ordinary hold: a file that
+said two things had been silently resolved to one of them. The independent
+review of `0e791f8` found it. A policy that contradicts itself now refuses
+under `HOLD_POLICY_AMBIGUOUS`, at any depth in the document.
+
 Lifting the hold is therefore not a policy edit. It needs a separate, separately
 reviewed change to `scripts/publication_hold.py`, under separate owner
 authorization.
@@ -70,6 +77,22 @@ operator selected. So before deciding anything, the gate hashes
 checkout and compares both with the same paths on the default branch. A
 mismatch is `HOLD_SOURCE_NOT_REVIEWED`; a comparison that cannot be made at all
 is `HOLD_SOURCE_UNVERIFIED`. Both refuse. An unverified gate has proved nothing.
+
+### What a receipt has to say to count
+
+A held month is classified from the run's own evidence, and the receipt must
+be about *this* cycle. Every held action gets a receipt and they all look
+alike, so the watchdog checks what was held (`prepare_release`), who asked
+(the schedule), which workflow decided (`monthly_dmi.yml` on the default
+branch) and against which ref — not only the period, run, attempt, status and
+policy digest.
+
+Without those four, a `deploy_production` receipt landing in the same job log
+excused a scheduled run that had prepared nothing, and so did a receipt naming
+an unrelated ref. Both returned `PUBLICATION_HELD` with no alert until the
+independent review of `0e791f8` tried them. A receipt that fails any
+requirement leaves the run to the ordinary rules, where a successful scheduled
+run with no release PR is `RUN_SUCCEEDED_NO_RELEASE_PR` — an alert.
 
 ## Monitoring
 

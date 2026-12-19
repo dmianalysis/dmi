@@ -6,18 +6,47 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schema_version", "assembly_id", "reference_period", "base_period",
-    "created_at_utc", "members", "complete", "eligible_for_replay",
+    "schema_version",
+    "assembly_id",
+    "reference_period",
+    "base_period",
+    "created_at_utc",
+    "members",
+    "complete",
+    "eligible_for_replay",
     "weights_binding"
   ],
   "properties": {
-    "schema_version": {"const": "dmi.capture_assembly/1"},
-    "assembly_id": {"type": "string", "pattern": "^asm-[0-9]{4}-(0[1-9]|1[0-2])-[0-9a-f]{16}(-partial)?$"},
-    "reference_period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
-    "base_period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
-    "created_at_utc": {"type": "string"},
-    "supersedes": {"type": ["string", "null"]},
-    "order": {"type": "array", "items": {"type": "string"}},
+    "schema_version": {
+      "const": "dmi.capture_assembly/1"
+    },
+    "assembly_id": {
+      "type": "string",
+      "pattern": "^asm-[0-9]{4}-(0[1-9]|1[0-2])-[0-9a-f]{16}(-partial)?$"
+    },
+    "reference_period": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "base_period": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "created_at_utc": {
+      "type": "string"
+    },
+    "supersedes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "order": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "members": {
       "type": "array",
       "minItems": 2,
@@ -25,74 +54,286 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["role", "dataset", "receipt_id", "capture_id",
-                     "raw_relative_path", "sha256", "byte_count"],
+        "required": [
+          "role",
+          "dataset",
+          "receipt_id",
+          "capture_id",
+          "raw_relative_path",
+          "sha256",
+          "byte_count"
+        ],
         "properties": {
-          "role": {"enum": ["cpi", "u3", "u6"]},
-          "dataset": {"enum": ["cpi", "u3", "u6"]},
-          "receipt_id": {"type": "string"},
-          "capture_id": {"type": "string"},
-          "raw_relative_path": {"type": "string", "pattern": "^raw/[0-9a-f]{2}/[0-9a-f]{64}\\.bin$"},
-          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-          "byte_count": {"type": "integer", "minimum": 1},
-          "retrieved_at_utc": {"type": "string"},
-          "source_release_date": {"type": ["string", "null"]},
-          "source_vintage": {"type": ["string", "null"]},
-          "vintage_known": {"type": "boolean"},
-          "attempt": {"type": ["integer", "null"]}
+          "role": {
+            "enum": [
+              "cpi",
+              "u3",
+              "u6"
+            ]
+          },
+          "dataset": {
+            "enum": [
+              "cpi",
+              "u3",
+              "u6"
+            ]
+          },
+          "receipt_id": {
+            "type": "string"
+          },
+          "capture_id": {
+            "type": "string"
+          },
+          "raw_relative_path": {
+            "type": "string",
+            "pattern": "^raw/[0-9a-f]{2}/[0-9a-f]{64}\\.bin$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "byte_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "retrieved_at_utc": {
+            "type": "string"
+          },
+          "source_release_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_vintage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vintage_known": {
+            "type": "boolean"
+          },
+          "attempt": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       }
     },
-    "complete": {"type": "boolean"},
-    "eligible_for_replay": {"type": "boolean"},
-    "incomplete_reason": {"type": "string"},
+    "complete": {
+      "type": "boolean"
+    },
+    "eligible_for_replay": {
+      "type": "boolean"
+    },
+    "incomplete_reason": {
+      "type": "string"
+    },
     "selection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["cell_count", "values", "locators", "digest"],
+      "required": [
+        "cell_count",
+        "values",
+        "locators",
+        "digest"
+      ],
       "properties": {
-        "cell_count": {"const": 18},
-        "values": {"type": "object", "minProperties": 18, "maxProperties": 18},
-        "locators": {"type": "object"},
-        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        "cell_count": {
+          "const": 18
+        },
+        "values": {
+          "type": "object",
+          "minProperties": 18,
+          "maxProperties": 18
+        },
+        "locators": {
+          "type": "object"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
       }
     },
     "weights_binding": {
       "type": "object",
-      "required": ["weights_year", "approval_id", "numeric_digest",
-                   "canonical_digest", "calculation_code_sha256",
-                   "series_catalog_sha256", "source_workbook_status"],
+      "required": [
+        "weights_year",
+        "approval_id",
+        "numeric_digest",
+        "canonical_digest",
+        "calculation_code_sha256",
+        "series_catalog_sha256",
+        "source_workbook_status"
+      ],
       "properties": {
-        "weights_year": {"type": "integer"},
-        "approval_id": {"type": "string"},
-        "numeric_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "canonical_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "row_count": {"type": "integer"},
+        "weights_year": {
+          "type": "integer"
+        },
+        "approval_id": {
+          "type": "string"
+        },
+        "numeric_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "canonical_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "row_count": {
+          "type": "integer"
+        },
         "source_workbook_status": {
           "description": "not_in_repository is the current, honest state: data/raw/ holds only .gitkeep, so the workbook digest is the one the approval asserts and is not independently verified here.",
-          "enum": ["verified_in_repository", "not_in_repository"]
+          "enum": [
+            "verified_in_repository",
+            "not_in_repository",
+            "present_but_does_not_match_the_approval"
+          ]
         },
-        "source_workbook_limitation": {"type": ["string", "null"]},
-        "calculation_code": {"type": "object"},
-        "calculation_code_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "dependency_lock": {"type": ["string", "null"]},
-        "dependency_lock_sha256": {"type": ["string", "null"]},
-        "interpreter": {"type": "object"},
-        "platform": {"type": "object"}
+        "source_workbook_limitation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "calculation_code": {
+          "type": "object"
+        },
+        "calculation_code_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "dependency_lock": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dependency_lock_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interpreter": {
+          "type": "object"
+        },
+        "platform": {
+          "type": "object"
+        },
+        "source_workbook_present": {
+          "type": "boolean"
+        },
+        "source_workbook_computed_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_workbook_verified": {
+          "type": "boolean"
+        }
       }
+    },
+    "reconciliation": {
+      "type": "object",
+      "description": "Whether any cell was independently confirmed, carried into the replay. Reproducible is not confirmed.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "reconciled",
+            "disputed",
+            "pending_no_reference",
+            "pending_incomplete_reference"
+          ]
+        },
+        "compared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uncompared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disagreements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reference_attribution": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "compared",
+        "uncompared",
+        "disagreements"
+      ],
+      "additionalProperties": false
     }
   },
   "allOf": [
     {
-      "if": {"properties": {"complete": {"const": true}}, "required": ["complete"]},
-      "then": {"required": ["selection"],
-               "properties": {"eligible_for_replay": {"const": true},
-                              "members": {"minItems": 3}}}
+      "if": {
+        "properties": {
+          "complete": {
+            "const": true
+          }
+        },
+        "required": [
+          "complete"
+        ]
+      },
+      "then": {
+        "required": [
+          "selection"
+        ],
+        "properties": {
+          "eligible_for_replay": {
+            "const": true
+          },
+          "members": {
+            "minItems": 3
+          }
+        }
+      }
     },
     {
-      "if": {"properties": {"complete": {"const": false}}, "required": ["complete"]},
-      "then": {"required": ["incomplete_reason"],
-               "properties": {"eligible_for_replay": {"const": false}}}
+      "if": {
+        "properties": {
+          "complete": {
+            "const": false
+          }
+        },
+        "required": [
+          "complete"
+        ]
+      },
+      "then": {
+        "required": [
+          "incomplete_reason"
+        ],
+        "properties": {
+          "eligible_for_replay": {
+            "const": false
+          }
+        }
+      }
     }
   ]
 }

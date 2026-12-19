@@ -26,14 +26,17 @@ No test reaches the network. The transport is a function the test supplies.
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -653,10 +656,16 @@ class TestC02CaptureHappensBeforeParsing(CaptureCase):
         # appear is the exception's own text, which quoted a URL.
         self.assertEqual(recorded["source_endpoint"],
                          "https://api.bls.gov/publicAPI/v2/timeseries/data/")
-        self.assertEqual(
-            recorded["problems"],
-            ["OSError: message withheld because it mentions "
-             "'api.bls.gov/publicAPI', which may carry a credential"])
+        # SUPERSEDED CONTRACT: this asserted the old denylist's withholding
+        # message. The replacement never reads the exception's text at all, so
+        # the recorded problem is a classification, not a filtered quote.
+        self.assertEqual(recorded["problems"],
+                         ["transport_os_error: OSError"])
+        from dmi_capture.acquire import FAILURE_CODES
+        self.assertIn(recorded["problems"][0].split(": ")[0], FAILURE_CODES)
+        # And the whole receipt is free of the exception's wording.
+        self.assertNotIn("connect to", json.dumps(recorded))
+        self.assertNotIn("failed", json.dumps(recorded["problems"]))
 
 
 # ===========================================================================
@@ -1136,8 +1145,40 @@ class TestC05Verification(CaptureCase):
         path.write_bytes(stray)
         report = verify(self.archive, self.log)
         self.assertFalse(report["ok"])
-        self.assertTrue(any("no sealed receipt and no trusted log entry"
-                            in p for p in report["problems"]))
+        self.assertTrue(
+            any("the trusted log carries no record of it" in p
+                for p in report["problems"]),
+            report["problems"])
+
+    def test_an_unlogged_assembly_is_caught(self):
+        """An object written but never committed to the log.
+
+        The independent review simulated an interruption between sealing the
+        final assembly and appending its receipt-log line. The assembly is
+        internally consistent — its own digest matches its own bytes — so
+        every check that reads only the archive passed, and both `verify` and
+        `replay` exited 0 with `archive_verified: true`. Only the independent
+        record knows the write never completed.
+        """
+        entries = self.log.path.read_text().splitlines()
+        self.assertEqual(json.loads(entries[-1])["kind"], "assembly")
+        self.log.path.write_text("\n".join(entries[:-1]) + "\n")
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"], "an unlogged assembly must be caught")
+        self.assertTrue(
+            any("assemblies/" in p and "no record of it" in p
+                for p in report["problems"]), report["problems"])
+
+    def test_a_contradictory_trusted_log_verifies_nothing(self):
+        """Two trusted lines for one path that disagree settle nothing."""
+        entries = self.log.path.read_text().splitlines()
+        line = json.loads(entries[0])
+        line["sha256"] = "0" * 64
+        self.log.path.write_text("\n".join(entries + [json.dumps(line)]) + "\n")
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("two different digests" in p
+                            for p in report["problems"]), report["problems"])
 
     def test_an_empty_trusted_log_verifies_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1287,22 +1328,120 @@ class TestC06Credentials(CaptureCase):
         self.assertNotIn(self.SENTINEL, found[0])
         self.assertIn("characters", found[0])
 
-    def test_error_text_is_sanitized(self):
+    def test_no_exception_text_reaches_a_failure_description(self):
+        """SUPERSEDED CONTRACT, strengthened.
+
+        This test used to assert that ``safe_error`` withheld a message
+        *mentioning* ``registrationkey``, ``key=``, ``token``,
+        ``Authorization`` or the BLS host — a denylist — and that an ordinary
+        error still carried its text through.
+
+        The independent review broke it in one line:
+        ``OSError('test error <key>')`` mentions none of those markers, so the
+        credential went straight into a stored receipt. A denylist stops the
+        leaks you thought of.
+
+        The replacement reads only the exception's type, so there is no text
+        to filter. The stronger contract: NO message reaches a failure
+        description, whatever it says.
+        """
         cases = [
             OSError(f"POST https://api.bls.gov/publicAPI/v2/?key={self.SENTINEL}"),
             ValueError(f"registrationkey {self.SENTINEL} rejected"),
             RuntimeError(f"Authorization: Bearer {self.SENTINEL}"),
+            # The ones a denylist cannot see: no marker word at all.
+            OSError(f"test error {self.SENTINEL}"),
+            RuntimeError(self.SENTINEL),
+            TimeoutError(f"upstream said {self.SENTINEL}"),
         ]
+        from dmi_capture.acquire import FAILURE_CODES
+        allowed = {f"{code}: {type(exc).__name__}"
+                   for code in FAILURE_CODES for exc in cases}
         for exc in cases:
-            with self.subTest(exc=type(exc).__name__):
+            with self.subTest(exc=f"{type(exc).__name__}: {exc}"):
                 message = safe_error(exc)
                 self.assertNotIn(self.SENTINEL, message)
-                self.assertIn("withheld", message)
+                # The output is exactly "<allowlisted code>: <TypeName>" and
+                # nothing else, so no part of the message can be in it. A
+                # word-by-word check would be weaker: "error" occurs in both
+                # a message and the code `transport_os_error`.
+                self.assertIn(message, allowed)
+                self.assertEqual(message.count(": "), 1)
 
-    def test_an_ordinary_error_still_says_something_useful(self):
+    def test_a_failure_description_is_a_code_and_a_type(self):
+        from dmi_capture.acquire import FAILURE_CODES, classify_failure
         message = safe_error(TimeoutError("timed out after 30s"))
-        self.assertIn("TimeoutError", message)
-        self.assertIn("timed out", message)
+        self.assertEqual(message, "transport_timeout: TimeoutError")
+        code, _, name = message.partition(": ")
+        self.assertIn(code, FAILURE_CODES)
+        self.assertEqual(name, "TimeoutError")
+        # Every code the classifier can return is in the allowlist.
+        import socket, ssl, urllib.error
+        for exc in (TimeoutError(), socket.gaierror(), ssl.SSLError(),
+                    ConnectionRefusedError(), OSError(), ValueError(),
+                    RuntimeError(), KeyboardInterrupt(),
+                    urllib.error.HTTPError("u", 500, "x", {}, None)):
+            self.assertIn(classify_failure(exc), FAILURE_CODES,
+                          type(exc).__name__)
+
+    def test_the_classifier_never_reads_the_message(self):
+        """Two exceptions of one type classify the same however they read."""
+        from dmi_capture.acquire import classify_failure
+        self.assertEqual(
+            classify_failure(OSError("anything at all")),
+            classify_failure(OSError(f"key={self.SENTINEL} leaked")))
+        # Inspect what the function EXECUTES, not what it says about itself:
+        # the docstring below names `str(exc)` precisely to explain why it is
+        # absent, and a plain substring scan would match that sentence.
+        import ast, inspect
+        from dmi_capture import acquire
+        tree = ast.parse(inspect.getsource(acquire))
+        function = next(node for node in ast.walk(tree)
+                        if isinstance(node, ast.FunctionDef)
+                        and node.name == "classify_failure")
+        body = list(function.body)
+        if (body and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)):
+            body = body[1:]          # drop the docstring
+        # Walk the nodes rather than grep the dump: an `ast.dump` string
+        # contains the word "args" for every Call node it describes, so a
+        # substring scan over it matches its own notation.
+        reads_text, attributes, called = [], set(), set()
+        for node in body:
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Attribute):
+                    attributes.add(inner.attr)
+                if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name):
+                    called.add(inner.func.id)
+                    if inner.func.id in ("str", "repr", "format", "ascii"):
+                        reads_text.append(inner.func.id)
+                if isinstance(inner, ast.JoinedStr):
+                    reads_text.append("f-string")
+        self.assertEqual(reads_text, [],
+                         "classify_failure must not render the exception as "
+                         "text: the message is the one part a credential "
+                         "reaches")
+        self.assertNotIn("args", attributes,
+                         "nor read exc.args, which carries the same text")
+        self.assertNotIn("strerror", attributes)
+        # Not vacuous: it does read the type and the errno.
+        self.assertIn("isinstance", called)
+        self.assertIn("errno", attributes)
+
+    def test_the_terminal_helper_is_named_for_what_it_is(self):
+        """An escape hatch exists, is honest, and is not on the capture path."""
+        from dmi_capture.acquire import unsafe_error_text_for_terminal
+        text = unsafe_error_text_for_terminal(
+            OSError(f"boom {self.SENTINEL}"), secrets=[self.SENTINEL])
+        self.assertNotIn(self.SENTINEL, text)
+        self.assertIn("[redacted]", text)
+        # Nothing in the package calls it.
+        for module in ("acquire", "archive", "select", "replay", "cli",
+                       "assemble", "destination"):
+            source = (ROOT / "dmi_capture" / f"{module}.py").read_text()
+            calls = source.count("unsafe_error_text_for_terminal(")
+            definition = 1 if module == "acquire" else 0
+            self.assertEqual(calls, definition, module)
 
     def test_no_debug_path_prints_a_payload(self):
         """The existing client logs the full response body on an error."""
@@ -1634,7 +1773,36 @@ class TestC08ReferenceAndStorage(CaptureCase):
     def test_a_log_beside_the_archive_is_not_independent_custody(self):
         inside = ReceiptLog(self.archive.root / "x.jsonl")
         assessment = storage_assessment(self.archive, inside)
-        self.assertEqual(assessment["independent_receipt_custody"], "absent")
+        self.assertEqual(assessment["receipt_log_outside_archive"], "no")
+        self.assertEqual(assessment["independent_receipt_custody"],
+                         "unverified")
+
+    def test_separate_paths_are_not_claimed_as_custody(self):
+        """SUPERSEDED CONTRACT, corrected.
+
+        This used to report ``independent_receipt_custody: demonstrated`` the
+        moment the log sat outside the archive root. The independent review
+        pointed out what that actually establishes: nothing. Two sibling
+        directories under one account, writable with one set of credentials,
+        are not independent custody however far apart their paths are — this
+        very process writes both.
+
+        Path separation is now reported as the observed fact it is, and
+        custody stays ``unverified`` until an isolated backend evidences it.
+        """
+        assessment = storage_assessment(self.archive, self.log)
+        self.assertEqual(assessment["receipt_log_outside_archive"], "observed")
+        self.assertEqual(assessment["independent_receipt_custody"],
+                         "unverified")
+        basis = assessment["independent_receipt_custody_basis"].lower()
+        self.assertIn("path separation is observed, not custody", basis)
+        self.assertIn("same credentials", basis)
+        self.assertTrue(any("write access is held separately" in item
+                            for item in assessment["what_remains"]),
+                        assessment["what_remains"])
+        # Nothing in the assessment claims a demonstration it cannot make.
+        self.assertNotEqual(assessment["production_write_once_retention"],
+                            "demonstrated")
 
     def test_the_workbook_limitation_is_recorded_not_hidden(self):
         binding = self.manifest["weights_binding"]
@@ -1726,9 +1894,57 @@ class TestTheOfflineMatrixRunner(unittest.TestCase):
                     self.assertTrue(path.exists(), f"{nodeid}: {path} is gone")
 
     def test_every_acceptance_row_in_the_brief_is_present(self):
+        """All sixteen.
+
+        E01 was here and E02 was not, which the independent review of 0e791f8
+        caught: the one acceptance row about the submission itself — no
+        leakage, no unauthorized diff, a packet that verifies from a fresh
+        extraction — was the one row nothing checked. This assertion is now
+        over the full set, so a missing row fails rather than going unnoticed.
+        """
         expected = {f"H0{n}" for n in range(1, 7)} | \
-                   {f"C0{n}" for n in range(1, 9)} | {"E01"}
+                   {f"C0{n}" for n in range(1, 9)} | {"E01", "E02"}
         self.assertEqual(set(self.runner.MATRIX), expected)
+        self.assertEqual(len(self.runner.MATRIX), 16)
+
+    def test_every_row_names_at_least_one_selection(self):
+        for row, (description, node_ids) in self.runner.MATRIX.items():
+            with self.subTest(row=row):
+                self.assertTrue(description.strip(), row)
+                self.assertTrue(node_ids, f"{row} selects nothing")
+                for nodeid in node_ids:
+                    self.assertTrue(nodeid.startswith("tests/"), nodeid)
+
+    def test_the_pinned_cases_cover_every_row(self):
+        """The pin file and the matrix agree on which rows exist."""
+        pinned = self.runner.read_expected()
+        self.assertTrue(pinned, "tests/acceptance_cases.json must be pinned")
+        self.assertEqual(set(pinned), set(self.runner.MATRIX))
+        for row, ids in pinned.items():
+            with self.subTest(row=row):
+                self.assertTrue(ids, f"{row} pins no cases")
+
+    def test_a_pinned_case_that_did_not_run_is_absent(self):
+        """A case removed from a class that still has other tests.
+
+        Class-based selection cannot see this: the class still resolves, the
+        row still reports ok, and the coverage is quietly smaller. The pin
+        file is what notices.
+        """
+        nodeid = "tests/test_evidence_packet.py::TestE02ThePacketVerifier::test_gone"
+        absent = self.runner.missing_pinned(
+            "E02", {}, {"E02": [nodeid]}, excluded=())
+        self.assertEqual(absent, [nodeid])
+        # An excluded case is not reported absent.
+        self.assertEqual(
+            self.runner.missing_pinned("E02", {}, {"E02": [nodeid]},
+                                       excluded=[nodeid]),
+            [])
+        # One that ran is not reported absent.
+        self.assertEqual(
+            self.runner.missing_pinned("E02", {nodeid: "PASSED"},
+                                       {"E02": [nodeid]}, excluded=()),
+            [])
 
     def test_an_absent_case_fails(self):
         result = self.runner.evaluate(
@@ -1868,3 +2084,610 @@ class TestAnExternalRecordIsNotAnArchiveObject(CaptureCase):
         self.assertFalse(plain.json,
                          "a subparser default must not overwrite the "
                          "top-level flag, in either direction")
+
+
+# ===========================================================================
+# R52 — the independent review of 0e791f8, finding by finding
+#
+# Every gap the review's offline driver found, exercised THROUGH THE OPERATOR
+# COMMANDS rather than against the helpers underneath, because that is where
+# each one hid: the library function took a reference mapping, and the command
+# never passed one; the archive had a tamper check, and the command never
+# demanded the trusted record. Each test below names what it used to observe.
+# ===========================================================================
+
+class ReviewCase(unittest.TestCase):
+    """A disposable archive driven exactly as an operator drives it."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="dmi-r52-")
+        self.base = Path(self._tmp.name) / "private"
+        self.base.mkdir(parents=True)
+        self.fixtures = self.base / "fixtures"
+        shutil.copytree(ROOT / "tests" / "fixtures" / "capture" / "synthetic",
+                        self.fixtures)
+        self.addCleanup(self._tmp.cleanup)
+
+    def run_cli(self, *args, fixtures=True, create=False):
+        """Invoke the CLI as the operator does. Returns (exit_code, text)."""
+        from dmi_capture import cli
+        opts = ["--archive", str(self.base / "archive"),
+                "--receipt-log", str(self.base / "custody" / "log")]
+        if fixtures:
+            opts += ["--fixture-dir", str(self.fixtures)]
+        if create:
+            opts += ["--create-archive"]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(opts + list(args))
+        return code, (out.getvalue() + err.getvalue())
+
+    def mutate(self, role, change):
+        path = self.fixtures / f"{role}.json"
+        doc = json.loads(path.read_bytes())
+        change(doc["Results"]["series"][0]["data"])
+        path.write_text(json.dumps(doc))
+
+    def capture_both(self, period="2026-12"):
+        code, text = self.run_cli("capture-labor", "--period", period,
+                                  create=True)
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("capture-prices", "--period", period)
+        self.assertEqual(code, 0, text)
+
+    def only_assembly(self):
+        return next((self.base / "archive" / "assemblies").glob("*.json"))
+
+
+class TestR52CompletenessIsCheckedAtCapture(ReviewCase):
+    """OBSERVED: capture exit 0 and `due` complete with December U-6 absent."""
+
+    def test_a_response_without_the_month_is_not_a_complete_capture(self):
+        self.mutate("u6", lambda rows: rows.pop(0))
+        code, text = self.run_cli("capture-labor", "--period", "2026-12",
+                                  create=True)
+        self.assertEqual(code, 2, text)
+        self.assertIn("holds no observation for", text)
+        self.assertIn("LNS13327709@2026-12", text)
+        self.assertIn("did not get what it was for", text)
+
+    def test_the_bytes_are_still_kept_as_evidence(self):
+        """A refusal is not a discard: what the source returned is archived."""
+        self.mutate("u6", lambda rows: rows.pop(0))
+        self.run_cli("capture-labor", "--period", "2026-12", create=True)
+        attempts = sorted((self.base / "archive" / "incomplete").glob("*.json"))
+        self.assertTrue(attempts, "the partial attempt must be retained")
+        record = json.loads(attempts[-1].read_text())
+        self.assertEqual(record["outcome"], "partial")
+        self.assertFalse(record["eligible_for_replay"])
+        self.assertEqual(record["missing_observations"],
+                         ["LNS13327709@2026-12"])
+        self.assertEqual(record["required_periods"], ["2026-12"])
+        raw = self.base / "archive" / "raw"
+        self.assertTrue(any(raw.rglob("*.bin")), "the bytes must be archived")
+
+    def test_a_price_response_missing_an_endpoint_is_not_complete(self):
+        """A year-over-year figure needs both ends. One is not a capture."""
+        self.mutate("cpi", lambda rows: [
+            rows.remove(r) for r in list(rows) if r.get("year") == "2025"])
+        code, text = self.run_cli("capture-labor", "--period", "2026-12",
+                                  create=True)
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("capture-prices", "--period", "2026-12")
+        self.assertEqual(code, 2, text)
+        self.assertIn("holds no observation for", text)
+        self.assertIn("@2025-12", text)
+
+    def test_an_intact_capture_still_succeeds(self):
+        """Not vacuous: the check passes what it should."""
+        code, text = self.run_cli("capture-labor", "--period", "2026-12",
+                                  create=True)
+        self.assertEqual(code, 0, text)
+        receipts = sorted((self.base / "archive" / "receipts").glob("*.json"))
+        self.assertEqual(len(receipts), 2)
+        for path in receipts:
+            record = json.loads(path.read_text())
+            self.assertEqual(record["outcome"], "complete")
+            self.assertEqual(record["missing_observations"], [])
+
+
+class TestR52SyntheticNeverSatisfiesTheCalendar(ReviewCase):
+    """OBSERVED: a fixture-only archive satisfied `due` with no fixture flag."""
+
+    def test_a_demonstration_does_not_satisfy_the_real_calendar(self):
+        self.capture_both()
+        code, text = self.run_cli("due", "--period", "2026-12",
+                                  "--today", "2027-01-20", "--json")
+        self.assertEqual(code, 2, text)
+        report = json.loads(text[text.index("{"):])
+        row = report["rows"][0]
+        self.assertFalse(row["complete"])
+        self.assertTrue(row["labor_overdue"])
+        self.assertTrue(row["prices_overdue"])
+        self.assertEqual(sorted(row["synthetic_only"]), ["cpi", "u3", "u6"])
+
+    def test_the_mode_is_recorded_in_every_receipt(self):
+        self.capture_both()
+        for path in (self.base / "archive" / "receipts").glob("*.json"):
+            record = json.loads(path.read_text())
+            self.assertEqual(record["source_mode"], "synthetic_fixture",
+                             path.name)
+
+    def test_the_mode_travels_to_the_assembly_and_the_replay(self):
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+        manifest = json.loads(self.only_assembly().read_text())
+        modes = {m["role"]: None for m in manifest["members"]}
+        for member in manifest["members"]:
+            receipt = json.loads(
+                (self.base / "archive" / "receipts"
+                 / f"{member['receipt_id']}.json").read_text())
+            modes[member["role"]] = receipt["source_mode"]
+        self.assertEqual(set(modes.values()), {"synthetic_fixture"})
+
+    def test_an_unknown_mode_is_refused(self):
+        from dmi_capture.acquire import SOURCE_MODES, _checked_source_mode
+        with self.assertRaises(AcquisitionError) as caught:
+            _checked_source_mode("probably_real")
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_SOURCE_MODE_UNKNOWN")
+        for mode in SOURCE_MODES:
+            self.assertEqual(_checked_source_mode(mode), mode)
+
+
+class TestR52CompetingVintagesAreNotResolvedByClock(ReviewCase):
+    """OBSERVED: two CPI payloads disagreeing on one cell, 132.655 against
+    150.000; assembly exit 0, 150.000 chosen, nothing said about the other."""
+
+    def _two_disagreeing_captures(self):
+        self.capture_both()
+        self.mutate("cpi", lambda rows: rows[0].update(value="150.000"))
+        code, text = self.run_cli("capture-prices", "--period", "2026-12",
+                                  "--attempt", "2")
+        self.assertEqual(code, 0, text)
+
+    def test_two_disagreeing_payloads_stop_the_assembly(self):
+        self._two_disagreeing_captures()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_COMPETING_VINTAGES", text)
+        self.assertIn("different payloads", text)
+        self.assertIn("--use-cpi", text)
+        self.assertIn("Nothing is deleted", text)
+
+    def test_the_refusal_names_every_candidate(self):
+        self._two_disagreeing_captures()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        ids = [p.stem for p in
+               (self.base / "archive" / "receipts").glob("rcpt-cpi-*.json")]
+        self.assertEqual(len(ids), 2, ids)
+        for receipt_id in ids:
+            self.assertIn(receipt_id, text)
+        self.assertIn("release_date=", text)
+        self.assertIn("vintage=", text)
+
+    def test_naming_one_resolves_it_and_the_other_is_preserved(self):
+        self._two_disagreeing_captures()
+        ids = sorted(p.stem for p in
+                     (self.base / "archive" / "receipts").glob("rcpt-cpi-*.json"))
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--use-cpi", ids[0])
+        self.assertEqual(code, 0, text)
+        manifest = json.loads(self.only_assembly().read_text())
+        chosen = [m for m in manifest["members"] if m["role"] == "cpi"]
+        self.assertEqual(len(chosen), 1)
+        self.assertEqual(chosen[0]["receipt_id"], ids[0])
+        # The one not chosen is still sealed, still readable, not deleted.
+        for receipt_id in ids:
+            self.assertTrue(
+                (self.base / "archive" / "receipts"
+                 / f"{receipt_id}.json").exists(), receipt_id)
+
+    def test_an_unknown_receipt_id_is_refused_clearly(self):
+        self._two_disagreeing_captures()
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--use-cpi", "rcpt-cpi-nonexistent-a001")
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_CHOSEN_RECEIPT_UNKNOWN", text)
+        self.assertIn("Eligible:", text)
+
+    def test_an_identical_retry_is_not_a_competing_vintage(self):
+        """Not vacuous: the same bytes twice needs no decision."""
+        self.capture_both()
+        code, text = self.run_cli("capture-prices", "--period", "2026-12",
+                                  "--attempt", "2")
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+
+
+class TestR52PricesWithoutLaborRefusesCleanly(ReviewCase):
+    """OBSERVED: prices alone raised an uncaught TypeError during assembly."""
+
+    def test_the_refusal_is_a_diagnostic_not_a_traceback(self):
+        code, text = self.run_cli("capture-prices", "--period", "2026-12",
+                                  create=True)
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_LABOR_MISSING", text)
+        self.assertNotIn("Traceback", text)
+        self.assertNotIn("TypeError", text)
+        self.assertNotIn("NoneType", text)
+
+    def test_it_says_which_rates_are_missing_and_what_to_do(self):
+        code, text = self.run_cli("capture-prices", "--period", "2026-12",
+                                  create=True)
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertIn("u3", text)
+        self.assertIn("u6", text)
+        self.assertIn("capture-labor --period 2026-12", text)
+        self.assertIn("untouched", text)
+
+    def test_one_missing_rate_is_also_refused(self):
+        """Not only the both-absent case."""
+        code, text = self.run_cli("capture-labor", "--period", "2026-12",
+                                  create=True)
+        self.assertEqual(code, 0, text)
+        # Remove one sealed U-6 receipt to model a half-captured month.
+        for path in (self.base / "archive" / "receipts").glob("rcpt-u6-*.json"):
+            path.chmod(0o600)
+            path.unlink()
+        self.run_cli("capture-prices", "--period", "2026-12")
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_LABOR_MISSING", text)
+        self.assertIn("u6", text)
+
+
+class TestR52ReportsAreWrittenPrivatelyAndCreateOnly(ReviewCase):
+    """OBSERVED: both report writes truncated pre-existing files, and the
+    reconciliation target was accepted under a directory named `public`."""
+
+    def test_an_existing_reconciliation_target_is_never_truncated(self):
+        self.capture_both()
+        target = self.base / "reports" / "rec.json"
+        target.parent.mkdir()
+        target.write_text("preserve")
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target))
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_OUTPUT_WOULD_OVERWRITE", text)
+        self.assertEqual(target.read_text(), "preserve")
+
+    def test_a_failed_destination_leaves_no_sealed_assembly(self):
+        """The review's "must not leave a misleading successful assembly"."""
+        self.capture_both()
+        target = self.base / "reports" / "rec.json"
+        target.parent.mkdir()
+        target.write_text("preserve")
+        code, _ = self.run_cli("assemble", "--period", "2026-12",
+                               "--reconciliation", str(target))
+        self.assertEqual(code, 2)
+        self.assertEqual(
+            list((self.base / "archive" / "assemblies").glob("*.json")), [],
+            "the destination is checked before anything is sealed")
+
+    def test_a_public_directory_is_refused(self):
+        self.capture_both()
+        target = self.base / "public" / "rec.json"
+        target.parent.mkdir()
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target))
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_OUTPUT_PUBLIC_OR_SYNCED", text)
+        self.assertFalse(target.exists())
+
+    def test_a_replay_report_target_is_never_truncated(self):
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+        target = self.base / "reports" / "replay.json"
+        target.parent.mkdir()
+        target.write_text("preserve")
+        code, text = self.run_cli("replay", "--assembly",
+                                  self.only_assembly().stem,
+                                  "--output", str(target))
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_OUTPUT_WOULD_OVERWRITE", text)
+        self.assertEqual(target.read_text(), "preserve")
+
+    def test_a_report_inside_the_archive_is_refused(self):
+        self.capture_both()
+        code, _ = self.run_cli("assemble", "--period", "2026-12")
+        inside = self.base / "archive" / "replays" / "r.json"
+        code, text = self.run_cli("replay", "--assembly",
+                                  self.only_assembly().stem,
+                                  "--output", str(inside))
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_OUTPUT_IN_ARCHIVE", text)
+
+    def test_a_report_inside_the_repository_is_refused(self):
+        from dmi_capture.destination import validate_output_file
+        from dmi_capture.errors import DestinationError
+        with self.assertRaises(DestinationError) as caught:
+            validate_output_file(ROOT / "docs" / "leak.json",
+                                 what="reconciliation report")
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_OUTPUT_IN_REPOSITORY")
+
+    def test_a_fresh_target_still_works(self):
+        """Not vacuous: create-only means create, not refuse."""
+        self.capture_both()
+        target = self.base / "reports" / "rec.json"
+        target.parent.mkdir()
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target))
+        self.assertEqual(code, 0, text)
+        self.assertTrue(target.exists())
+        self.assertEqual(json.loads(target.read_text())["cell_count"], 18)
+
+
+class TestR52ReconciliationNeedsAnAttributedReference(ReviewCase):
+    """OBSERVED: 18 selected cells and zero comparisons, reported as a
+    reconciliation. The library accepted a reference; the command never
+    passed one, and there was no way to supply it."""
+
+    REFERENCE = {
+        "source": "Synthetic reference for tests",
+        "source_url_or_citation": "tests/fixtures/capture/synthetic",
+        "release_date": "2027-01-13",
+        "vintage": "first release",
+        "retrieved_at_utc": "2027-01-13T14:02:11Z",
+        "precision": "as published, three decimals",
+    }
+
+    def _reference_file(self, values):
+        path = self.base / "reference.json"
+        path.write_text(json.dumps({**self.REFERENCE, "values": values}))
+        return path
+
+    def _cells(self):
+        self.capture_both()
+        target = self.base / "r0.json"
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target))
+        self.assertEqual(code, 0, text)
+        report = json.loads(target.read_text())
+        return {row["cell"]: row["parsed"] for row in report["rows"]}
+
+    def test_with_no_reference_the_status_is_pending_not_a_pass(self):
+        self.capture_both()
+        target = self.base / "rec.json"
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target))
+        self.assertEqual(code, 0, text)
+        report = json.loads(target.read_text())
+        self.assertEqual(report["cell_count"], 18)
+        self.assertEqual(report["compared"], 0)
+        self.assertEqual(report["uncompared"], 18)
+        self.assertEqual(report["status"], "pending_no_reference")
+        self.assertIn("no cell has been independently confirmed",
+                      report["status_meaning"])
+        for row in report["rows"]:
+            self.assertEqual(row["disposition"],
+                             "no_reference_for_this_cell")
+        self.assertIn("no reference supplied", text)
+
+    def test_agreement_is_reported_as_agreement(self):
+        cells = self._cells()
+        reference = self._reference_file(cells)
+        base = self.base / "two"
+        shutil.rmtree(self.base / "archive")
+        (self.base / "custody" / "log").unlink()
+        self.capture_both()
+        target = self.base / "rec2.json"
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target),
+                                  "--reference", str(reference))
+        self.assertEqual(code, 0, text)
+        report = json.loads(target.read_text())
+        self.assertEqual(report["compared"], 18)
+        self.assertEqual(report["disagreements"], [])
+        self.assertEqual(report["status"], "reconciled")
+        self.assertEqual(report["reference_attribution"]["source"],
+                         self.REFERENCE["source"])
+        self.assertEqual(report["reference_attribution"]["release_date"],
+                         "2027-01-13")
+        for row in report["rows"]:
+            self.assertEqual(row["disposition"], "agrees")
+            self.assertEqual(row["difference"], 0.0)
+
+    def test_a_disagreement_is_reported_with_the_difference(self):
+        cells = self._cells()
+        one = sorted(cells)[0]
+        altered = dict(cells)
+        altered[one] = cells[one] + 1.5
+        reference = self._reference_file(altered)
+        shutil.rmtree(self.base / "archive")
+        (self.base / "custody" / "log").unlink()
+        self.capture_both()
+        target = self.base / "rec3.json"
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target),
+                                  "--reference", str(reference))
+        self.assertEqual(code, 0, text)
+        report = json.loads(target.read_text())
+        self.assertEqual(report["status"], "disputed")
+        self.assertEqual(report["disagreements"], [one])
+        detail = report["disagreement_detail"][0]
+        self.assertEqual(detail["cell"], one)
+        self.assertAlmostEqual(detail["difference"], -1.5, places=9)
+        self.assertIn("DISAGREEMENTS", text)
+
+    def test_a_partial_reference_is_partial_not_reconciled(self):
+        cells = self._cells()
+        subset = {k: v for k, v in list(cells.items())[:5]}
+        reference = self._reference_file(subset)
+        shutil.rmtree(self.base / "archive")
+        (self.base / "custody" / "log").unlink()
+        self.capture_both()
+        target = self.base / "rec4.json"
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(target),
+                                  "--reference", str(reference))
+        self.assertEqual(code, 0, text)
+        report = json.loads(target.read_text())
+        self.assertEqual(report["status"], "pending_incomplete_reference")
+        self.assertEqual(report["compared"], 5)
+        self.assertEqual(report["uncompared"], 13)
+
+    def test_an_unattributed_reference_is_refused(self):
+        path = self.base / "bare.json"
+        path.write_text(json.dumps({"values": {"CPI_APPAREL@2026-12": 1.0}}))
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reconciliation", str(self.base / "x.json"),
+                                  "--reference", str(path))
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_REFERENCE_UNATTRIBUTED", text)
+        self.assertIn("unattributed number is not independent evidence", text)
+
+    def test_the_status_travels_into_the_replay(self):
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("replay", "--assembly",
+                                  self.only_assembly().stem)
+        self.assertEqual(code, 0, text)
+        report = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        self.assertEqual(report["reconciliation"]["status"],
+                         "pending_no_reference")
+        self.assertFalse(report["independently_confirmed"])
+
+
+class TestR52TheWorkbookIsHashedNotAssumed(ReviewCase):
+    """OBSERVED: `verified_in_repository` for a file containing no workbook,
+    and the `verify --check-workbook` it told you to run did not exist."""
+
+    def _tree_with_workbook(self, payload: bytes):
+        root = self.base / "binding"
+        for item in ("registry", "data/curated", "requirements-lock"):
+            shutil.copytree(ROOT / item, root / item)
+        for relative in assemble_module.CALCULATION_CODE:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, root / relative)
+        target = root / "data" / "raw" / "ce_quintile_2023.xlsx"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        return root
+
+    def test_a_file_that_is_not_the_workbook_is_not_verified(self):
+        root = self._tree_with_workbook(b"not a CE workbook")
+        binding = assemble_module.weights_binding(root=root)
+        self.assertEqual(binding["source_workbook_status"],
+                         "present_but_does_not_match_the_approval")
+        self.assertFalse(binding["source_workbook_verified"])
+        self.assertTrue(binding["source_workbook_present"])
+        self.assertEqual(len(binding["source_workbook_computed_sha256"]), 64)
+        self.assertNotEqual(binding["source_workbook_computed_sha256"],
+                            binding["source_workbook_sha256"])
+        self.assertIn("NOT the workbook",
+                      binding["source_workbook_limitation"])
+
+    def test_an_absent_workbook_is_explicitly_unverified(self):
+        binding = assemble_module.weights_binding()
+        self.assertEqual(binding["source_workbook_status"],
+                         "not_in_repository")
+        self.assertFalse(binding["source_workbook_verified"])
+        self.assertFalse(binding["source_workbook_present"])
+        self.assertIsNone(binding["source_workbook_computed_sha256"])
+        self.assertIn("NOT independently verified",
+                      binding["source_workbook_limitation"])
+
+    def test_a_matching_workbook_is_verified(self):
+        """Not vacuous: the right bytes do verify.
+
+        Constructed from the digest the approval states, so this exercises the
+        comparison without the workbook itself, which is not in the repository.
+        """
+        from unittest.mock import patch
+        root = self._tree_with_workbook(b"placeholder")
+        real = assemble_module._digest
+        target = (root / "data" / "raw" / "ce_quintile_2023.xlsx").resolve()
+        expected = json.loads(
+            (ROOT / "registry" / "policies"
+             / "approved_weight_identities_v0_1.json").read_text()
+        )["approved"][0]["source_workbook_sha256"]
+
+        def digest(path):
+            if path is not None and Path(path).resolve() == target:
+                return expected
+            return real(path)
+
+        with patch.object(assemble_module, "_digest", digest):
+            binding = assemble_module.weights_binding(root=root)
+        self.assertEqual(binding["source_workbook_status"],
+                         "verified_in_repository")
+        self.assertTrue(binding["source_workbook_verified"])
+        self.assertIsNone(binding["source_workbook_limitation"])
+
+    def test_the_option_the_limitation_names_exists_and_answers(self):
+        self.capture_both()
+        code, text = self.run_cli("verify", "--check-workbook", "--json")
+        report = json.loads(text[text.index("{"):])
+        # 3, not 2: an unverified provenance is a verification failure, the
+        # same code every other `verify` failure returns, not a refusal.
+        self.assertEqual(code, 3, text)
+        self.assertFalse(report["ok"])
+        self.assertFalse(report["workbook"]["source_workbook_verified"])
+        self.assertTrue(any("provenance is not verified" in p
+                            for p in report["problems"]), report["problems"])
+
+    def test_verify_without_the_option_is_unaffected(self):
+        self.capture_both()
+        code, text = self.run_cli("verify", "--json")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("workbook", json.loads(text[text.index("{"):]))
+
+
+class TestR52TheTrustedChainIsDemandedAtTheMomentOfUse(ReviewCase):
+    """OBSERVED: an assembly written but never logged verified clean, and
+    replay reported archive_verified true and exited 0."""
+
+    def _unlog_the_assembly(self):
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+        path = self.base / "custody" / "log"
+        entries = path.read_text().splitlines()
+        self.assertEqual(json.loads(entries[-1])["kind"], "assembly")
+        path.write_text("\n".join(entries[:-1]) + "\n")
+
+    def test_verify_refuses_an_unlogged_assembly(self):
+        self._unlog_the_assembly()
+        code, text = self.run_cli("verify")
+        self.assertEqual(code, 3, text)
+        self.assertIn("no record of it", text)
+
+    def test_replay_refuses_an_unlogged_assembly(self):
+        self._unlog_the_assembly()
+        code, text = self.run_cli("replay", "--assembly",
+                                  self.only_assembly().stem)
+        self.assertEqual(code, 2, text)
+        self.assertNotIn('"archive_verified": true', text)
+
+    def test_an_unlogged_receipt_is_refused_too(self):
+        """Not only the assembly: every link in the chain."""
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+        path = self.base / "custody" / "log"
+        kept = [line for line in path.read_text().splitlines()
+                if json.loads(line).get("kind") != "receipt"]
+        path.write_text("\n".join(kept) + "\n")
+        code, text = self.run_cli("verify")
+        self.assertEqual(code, 3, text)
+        self.assertIn("receipts/", text)
+
+    def test_a_sound_archive_still_verifies_and_replays(self):
+        """Not vacuous."""
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("verify")
+        self.assertEqual(code, 0, text)
+        code, text = self.run_cli("replay", "--assembly",
+                                  self.only_assembly().stem)
+        self.assertEqual(code, 0, text)

@@ -259,6 +259,15 @@ class Archive:
                                "CAPTURE_ARCHIVE_UNSAFE_ID")
         return PurePosixPath(RAW_DIR) / digest[:2] / f"{digest}.bin"
 
+    def receipt_relpath(self, receipt_id: str) -> PurePosixPath:
+        """Where a COMPLETE receipt lives. An attempt lives elsewhere."""
+        _check_id(receipt_id, "receipt id")
+        return PurePosixPath(RECEIPT_DIR) / f"{receipt_id}.json"
+
+    def assembly_relpath(self, assembly_id: str) -> PurePosixPath:
+        _check_id(assembly_id, "assembly id")
+        return PurePosixPath(ASSEMBLY_DIR) / f"{assembly_id}.json"
+
     def path_for(self, relative: str | PurePosixPath) -> Path:
         pure = _check_relative(str(relative), "archive path")
         return self.root / Path(*pure.parts)
@@ -469,11 +478,28 @@ def verify(archive: Archive, log: ReceiptLog,
                         "verify the archive against")
 
     seen_raw = set()
+    #: relative path -> digest, as the trusted log records it. This is what
+    #: makes the sweep below two-directional: an object in the archive with no
+    #: line here is an orphan, whatever it claims about itself.
+    trusted: dict = {}
     for entry in entries:
         kind = entry.get("kind")
         identifier = entry.get("id")
         expected = entry.get("sha256")
         relative = entry.get("relative_path")
+        if kind == "raw" and not relative and expected:
+            relative = str(archive.raw_relpath(expected))
+        if relative and expected:
+            previous = trusted.get(relative)
+            if previous is not None and previous != expected:
+                # Two trusted lines for one path that disagree. Whichever is
+                # right, the log no longer says one thing about that object,
+                # so it cannot settle anything about it.
+                problems.append(
+                    f"the trusted log records {relative} with two different "
+                    f"digests, {previous} and {expected}. A log that "
+                    "contradicts itself cannot verify the object it describes.")
+            trusted[relative] = expected
         if kind in EXTERNAL_KINDS:
             # A replay report is deliberately NOT in the archive: it describes
             # the archive, so sealing it inside would make it self-certifying.
@@ -542,15 +568,27 @@ def verify(archive: Archive, log: ReceiptLog,
             seen_raw.add(relative)
             checked["raw"] += 1
 
-    # Undeclared payloads: a file nothing accounts for.
-    declared = set(seen_raw)
+    # Every sealed object must be accounted for by the trusted log — not only
+    # raw payloads. An assembly written and then not recorded, because the
+    # process died between the two, is selectable and looks sound: its own
+    # digest matches its own bytes. Only the independent log knows it was
+    # never committed. Checking raw/ alone let that case verify clean.
+    accountable_dirs = (RAW_DIR, RECEIPT_DIR, INCOMPLETE_DIR, ASSEMBLY_DIR,
+                        DERIVED_DIR)
     for relative in archive.relative_paths():
-        if not relative.startswith(f"{RAW_DIR}/"):
+        top = relative.split("/", 1)[0]
+        if top not in accountable_dirs:
             continue
-        if relative not in declared:
-            problems.append(
-                f"{relative} is in the archive but no sealed receipt and no "
-                "trusted log entry accounts for it")
+        if relative in trusted:
+            continue
+        if relative in seen_raw:
+            # Named by a sealed receipt the log does account for.
+            continue
+        problems.append(
+            f"{relative} is in the archive but the trusted log carries no "
+            "record of it. An object that was written and never committed to "
+            "the log cannot be used: only the independent record establishes "
+            "that the write completed.")
 
     for wanted in expect or ():
         if wanted not in archive.receipts() and wanted not in archive.assemblies():
@@ -567,15 +605,40 @@ def verify(archive: Archive, log: ReceiptLog,
     }
 
 
+def _outside(path: Path, root: Path) -> bool:
+    """Whether ``path`` resolves to somewhere outside ``root``."""
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+    except ValueError:
+        return True
+    return False
+
+
 def storage_assessment(archive: Archive, log: ReceiptLog) -> dict:
     """State honestly what this archive's immutability rests on."""
     return {
         "local_create_only": "demonstrated",
         "local_tamper_detection": "demonstrated",
-        "independent_receipt_custody": (
-            "demonstrated" if log.path.parent != archive.root else "absent"),
+        # Two facts, kept apart. Where the log sits is observable from here.
+        # Whether anyone but this account can overwrite it is not: sibling
+        # directories under one owner, with one set of credentials, are not
+        # independent custody however far apart their paths are.
+        "receipt_log_outside_archive": (
+            "observed" if _outside(log.path, archive.root) else "no"),
+        "independent_receipt_custody": "unverified",
+        "independent_receipt_custody_basis": (
+            "Path separation is observed, not custody. This process can write "
+            "both locations with the same credentials, so nothing here "
+            "establishes that a routine writer is unable to replace or delete "
+            "the log. That needs an isolated backend where write access is "
+            "held separately, with replacement and deletion shown to be "
+            "refused and a restoration exercised."),
         "production_write_once_retention": "unverified",
         "what_remains": [
+            "An isolated receipt-log backend whose write access is held "
+            "separately from the account that captures, with routine-writer "
+            "replacement and deletion shown to be refused and one restoration "
+            "exercised. Until then independent custody is unverified.",
             "An owner-controlled private backend with independently enforced "
             "write-once retention (object lock, immutable snapshots, or an "
             "append-only service), which this code cannot configure.",

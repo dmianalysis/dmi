@@ -33,12 +33,16 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 from dmi_capture import assemble as assemble_module
 from dmi_capture.acquire import BLS_ENDPOINT, capture, urllib_transport
 from dmi_capture.archive import Archive, ReceiptLog, storage_assessment, verify
-from dmi_capture.destination import describe_permissions
-from dmi_capture.errors import CaptureError
+from dmi_capture.destination import (describe_permissions,
+                                     validate_output_file,
+                                     write_private_output)
+from dmi_capture.errors import CaptureError, SelectionError
+from dmi_capture.acquire import SOURCE_MODE_FIXTURE, SOURCE_MODE_LIVE
 from dmi_capture.select import LABOR_SERIES, base_period, select, weighted_categories
 
 EXIT_OK = 0
@@ -117,6 +121,7 @@ def cmd_capture_labor(args) -> int:
     log = _log(args, archive)
     transport = _transport(args)
     key = None if args.fixture_dir else _api_key(args)
+    mode = SOURCE_MODE_FIXTURE if args.fixture_dir else SOURCE_MODE_LIVE
     year = int(args.period.split("-")[0])
     sealed = {}
     for metric in ("u3", "u6"):
@@ -134,6 +139,8 @@ def cmd_capture_labor(args) -> int:
             attempt=args.attempt,
             source_release_date=args.source_release_date,
             source_vintage=args.source_vintage,
+            required_periods=[args.period],
+            source_mode=mode,
         )
         sealed[metric] = receipt
         print(f"sealed {receipt['receipt_id']}  {metric.upper()}  "
@@ -148,6 +155,7 @@ def cmd_capture_prices(args) -> int:
     log = _log(args, archive)
     transport = _transport(args)
     key = None if args.fixture_dir else _api_key(args)
+    mode = SOURCE_MODE_FIXTURE if args.fixture_dir else SOURCE_MODE_LIVE
     categories = weighted_categories()
     base = base_period(args.period)
     receipt = capture(
@@ -164,6 +172,11 @@ def cmd_capture_prices(args) -> int:
         attempt=args.attempt,
         source_release_date=args.source_release_date,
         source_vintage=args.source_vintage,
+        # Both endpoints, confirmed in the bytes before this is called
+        # complete. A year-over-year figure needs t and t-12; a response
+        # holding only one of them is not a usable price capture.
+        required_periods=[base, args.period],
+        source_mode=mode,
     )
     print(f"sealed {receipt['receipt_id']}  CPI  {receipt['byte_count']} bytes "
           f" sha256 {receipt['sha256'][:16]}…")
@@ -172,23 +185,106 @@ def cmd_capture_prices(args) -> int:
 
 
 def _find_receipt(archive: Archive, period: str, dataset: str) -> dict | None:
-    best = None
+    candidates = []
     for receipt_id in archive.receipts():
         receipt = archive.receipt(receipt_id)
         if (receipt.get("dataset") == dataset
                 and receipt.get("reference_period") == period
                 and receipt.get("outcome") == "complete"):
-            if best is None or receipt["sealed_at_utc"] > best["sealed_at_utc"]:
-                best = receipt
-    return best
+            candidates.append(receipt)
+    return sorted(candidates, key=lambda r: r["sealed_at_utc"])
+
+
+def _choose_receipt(archive, period: str, dataset: str,
+                    chosen_ids: dict) -> Optional[dict]:
+    """The one receipt for this dataset, or a refusal naming the alternatives.
+
+    The previous version took whichever eligible receipt was sealed last. Two
+    responses for the same cell that disagree — a revision, a mistake, a
+    different vintage — were therefore resolved by clock order, silently. The
+    independent review captured two CPI responses whose Apparel index differed
+    (132.655 against 150.000) and watched the assembly pick 150.000 and exit 0
+    without saying a word about the other one.
+
+    Sealing time is a fact about when bytes arrived here. It is not evidence
+    about which figure BLS published, so it cannot settle a disagreement. An
+    identical retry is not a disagreement and needs no decision; anything else
+    stops and asks.
+    """
+    candidates = _find_receipt(archive, period, dataset)
+    if not candidates:
+        return None
+
+    named = chosen_ids.get(dataset)
+    if named:
+        for receipt in candidates:
+            if receipt["receipt_id"] == named:
+                return receipt
+        raise SelectionError(
+            f"--use-{dataset} names receipt {named!r}, which is not a "
+            f"complete {dataset} receipt for {period}. Eligible: "
+            f"{[r['receipt_id'] for r in candidates]}",
+            "CAPTURE_CHOSEN_RECEIPT_UNKNOWN")
+
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # Several. Identical bytes are a retry, not a competing vintage.
+    distinct = {r["sha256"] for r in candidates}
+    if len(distinct) == 1:
+        return candidates[0]
+
+    raise SelectionError(
+        f"{len(candidates)} complete {dataset} receipts for {period} carry "
+        f"{len(distinct)} different payloads, so there is more than one "
+        f"candidate for the same cells and nothing here can say which is "
+        f"right. Sealing order is when bytes arrived, not what was published.\n"
+        + "\n".join(
+            f"    {r['receipt_id']}  sealed {r['sealed_at_utc']}  "
+            f"sha256 {r['sha256'][:16]}…  "
+            f"release_date={r.get('source_release_date') or 'unknown'}  "
+            f"vintage={r.get('source_vintage') or 'unknown'}"
+            for r in candidates)
+        + f"\n  Name the one to use with --use-{dataset} <receipt_id>. If it "
+          "supersedes an earlier assembly, name that too with --supersedes, "
+          "so the earlier choice is preserved and the succession is recorded. "
+          "Nothing is deleted either way.",
+        "CAPTURE_COMPETING_VINTAGES",
+        detail={"dataset": dataset, "period": period,
+                "candidates": [
+                    {"receipt_id": r["receipt_id"],
+                     "sealed_at_utc": r["sealed_at_utc"],
+                     "sha256": r["sha256"],
+                     "source_release_date": r.get("source_release_date"),
+                     "source_vintage": r.get("source_vintage")}
+                    for r in candidates]})
 
 
 def cmd_assemble(args) -> int:
     archive = _archive(args)
     log = _log(args, archive)
-    labor = {role: _find_receipt(archive, args.period, role)
+    chosen = {"u3": args.use_u3, "u6": args.use_u6, "cpi": args.use_cpi}
+    labor = {role: _choose_receipt(archive, args.period, role, chosen)
              for role in ("u3", "u6")}
-    cpi = _find_receipt(archive, args.period, "cpi")
+    cpi = _choose_receipt(archive, args.period, "cpi", chosen)
+
+    # Labor comes first by design: it is released first and its first vintage
+    # is the one worth preserving. Prices without it is the wrong order, and
+    # until the review tried it the CLI indexed a None and died with a
+    # TypeError, which tells an operator nothing about what to do next.
+    missing_labor = sorted(role for role, receipt in labor.items()
+                           if receipt is None)
+    if cpi is not None and missing_labor:
+        raise SelectionError(
+            f"prices are sealed for {args.period} but {missing_labor} "
+            f"{'is' if len(missing_labor) == 1 else 'are'} not. Labor is "
+            "released first and captured first: its first vintage is the one "
+            "that cannot be recovered later. Capture it with "
+            f"`capture-labor --period {args.period}`, then assemble. The "
+            "sealed price capture is untouched and will be used as it is.",
+            "CAPTURE_LABOR_MISSING",
+            detail={"period": args.period, "missing": missing_labor})
+
     selection = None
     if cpi is not None:
         selection = select(
@@ -197,11 +293,27 @@ def cmd_assemble(args) -> int:
             u3_payload=archive.read_raw(labor["u3"]["raw_relative_path"]),
             u6_payload=archive.read_raw(labor["u6"]["raw_relative_path"]),
         )
+    # Checked BEFORE anything is sealed. A destination fault discovered after
+    # the assembly is written leaves a sealed, selectable manifest with no
+    # report beside it and an exit code that says the command failed — the
+    # review's "a failed output request must not leave a misleading
+    # successful assembly".
+    if args.reconciliation:
+        validate_output_file(args.reconciliation,
+                             what="reconciliation report",
+                             archive_root=archive.root)
+
+    report = None
+    if selection is not None:
+        from dmi_capture.select import reconciliation
+        report = reconciliation(selection, reference=_reference(args))
+
     manifest = assemble_module.assemble(
         reference_period=args.period,
         labor_receipts=labor,
         cpi_receipt=cpi,
         selection=selection,
+        reconciliation=report,
         supersedes=args.supersedes,
     )
     stored = archive.put_assembly(manifest, log)
@@ -210,17 +322,33 @@ def cmd_assemble(args) -> int:
     if selection is not None:
         print(f"{selection['cell_count']} cells bound "
               f"({selection['base_period']} and {args.period})")
+        print(f"reconciliation: {manifest['reconciliation']['status']}")
         if args.reconciliation:
-            from dmi_capture.select import reconciliation
-            report = reconciliation(selection)
-            Path(args.reconciliation).write_text(
-                json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            written = write_private_output(
+                Path(args.reconciliation),
+                json.dumps(report, indent=2) + "\n",
+                what="reconciliation report", archive_root=archive.root)
             print(f"reconciliation for all {report['cell_count']} cells -> "
-                  f"{args.reconciliation}")
+                  f"{written}")
+            print(f"  independent comparisons: {report['compared']}"
+                  + ("" if report["compared"] else
+                     "  (no reference supplied: --reference names an "
+                     "attributed published source to compare against)"))
+            if report.get("disagreements"):
+                print(f"  DISAGREEMENTS: {len(report['disagreements'])}")
     else:
         print("partial: prices are not captured yet; this manifest is "
               "ineligible for replay")
     return EXIT_OK
+
+
+def _reference(args) -> Optional[dict]:
+    """The attributed reference document, if the operator supplied one."""
+    path = getattr(args, "reference", None)
+    if not path:
+        return None
+    from dmi_capture.select import load_reference
+    return load_reference(Path(path).read_bytes())
 
 
 def cmd_verify(args) -> int:
@@ -229,6 +357,24 @@ def cmd_verify(args) -> int:
     report = verify(archive, log)
     report["storage"] = storage_assessment(archive, log)
     report["permissions"] = describe_permissions(archive.root)
+    if args.check_workbook:
+        # Named in the limitation text that every assembly carries, so it has
+        # to exist and has to answer the question that text poses.
+        from dmi_capture.assemble import weights_binding
+        binding = weights_binding()
+        report["workbook"] = {
+            field: binding[field] for field in (
+                "source_workbook", "source_workbook_sha256",
+                "source_workbook_present", "source_workbook_computed_sha256",
+                "source_workbook_verified", "source_workbook_status",
+                "source_workbook_limitation")
+        }
+        if not binding["source_workbook_verified"]:
+            report["ok"] = False
+            report["problems"] = list(report["problems"]) + [
+                f"CE workbook provenance is not verified: "
+                f"{binding['source_workbook_status']}. "
+                f"{binding['source_workbook_limitation']}"]
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -238,6 +384,10 @@ def cmd_verify(args) -> int:
         for problem in report["problems"]:
             print(f"PROBLEM   {problem}")
         print(f"result    {'ok' if report['ok'] else 'FAILED'}")
+        if "workbook" in report:
+            print("\nCE workbook provenance")
+            for key, value in report["workbook"].items():
+                print(f"  {key}: {value}")
         print("\nstorage assessment")
         for key, value in report["storage"].items():
             if isinstance(value, list):
@@ -259,8 +409,21 @@ def cmd_due(args) -> int:
             rows.append({"period": period, "status": "no calendar entry",
                          "labor_due": None, "prices_due": None})
             continue
-        have = {role: _find_receipt(archive, period, role) is not None
-                for role in ("u3", "u6", "cpi")}
+        # A receipt satisfies the REAL collection calendar only if it came
+        # from the live API. The review pointed a fixture-only archive at
+        # `due` and it reported the period complete: a demonstration looked
+        # exactly like a month's work, which is the one thing it must never do.
+        found = {role: _find_receipt(archive, period, role)
+                 for role in ("u3", "u6", "cpi")}
+        live = {role: [r for r in receipts
+                       if r.get("source_mode") == SOURCE_MODE_LIVE]
+                for role, receipts in found.items()}
+        synthetic = {role: [r for r in receipts
+                            if r.get("source_mode") != SOURCE_MODE_LIVE]
+                     for role, receipts in found.items()}
+        have = {role: bool(live[role]) for role in live}
+        demo_only = {role: bool(synthetic[role]) and not live[role]
+                     for role in live}
         rows.append({
             "period": period,
             "labor_due": schedule["labor"],
@@ -272,6 +435,12 @@ def cmd_due(args) -> int:
                 have["u3"] and have["u6"]),
             "prices_overdue": today >= schedule["prices"] and not have["cpi"],
             "complete": all(have.values()),
+            "synthetic_only": {role: flag
+                               for role, flag in demo_only.items() if flag},
+            "source_modes": {
+                role: sorted({r.get("source_mode") or "unrecorded"
+                              for r in receipts})
+                for role, receipts in found.items() if receipts},
         })
     outstanding = [r for r in rows
                    if r.get("labor_overdue") or r.get("prices_overdue")]
@@ -289,6 +458,10 @@ def cmd_due(args) -> int:
                      else "complete" if row.get("complete") else "not yet due")
             print(f"{row['period']:9} {str(row.get('labor_due')):11} "
                   f"{str(row.get('prices_due')):11}{flags} {state}")
+            if row.get("synthetic_only"):
+                print(f"{'':9} {'':11} {'':11}     synthetic fixtures only "
+                      f"for {sorted(row['synthetic_only'])}: a demonstration "
+                      "does not satisfy the real calendar")
         print("\nThis check runs against the private archive. GitHub Actions "
               "cannot see it, so a held month's acquisition status is unknown "
               "from a workflow run alone.")
@@ -304,14 +477,18 @@ def cmd_replay(args) -> int:
     if args.expected:
         expected = json.loads(Path(args.expected).read_text(encoding="utf-8"))
     tolerance = (CROSS_INTERPRETER_TOLERANCE if args.cross_interpreter else EXACT)
+    if args.output:
+        validate_output_file(args.output, what="replay report",
+                             archive_root=archive.root)
     with tempfile.TemporaryDirectory(prefix="dmi-replay-") as tmp:
         report = replay(archive=archive, log=log, assembly_id=args.assembly,
                         workdir=Path(tmp), expected=expected,
                         tolerance=tolerance)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
-        destination = Path(args.output)
-        destination.write_text(rendered, encoding="utf-8")
+        destination = write_private_output(
+            Path(args.output), rendered, what="replay report",
+            archive_root=archive.root)
         import hashlib
         digest = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
         # The report's own digest is recorded separately from the archive, so
@@ -490,12 +667,34 @@ def build_parser() -> argparse.ArgumentParser:
     joined = sub.add_parser("assemble", help="join sealed captures")
     period_args(joined)
     joined.add_argument("--supersedes")
+    for role in ("u3", "u6", "cpi"):
+        joined.add_argument(f"--use-{role}", metavar="RECEIPT_ID",
+                            help=f"use this {role} receipt by id. Required "
+                                 "when more than one complete receipt for the "
+                                 "period carries different bytes: sealing "
+                                 "order cannot decide which was published.")
     joined.add_argument("--reconciliation",
-                        help="write an independent 18-cell report here")
+                        help="write an independent 18-cell report here "
+                             "(absolute path, outside the repository, "
+                             "create-only)")
+    joined.add_argument("--reference",
+                        help="an attributed reference document to reconcile "
+                             "against: JSON declaring source, "
+                             "source_url_or_citation, release_date, vintage "
+                             "and retrieved_at_utc, with a 'values' mapping "
+                             "of cell -> published value. Without it the "
+                             "report's status is pending, because no cell has "
+                             "been independently confirmed.")
     joined.set_defaults(func=cmd_assemble)
 
     checked = sub.add_parser("verify", parents=[shared], help="check against the trusted log")
-    checked.set_defaults(func=cmd_verify)
+    checked.add_argument("--check-workbook", action="store_true",
+                         help="also hash the CE source workbook, if it is "
+                              "present, and compare it with the digest the "
+                              "approval record states. Without the workbook "
+                              "this reports unverified and fails, which is "
+                              "the honest answer.")
+    checked.set_defaults(func=cmd_verify, check_workbook=False)
 
     outstanding = sub.add_parser("due", parents=[shared], help="what is outstanding, privately")
     period_args(outstanding, many=True)

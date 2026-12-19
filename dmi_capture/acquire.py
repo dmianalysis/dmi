@@ -39,7 +39,10 @@ from __future__ import annotations
 import json
 import os
 import platform
+import socket
+import ssl
 import sys
+import urllib.error
 from typing import Callable, Optional, Sequence
 
 from dmi_capture.archive import (
@@ -122,20 +125,98 @@ def scan_for_credentials(payload: bytes, sentinels: Sequence[str]) -> list:
     return found
 
 
-def safe_error(exc: BaseException) -> str:
-    """An error description with no payload, URL or credential in it.
+#: The failure codes a receipt may carry. Nothing else is ever written.
+#:
+#: This is an allowlist, and that is the whole design. The previous version
+#: passed exception text through after checking it for marker words
+#: (``registrationkey``, ``token``, ``Authorization``...), which is a denylist:
+#: it stops the leaks you thought of. ``OSError('test error <key>')`` mentions
+#: no marker, so the key went straight into the stored receipt. An unlabelled
+#: credential in exception text is exactly the case a denylist cannot see, and
+#: the independent review found it on the first try.
+#:
+#: So no message is persisted at all. The code says what kind of failure it
+#: was, which is what the runbook keys off, and the exception class name says
+#: the rest. Neither is derived from text the far end controls.
+FAILURE_CODES = (
+    "transport_timeout",
+    "transport_connection_refused",
+    "transport_dns",
+    "transport_tls",
+    "transport_http_error",
+    "transport_os_error",
+    "transport_protocol",
+    "transport_interrupted",
+    "transport_unclassified",
+)
 
-    Unfiltered exception text is a leak path: ``requests`` puts the full URL in
-    a ``RequestException``, and an API error message can quote the request. So
-    only the type and a short, length-capped message survive, with anything
-    that looks like a key removed.
+
+def classify_failure(exc: BaseException) -> str:
+    """Map an exception to one allowlisted failure code.
+
+    The mapping reads the exception's TYPE and, for ``OSError``, its numeric
+    ``errno``. It never reads ``str(exc)``, because that is the one part of an
+    exception the remote end and the credential both reach.
+    """
+    import errno as _errno
+
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "transport_timeout"
+    if isinstance(exc, KeyboardInterrupt):
+        return "transport_interrupted"
+    if isinstance(exc, socket.gaierror):
+        return "transport_dns"
+    if isinstance(exc, ssl.SSLError):
+        return "transport_tls"
+    if isinstance(exc, urllib.error.HTTPError):
+        return "transport_http_error"
+    if isinstance(exc, ConnectionRefusedError):
+        return "transport_connection_refused"
+    if isinstance(exc, (ConnectionError, urllib.error.URLError)):
+        return "transport_connection_refused"
+    if isinstance(exc, OSError):
+        if exc.errno in (_errno.ETIMEDOUT,):
+            return "transport_timeout"
+        if exc.errno in (_errno.ECONNREFUSED,):
+            return "transport_connection_refused"
+        if exc.errno in (_errno.EINTR,):
+            return "transport_interrupted"
+        return "transport_os_error"
+    if isinstance(exc, (ValueError, TypeError)):
+        return "transport_protocol"
+    return "transport_unclassified"
+
+
+def safe_error(exc: BaseException) -> str:
+    """A failure description built from the exception's type, never its text.
+
+    Returns ``"<code>: <ExceptionClass>"``. No message, no URL, no payload,
+    no credential — because none of those is read.
+
+    A caller that wants the untruncated message for an interactive terminal
+    must ask for it deliberately and accept that it is not safe to persist;
+    see :func:`unsafe_error_text_for_terminal`. Nothing in this package
+    persists that, and the test suite asserts so.
+    """
+    code = classify_failure(exc)
+    assert code in FAILURE_CODES, code
+    return f"{code}: {type(exc).__name__}"
+
+
+def unsafe_error_text_for_terminal(exc: BaseException,
+                                   secrets: Sequence[str] = ()) -> str:
+    """The message, for a human at a terminal, with known secrets removed.
+
+    Deliberately named for what it is. Even with every known secret stripped
+    this is not safe to write to a file, a log, a receipt or CI output,
+    because a credential this process never saw can still be in there. It
+    exists so an operator debugging interactively is not left blind, and it is
+    never called by the capture path.
     """
     message = str(exc)
-    for marker in ("registrationkey", "key=", "token", "Authorization",
-                   "api.bls.gov/publicAPI"):
-        if marker.lower() in message.lower():
-            return (f"{type(exc).__name__}: message withheld because it "
-                    f"mentions {marker!r}, which may carry a credential")
+    for secret in secrets:
+        if secret:
+            message = message.replace(secret, "[redacted]")
     return f"{type(exc).__name__}: {message[:200]}"
 
 
@@ -197,6 +278,51 @@ def urllib_transport(timeout: int = 30) -> Transport:
     return send
 
 
+#: Where a payload came from. Recorded in every receipt, carried into the
+#: assembly and the replay, and checked by anything that reports operational
+#: readiness. Synthetic bytes must never satisfy the real release calendar.
+SOURCE_MODE_LIVE = "live_api"
+SOURCE_MODE_FIXTURE = "synthetic_fixture"
+SOURCE_MODE_UNVERIFIED = "unverified"
+SOURCE_MODES = (SOURCE_MODE_LIVE, SOURCE_MODE_FIXTURE, SOURCE_MODE_UNVERIFIED)
+
+
+def _checked_source_mode(mode: str) -> str:
+    if mode not in SOURCE_MODES:
+        raise AcquisitionError(
+            f"unknown source mode {mode!r}; expected one of {list(SOURCE_MODES)}",
+            "CAPTURE_SOURCE_MODE_UNKNOWN")
+    return mode
+
+
+def _missing_observations(locators, series_ids: Sequence[str],
+                          required_periods: Sequence[str]) -> list:
+    """Which (series, period) pairs the response does not actually carry.
+
+    Checked against the locators, which are read from the archived bytes, not
+    against anything the response claims about itself.
+    """
+    if not required_periods:
+        return []
+    # A locator records the period as BLS reports it: year plus "M01".."M12".
+    # The caller asks in "YYYY-MM". Compare in one form.
+    present = set()
+    for loc in locators:
+        year = str(loc.get("year") or "")
+        period = str(loc.get("period") or "")
+        if len(period) == 3 and period.startswith("M") and year:
+            present.add((loc.get("series_id"), f"{year}-{period[1:]}"))
+        else:
+            # An annual average (M13) or anything else is not a month and
+            # cannot satisfy a month.
+            present.add((loc.get("series_id"), f"{year}-{period}"))
+    missing = [f"{series}@{period}"
+               for series in sorted(series_ids)
+               for period in sorted(required_periods)
+               if (series, period) not in present]
+    return missing
+
+
 def capture(
     *,
     dataset: str,
@@ -213,6 +339,8 @@ def capture(
     source_release_date: Optional[str] = None,
     source_vintage: Optional[str] = None,
     credential_sentinels: Sequence[str] = (),
+    required_periods: Sequence[str] = (),
+    source_mode: str = SOURCE_MODE_UNVERIFIED,
 ) -> dict:
     """Fetch once, archive the original bytes, seal a receipt.
 
@@ -267,6 +395,10 @@ def capture(
         "content_type": content_type,
         "byte_boundary": BYTE_BOUNDARY,
         "parser_version": PARSER_VERSION,
+        # Where these bytes came from, carried from here to the assembly and
+        # the replay. A fixture archive used to satisfy the real collection
+        # calendar: `due` could not tell a demonstration from a capture.
+        "source_mode": _checked_source_mode(source_mode),
         "environment": environment_record(),
         # Retrieval time is not release time, and a download date is not a
         # vintage. Both are recorded as unknown unless the operator supplies
@@ -344,8 +476,28 @@ def capture(
     response_status, locators, parse_problems = _locators(body, series_ids)
     problems += parse_problems
 
+    # Does the response actually hold what the capture was FOR?
+    #
+    # A BLS response can be a complete, successful, well-formed result and
+    # still not contain the month you asked about: the series exists, earlier
+    # months are there, the one you need is not published yet. The review
+    # deleted December's U-6 observation and watched capture exit 0 and `due`
+    # report the period complete — the failure only surfaced at assembly,
+    # days later, by which time the release-day opportunity is gone.
+    missing_observations = _missing_observations(locators, series_ids,
+                                                 required_periods)
+    if missing_observations:
+        problems.append(
+            "the response is well-formed and successful but holds no "
+            "observation for " + ", ".join(missing_observations)
+            + ". This capture was for "
+            + ", ".join(required_periods) + ", so it did not get what it was "
+            "for. The bytes are archived as evidence of what the source "
+            "returned; the receipt is partial and cannot feed a calculation.")
+
     capture_id = f"cap-{dataset}-{reference_period}-{stored['sha256'][:16]}"
-    complete = response_status == "REQUEST_SUCCEEDED" and not parse_problems
+    complete = (response_status == "REQUEST_SUCCEEDED"
+                and not parse_problems and not missing_observations)
     receipt = {
         **base,
         "receipt_id": _receipt_id(dataset, reference_period,
@@ -357,6 +509,8 @@ def capture(
         "reused_existing_bytes": stored["reused_existing_bytes"],
         "response_status": response_status,
         "observation_locators": locators,
+        "required_periods": list(required_periods),
+        "missing_observations": missing_observations,
         "outcome": "complete" if complete else "partial",
         "eligible_for_replay": complete,
         "problems": problems,

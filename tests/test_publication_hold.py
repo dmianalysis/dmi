@@ -835,3 +835,80 @@ class TestTheSupersededContractsAreDocumented(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestR52AContradictoryPolicyIsAConfigurationError(unittest.TestCase):
+    """The independent review of 0e791f8, H03.
+
+    OBSERVED: ``{"state": "unknown", "state": "held", ...}`` was accepted as
+    an ordinary hold. Publication stayed denied, which is why it was not
+    worse — but the gate reported a DECISION where it should have reported a
+    configuration error, and a file that says two things had been silently
+    resolved to one of them.
+
+    ``json.loads`` keeps the last of a repeated key and discards the rest. For
+    a policy document that is the difference between reading a contradiction
+    and resolving one.
+    """
+
+    def _decide(self, text: str) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            path.write_text(text)
+            return ph.decide("prepare_release", "schedule", "2026-12",
+                             policy_path=path)
+
+    def _policy_text(self) -> str:
+        return (ROOT / "policy" / "publication_hold.json").read_text().strip()
+
+    def test_a_duplicate_state_key_is_a_configuration_error(self):
+        record = self._decide('{"state": "unknown",' + self._policy_text()[1:])
+        self.assertEqual(record["decision"], ph.POLICY_ERROR)
+        self.assertEqual(record["diagnostic"], ph.HOLD_POLICY_AMBIGUOUS)
+        self.assertFalse(record["publication_permitted"])
+        self.assertIn("more than once", record["reason"])
+
+    def test_any_duplicated_key_is_refused_not_only_state(self):
+        for key, value in (("schema_version", '"other"'),
+                           ("held_actions", "[]"),
+                           ("permitted_actions", "[]")):
+            with self.subTest(key=key):
+                record = self._decide(
+                    "{" + f'"{key}": {value},' + self._policy_text()[1:])
+                self.assertEqual(record["diagnostic"],
+                                 ph.HOLD_POLICY_AMBIGUOUS, key)
+
+    def test_a_duplicate_nested_key_is_refused_too(self):
+        document = json.loads(self._policy_text())
+        text = json.dumps(document)[:-1] + ', "extra": {"a": 1, "a": 2}}'
+        record = self._decide(text)
+        self.assertEqual(record["diagnostic"], ph.HOLD_POLICY_AMBIGUOUS)
+
+    def test_the_real_policy_is_not_ambiguous(self):
+        """Not vacuous: the committed document parses and decides."""
+        record = ph.decide("prepare_release", "schedule", "2026-12")
+        self.assertEqual(record["decision"], ph.HELD)
+        self.assertEqual(record["diagnostic"], ph.HOLD_IN_FORCE)
+        self.assertFalse(record["publication_permitted"])
+
+    def test_the_hook_refuses_only_duplicates(self):
+        self.assertEqual(ph._no_duplicate_keys([("a", 1), ("b", 2)]),
+                         {"a": 1, "b": 2})
+        with self.assertRaises(ph._DuplicateKey) as caught:
+            ph._no_duplicate_keys([("a", 1), ("a", 2)])
+        self.assertEqual(caught.exception.key, "a")
+
+    def test_the_exit_code_is_a_configuration_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            path.write_text('{"state": "unknown",' + self._policy_text()[1:])
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = ph.main(["decide", "--action", "prepare_release",
+                                "--requested-by", "schedule",
+                                "--period", "2026-12", "--policy", str(path)])
+        self.assertEqual(code, 3)
+        combined = out.getvalue() + err.getvalue()
+        self.assertIn(ph.HOLD_POLICY_AMBIGUOUS, combined)
+        self.assertNotIn(ph.RECEIPT_PREFIX, combined,
+                         "a configuration error is not a hold receipt")

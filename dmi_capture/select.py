@@ -399,42 +399,173 @@ def select(
     }
 
 
+#: What a reference document must declare about itself before a single value
+#: in it is treated as independent evidence.
+#:
+#: An unattributed number is not a reference. If it cannot say where it came
+#: from, when that source published it and which vintage it is, then "agrees"
+#: means only that two unidentified numbers match.
+REFERENCE_ATTRIBUTION = ("source", "source_url_or_citation", "release_date",
+                         "vintage", "retrieved_at_utc")
+
+#: Per-cell dispositions. ``absent`` is reported, never silently skipped.
+DISPOSITION_AGREES = "agrees"
+DISPOSITION_DIFFERS = "differs"
+DISPOSITION_ABSENT = "no_reference_for_this_cell"
+DISPOSITIONS = (DISPOSITION_AGREES, DISPOSITION_DIFFERS, DISPOSITION_ABSENT)
+
+#: Overall reconciliation status, carried into the assembly and the replay.
+RECONCILED = "reconciled"
+RECONCILIATION_DISPUTED = "disputed"
+RECONCILIATION_PENDING = "pending_no_reference"
+RECONCILIATION_PARTIAL = "pending_incomplete_reference"
+
+
+def load_reference(payload: bytes) -> dict:
+    """Parse and attribute a reference document, or refuse it.
+
+    Shape::
+
+        {"source": "BLS CPI news release, Table 2",
+         "source_url_or_citation": "https://www.bls.gov/news.release/cpi.t02.htm",
+         "release_date": "2027-01-13",
+         "vintage": "first release",
+         "retrieved_at_utc": "2027-01-13T14:02:11Z",
+         "precision": "as published, three decimals",
+         "values": {"CPI_APPAREL@2026-12": 132.655, ...}}
+    """
+    try:
+        document = json.loads(payload.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise SelectionError(
+            f"the reference document is not readable JSON: {exc}",
+            "CAPTURE_REFERENCE_UNPARSEABLE") from exc
+    if not isinstance(document, dict):
+        raise SelectionError(
+            "a reference document is a JSON object",
+            "CAPTURE_REFERENCE_UNPARSEABLE")
+    missing = [field for field in REFERENCE_ATTRIBUTION
+               if not str(document.get(field) or "").strip()]
+    if missing:
+        raise SelectionError(
+            f"the reference document does not declare {missing}. An "
+            "unattributed number is not independent evidence: without the "
+            "source, its release date and its vintage, 'agrees' says only "
+            "that two unidentified numbers match.",
+            "CAPTURE_REFERENCE_UNATTRIBUTED",
+            detail={"missing": missing})
+    values = document.get("values")
+    if not isinstance(values, dict) or not values:
+        raise SelectionError(
+            "the reference document carries no 'values' mapping",
+            "CAPTURE_REFERENCE_EMPTY")
+    parsed = {}
+    for cell, value in values.items():
+        try:
+            parsed[str(cell)] = float(value)
+        except (TypeError, ValueError) as exc:
+            raise SelectionError(
+                f"reference value for {cell!r} is not numeric: {value!r}",
+                "CAPTURE_REFERENCE_NOT_NUMERIC") from exc
+    document["values"] = parsed
+    return document
+
+
 def reconciliation(selection: dict,
                    reference: Optional[dict] = None) -> dict:
     """Report every cell independently, with its locator and any comparison.
 
-    ``reference`` is an optional ``{cell: value}`` mapping from a source
-    outside this archive. Where it is absent, the row says so rather than
-    reporting agreement with nothing.
+    ``reference`` is an attributed document from :func:`load_reference`, or a
+    bare ``{cell: value}`` mapping for a caller that has already attributed it.
+    Where no reference covers a cell the row says so, with a disposition, and
+    the overall status is ``pending`` — not a pass.
+
+    The operator command passed no reference at all until the independent
+    review pointed out that it reported eighteen cells and zero comparisons,
+    which reads like a reconciliation and is not one.
     """
+    attribution = None
+    values_by_cell: dict = {}
+    if isinstance(reference, dict) and "values" in reference:
+        attribution = {field: reference.get(field)
+                       for field in REFERENCE_ATTRIBUTION}
+        attribution["precision"] = reference.get("precision")
+        values_by_cell = dict(reference["values"])
+    elif reference:
+        values_by_cell = {str(k): float(v) for k, v in reference.items()}
+
     rows = []
     for cell in sorted(selection["values"]):
         locator = selection["locators"][cell]
+        parsed = selection["values"][cell]
         row = {
             "cell": cell,
             "series_id": locator["series_id"],
             "period": locator["period"],
             "reported": locator["reported_value"],
-            "parsed": selection["values"][cell],
+            "reported_precision": _precision_of(locator["reported_value"]),
+            "parsed": parsed,
             "source": locator["source"],
         }
-        if reference is not None and cell in reference:
-            expected = float(reference[cell])
+        if cell in values_by_cell:
+            expected = values_by_cell[cell]
+            agrees = parsed == expected
             row["reference"] = expected
-            row["difference"] = selection["values"][cell] - expected
-            row["agrees"] = selection["values"][cell] == expected
+            row["reference_precision"] = _precision_of(expected)
+            row["difference"] = parsed - expected
+            row["agrees"] = agrees
+            row["disposition"] = (DISPOSITION_AGREES if agrees
+                                  else DISPOSITION_DIFFERS)
         else:
             row["reference"] = None
             row["agrees"] = None
-            row["note"] = "no independent reference supplied for this cell"
+            row["disposition"] = DISPOSITION_ABSENT
+            row["note"] = ("no independent reference supplied for this cell; "
+                           "nothing is asserted about it")
         rows.append(row)
+
     compared = [r for r in rows if r["agrees"] is not None]
+    disagreements = [r for r in compared if not r["agrees"]]
+    if disagreements:
+        status = RECONCILIATION_DISPUTED
+    elif not compared:
+        status = RECONCILIATION_PENDING
+    elif len(compared) < len(rows):
+        status = RECONCILIATION_PARTIAL
+    else:
+        status = RECONCILED
+
     return {
         "reference_period": selection["reference_period"],
         "base_period": selection["base_period"],
         "cell_count": len(rows),
         "rows": rows,
         "compared": len(compared),
-        "disagreements": [r["cell"] for r in compared if not r["agrees"]],
+        "uncompared": len(rows) - len(compared),
+        "disagreements": [r["cell"] for r in disagreements],
+        "disagreement_detail": [
+            {"cell": r["cell"], "parsed": r["parsed"],
+             "reference": r["reference"], "difference": r["difference"]}
+            for r in disagreements],
         "all_eighteen_present": len(rows) == 18,
+        "reference_attribution": attribution,
+        "status": status,
+        "status_meaning": {
+            RECONCILED: "every selected cell was compared with an attributed "
+                        "reference and matched",
+            RECONCILIATION_PARTIAL: "the reference covers only some cells; "
+                                    "nothing is asserted about the rest",
+            RECONCILIATION_PENDING: "no reference was supplied, so no cell "
+                                    "has been independently confirmed",
+            RECONCILIATION_DISPUTED: "at least one cell disagrees with the "
+                                     "attributed reference",
+        }[status],
     }
+
+
+def _precision_of(value) -> Optional[int]:
+    """Decimal places as reported, which a float cannot tell you afterwards."""
+    text = str(value)
+    if "." not in text or "e" in text.lower():
+        return 0 if text.strip("-").isdigit() else None
+    return len(text.split(".", 1)[1])

@@ -294,6 +294,28 @@ def assert_reviewed_source(
     return digests
 
 
+class _DuplicateKey(ValueError):
+    """A JSON object declared the same key twice."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"duplicate key {key!r}")
+        self.key = key
+
+
+def _no_duplicate_keys(pairs):
+    """``object_pairs_hook`` that refuses a repeated key at any depth.
+
+    The default decoder silently keeps the last value. For a policy document
+    that is the difference between reading a contradiction and resolving one.
+    """
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise _DuplicateKey(key)
+        seen.add(key)
+    return dict(pairs)
+
+
 def load_policy(policy_path: Optional[Path] = None) -> Dict:
     """Read and validate the hold policy, or raise :class:`PolicyError`.
 
@@ -322,7 +344,19 @@ def load_policy(policy_path: Optional[Path] = None) -> Dict:
             f"the publication hold policy at {path} is not valid UTF-8: {exc}",
         ) from exc
     try:
-        document = json.loads(text)
+        document = json.loads(text, object_pairs_hook=_no_duplicate_keys)
+    except _DuplicateKey as exc:
+        # json.loads keeps the LAST of a repeated key and discards the rest,
+        # so {"state": "unknown", "state": "held"} reads as an ordinary hold
+        # and a reader of the file sees a contradiction the parser resolved
+        # silently. A policy that says two things does not say either of them.
+        raise PolicyError(
+            HOLD_POLICY_AMBIGUOUS,
+            f"the publication hold policy at {path} declares "
+            f"{exc.key!r} more than once. A policy that contradicts itself is "
+            "a configuration error, not a decision: publication is refused "
+            "until the file says one thing.",
+        ) from exc
     except ValueError as exc:
         raise PolicyError(
             HOLD_POLICY_MALFORMED,

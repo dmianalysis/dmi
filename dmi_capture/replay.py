@@ -41,10 +41,11 @@ import json
 import os
 import socket
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
-from dmi_capture.archive import Archive, ReceiptLog, canonical_json, sha256_bytes, utcnow
+from dmi_capture.archive import (Archive, ReceiptLog, canonical_json,
+                                 sha256_bytes, sha256_file, utcnow)
 from dmi_capture.errors import ReplayError
 
 #: Exact. A replay on one interpreter must reproduce bit-for-bit.
@@ -210,6 +211,105 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
     }
 
 
+def _require_trusted_chain(archive, log, assembly_id: str,
+                           manifest: dict) -> None:
+    """Demand an exact trusted record for this assembly and everything under it.
+
+    ``verify`` sweeps the whole archive, which is the broad guarantee. This is
+    the narrow one, and it is the one that matters at the point of use: the
+    object about to feed a calculation, each receipt it names, and each raw
+    payload those receipts name, must each appear in the independently held
+    log with the digest they actually have.
+
+    An assembly written and then not recorded — the process died between the
+    write and the log append — is internally consistent and selectable. Its own
+    digest matches its own bytes, its members are all present, and every check
+    that reads only the archive passes. Only the independent record knows the
+    write was never committed, and until this check existed a replay of such an
+    assembly reported ``archive_verified: true``.
+    """
+    trusted = {}
+    for entry in log.entries():
+        relative = entry.get("relative_path")
+        digest = entry.get("sha256")
+        if relative is None and entry.get("kind") == "raw" and digest:
+            relative = str(archive.raw_relpath(digest))
+        if relative and digest:
+            trusted.setdefault(relative, set()).add(digest)
+
+    def require(relative: str, what: str) -> None:
+        digests = trusted.get(relative)
+        if not digests:
+            raise ReplayError(
+                f"{what} is not recorded in the trusted receipt log "
+                f"({relative}). An object that was written and never committed "
+                "to the independent log cannot feed a calculation, however "
+                "sound it looks from inside the archive.",
+                "CAPTURE_REPLAY_NOT_IN_TRUSTED_LOG",
+                detail={"relative_path": relative, "assembly": assembly_id})
+        if len(digests) > 1:
+            raise ReplayError(
+                f"{what} has {len(digests)} conflicting digests in the trusted "
+                f"log ({relative}); it cannot be established which bytes were "
+                "committed.",
+                "CAPTURE_REPLAY_TRUSTED_LOG_AMBIGUOUS",
+                detail={"relative_path": relative, "digests": sorted(digests)})
+        actual = sha256_file(archive.root / Path(
+            *PurePosixPath(relative).parts))
+        if actual not in digests:
+            raise ReplayError(
+                f"{what} hashes to {actual}, but the trusted log records "
+                f"{sorted(digests)[0]}.",
+                "CAPTURE_REPLAY_INPUT_CHANGED",
+                detail={"relative_path": relative})
+
+    require(str(archive.assembly_relpath(assembly_id)),
+            f"assembly {assembly_id!r}")
+
+    members = manifest.get("members") or []
+    if not members:
+        raise ReplayError(
+            f"assembly {assembly_id!r} names no members",
+            "CAPTURE_REPLAY_INPUT_MISSING")
+    roles = [m.get("role") for m in members]
+    if len(set(roles)) != len(roles):
+        raise ReplayError(
+            f"assembly {assembly_id!r} names a role more than once: {roles}",
+            "CAPTURE_REPLAY_ASSEMBLY_INELIGIBLE")
+    for member in members:
+        receipt_id = member.get("receipt_id")
+        if not receipt_id:
+            raise ReplayError(
+                f"assembly {assembly_id!r} names a member with no receipt id",
+                "CAPTURE_REPLAY_ASSEMBLY_INELIGIBLE")
+        require(str(archive.receipt_relpath(receipt_id)),
+                f"receipt {receipt_id!r}, named by assembly {assembly_id!r}")
+        # The receipt must still say what the assembly says it says.
+        receipt = archive.receipt(receipt_id)
+        for field in ("raw_relative_path", "sha256", "dataset"):
+            if receipt.get(field) != member.get(field):
+                raise ReplayError(
+                    f"receipt {receipt_id!r} records {field}="
+                    f"{receipt.get(field)!r}, but assembly {assembly_id!r} "
+                    f"records {member.get(field)!r}.",
+                    "CAPTURE_REPLAY_SELECTION_CHANGED",
+                    detail={"receipt": receipt_id, "field": field})
+        if receipt.get("outcome") != "complete":
+            raise ReplayError(
+                f"receipt {receipt_id!r} has outcome "
+                f"{receipt.get('outcome')!r}, so it is not a usable input.",
+                "CAPTURE_REPLAY_ASSEMBLY_INELIGIBLE")
+        if receipt.get("reference_period") != manifest.get("reference_period"):
+            raise ReplayError(
+                f"receipt {receipt_id!r} is for period "
+                f"{receipt.get('reference_period')!r}, but assembly "
+                f"{assembly_id!r} is for "
+                f"{manifest.get('reference_period')!r}.",
+                "CAPTURE_REPLAY_SELECTION_CHANGED")
+        require(member["raw_relative_path"],
+                f"the payload for role {member.get('role')!r}")
+
+
 def replay(
     *,
     archive: Archive,
@@ -247,6 +347,7 @@ def replay(
             detail={"problems": integrity["problems"]})
 
     manifest = archive.assembly(assembly_id)
+    _require_trusted_chain(archive, log, assembly_id, manifest)
     if not manifest.get("eligible_for_replay"):
         raise ReplayError(
             f"assembly {assembly_id!r} is not eligible for replay "
@@ -287,6 +388,11 @@ def replay(
             f"{regenerated}, but the assembly records {recorded}. The inputs "
             "are not the ones that were sealed.",
             "CAPTURE_REPLAY_SELECTION_CHANGED")
+
+    reconciliation_status = manifest.get("reconciliation") or {
+        "status": "pending_no_reference",
+        "note": "this assembly predates reconciliation status being recorded",
+    }
 
     binding = weights_binding(root=root)
     recorded_binding = manifest.get("weights_binding") or {}
@@ -340,6 +446,13 @@ def replay(
         "selection_digest": regenerated,
         "selection_digest_matches_assembly": bool(recorded) and regenerated == recorded,
         "cell_count": selection["cell_count"],
+        # Reproducible is not the same as confirmed. A replay that agrees to
+        # the last bit still says nothing about whether the captured numbers
+        # match what BLS published, and this is where that distinction is
+        # visible to whoever reads the report.
+        "reconciliation": reconciliation_status,
+        "independently_confirmed": bool(
+            reconciliation_status.get("status") == "reconciled"),
         "weights_binding": binding,
         "network": "denied",
         "api_key": "removed from the environment for the duration",

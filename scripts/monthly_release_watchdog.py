@@ -71,6 +71,19 @@ from scripts.publication_hold import (  # noqa: E402
 )
 
 WORKFLOW_PATH = ".github/workflows/monthly_dmi.yml"
+
+#: The action a receipt must name for it to be evidence about THIS cycle.
+#:
+#: The gate writes a receipt for every held action, and they all look alike.
+#: A `deploy_production` receipt proves a deployment was refused; it says
+#: nothing about whether the month's release preparation was held, which is
+#: what this watchdog classifies. Without this check a deploy receipt landing
+#: in the same job log would excuse a scheduled run that never prepared
+#: anything — the alert the watchdog exists to raise.
+HELD_CYCLE_ACTION = "prepare_release"
+
+#: What the receipt's ``requested_by`` must say for a scheduled cycle.
+HELD_CYCLE_REQUESTER = "schedule"
 MANIFEST_PATH = "data/outputs/releases.json"
 DEFAULT_BRANCH = "main"
 ASSIGNEE = "tcwilliams79"
@@ -629,6 +642,19 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
     return ev
 
 
+def _ref_is(value, branch: str) -> bool:
+    """Whether a recorded ref names ``branch``.
+
+    GitHub writes a ref as ``main`` in one place and ``refs/heads/main`` in
+    another, so a bare string comparison would reject a correct receipt. It
+    must still reject a different branch, a tag of the same name, and a blank.
+    """
+    if not value:
+        return False
+    text = str(value)
+    return text in (branch, f"refs/heads/{branch}")
+
+
 def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
     """Decide whether this run proves the cycle was held, and say why not.
 
@@ -652,7 +678,16 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
     8. it records ``status=complete``;
     9. its policy digest equals ``policy/publication_hold.json`` on the
        default branch — the gate was reading the reviewed document;
-    10. the run opened no release PR.
+    10. the run opened no release PR;
+    11. it records that ``prepare_release`` was held — not some other action.
+        Every held action gets a receipt and they all look alike, so without
+        this a ``deploy_production`` receipt in the same log would excuse a
+        scheduled run that prepared nothing;
+    12. it records a request from the schedule, matching the run's own event;
+    13. it was written by ``monthly_dmi.yml`` on the default branch — a
+        receipt from another workflow, or from a gate on another ref, is
+        evidence about that one;
+    14. its ``ref`` names the branch the run is recorded against.
 
     Anything missing leaves ``run.hold_problems`` non-empty, and the run is
     then classified by the ordinary rules: a successful scheduled run with no
@@ -697,6 +732,35 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
     if receipt.get("status") != "complete":
         problems.append(f"run {run.id}: the receipt records status "
                         f"{receipt.get('status')!r}, not 'complete'")
+    if receipt.get("action") != HELD_CYCLE_ACTION:
+        problems.append(f"run {run.id}: the receipt records that "
+                        f"{receipt.get('action')!r} was held, not "
+                        f"{HELD_CYCLE_ACTION!r}. A receipt for another action "
+                        "is evidence about that action, not about whether "
+                        "this cycle's release preparation was held")
+    if receipt.get("requested_by") != HELD_CYCLE_REQUESTER:
+        problems.append(f"run {run.id}: the receipt records a request from "
+                        f"{receipt.get('requested_by')!r}, not "
+                        f"{HELD_CYCLE_REQUESTER!r}; a receipt written for "
+                        "somebody else's request is not evidence about the "
+                        "scheduled cycle")
+    workflow_ref = str(receipt.get("workflow") or "")
+    if WORKFLOW_PATH not in workflow_ref:
+        problems.append(f"run {run.id}: the receipt was written by "
+                        f"{workflow_ref!r}, which is not {WORKFLOW_PATH}; a "
+                        "receipt from another workflow decides nothing about "
+                        "this one")
+    elif not _ref_is(workflow_ref.rsplit("@", 1)[-1], DEFAULT_BRANCH):
+        problems.append(f"run {run.id}: the receipt names workflow revision "
+                        f"{workflow_ref!r}, which is not on "
+                        f"{DEFAULT_BRANCH!r}; a gate on another ref is not "
+                        "reviewed code")
+    if not _ref_is(receipt.get("ref"), run.branch):
+        problems.append(f"run {run.id}: the receipt names ref "
+                        f"{receipt.get('ref')!r}, but the run is recorded "
+                        f"against {run.branch!r}. A receipt that does not "
+                        "match the revision the run used is not evidence "
+                        "about it")
     if ev.hold_policy_digest is None:
         problems.append(f"the reviewed hold policy could not be read on "
                         f"{DEFAULT_BRANCH}"

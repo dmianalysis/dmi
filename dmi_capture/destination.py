@@ -175,3 +175,120 @@ def describe_permissions(path: Path) -> dict:
         "group_readable": bool(info.st_mode & stat.S_IRGRP),
         "world_readable": bool(info.st_mode & stat.S_IROTH),
     }
+
+
+def validate_output_file(
+    path: os.PathLike | str,
+    *,
+    what: str,
+    archive_root: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+) -> Path:
+    """Where a report may be written, or raise :class:`DestinationError`.
+
+    Three rules, each of which the independent review found missing.
+
+    **Private.** The same segment rules as an archive root. A reconciliation
+    report naming every captured cell is as private as the capture; the review
+    wrote one into a directory called ``public`` and nothing objected.
+
+    **Create-only.** An existing file is never truncated. ``write_text`` on a
+    path the operator mistyped destroys whatever was there, and the review
+    destroyed a test fixture that way. A report is new output, so refusing a
+    collision costs nothing and a wrong path stays recoverable.
+
+    **Outside the archive.** A report is not an archive object. Writing one
+    inside would put an unsealed, rewritable file among sealed ones and break
+    the archive's own verification.
+
+    Validation happens BEFORE anything is sealed, so a bad destination cannot
+    leave a sealed assembly behind with no report to go with it.
+    """
+    if path is None or str(path).strip() == "":
+        raise DestinationError(
+            f"no destination was given for the {what}",
+            "CAPTURE_OUTPUT_MISSING")
+    target = Path(path)
+    if not target.is_absolute():
+        raise DestinationError(
+            f"the {what} destination {str(path)!r} is relative. Give an "
+            "absolute path: a relative one depends on the working directory, "
+            "and a private report must not land wherever the command happened "
+            "to be run.",
+            "CAPTURE_OUTPUT_RELATIVE")
+
+    resolved_parent = target.parent.resolve()
+    resolved = resolved_parent / target.name
+
+    repo = Path(repo_root) if repo_root else _repo_root()
+    try:
+        resolved.relative_to(repo.resolve())
+    except ValueError:
+        pass
+    else:
+        raise DestinationError(
+            f"the {what} destination {resolved} is inside the repository "
+            f"({repo}). Captured data and anything derived from it stays out "
+            "of the checkout, the deployment trees and any publicly "
+            "synchronised folder.",
+            "CAPTURE_OUTPUT_IN_REPOSITORY")
+
+    lowered = [part.lower() for part in resolved.parts]
+    for segment in lowered:
+        if segment in FORBIDDEN_SEGMENTS:
+            raise DestinationError(
+                f"the {what} destination {resolved} lies under a path segment "
+                f"named {segment!r}, which is a published or synchronised "
+                "location. A report naming every captured cell is as private "
+                "as the capture it describes.",
+                "CAPTURE_OUTPUT_PUBLIC_OR_SYNCED")
+
+    if archive_root is not None:
+        try:
+            resolved.relative_to(Path(archive_root).resolve())
+        except ValueError:
+            pass
+        else:
+            raise DestinationError(
+                f"the {what} destination {resolved} is inside the capture "
+                f"archive. A report describes the archive and is not one of "
+                "its sealed objects; writing it there would place an "
+                "unsealed, rewritable file among sealed ones.",
+                "CAPTURE_OUTPUT_IN_ARCHIVE")
+
+    if target.exists() or target.is_symlink():
+        raise DestinationError(
+            f"the {what} destination {resolved} already exists. Reports are "
+            "written create-only: an existing file is never truncated, "
+            "because a mistyped path would otherwise destroy whatever was "
+            "there. Choose a new name or move the old file aside.",
+            "CAPTURE_OUTPUT_WOULD_OVERWRITE")
+
+    if not resolved_parent.exists():
+        raise DestinationError(
+            f"the {what} destination directory {resolved_parent} does not "
+            "exist. Create it deliberately: a report is not written to a "
+            "path that has to be invented first.",
+            "CAPTURE_OUTPUT_PARENT_ABSENT")
+    if not os.access(resolved_parent, os.W_OK):
+        raise DestinationError(
+            f"the {what} destination directory {resolved_parent} is not "
+            "writable",
+            "CAPTURE_OUTPUT_UNWRITABLE")
+    return resolved
+
+
+def write_private_output(path: Path, text: str, *, what: str,
+                         archive_root: Optional[Path] = None) -> Path:
+    """Validate, then create. Never truncates an existing file."""
+    target = validate_output_file(path, what=what, archive_root=archive_root)
+    handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return target

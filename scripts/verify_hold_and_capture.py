@@ -63,6 +63,7 @@ MATRIX = {
             "tests/test_publication_hold.py::TestAnUnusablePolicyRefuses",
             "tests/test_publication_hold.py::TestTheGateMustBeReviewedCode",
             "tests/test_publication_hold.py::TestThePolicyDocument",
+            "tests/test_publication_hold.py::TestR52AContradictoryPolicyIsAConfigurationError",
         ],
     ),
     "H04": (
@@ -82,6 +83,7 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestAHeldClassificationNeedsEachPieceOfEvidence",
             "tests/test_monthly_release_watchdog.py::TestAHoldNeverHidesARelease",
             "tests/test_monthly_release_watchdog.py::TestTheHoldDoesNotRewriteHistory",
+            "tests/test_monthly_release_watchdog.py::TestR52AReceiptMustBeAboutThisCycle",
         ],
     ),
     "H06": (
@@ -97,6 +99,7 @@ MATRIX = {
         [
             "tests/test_private_capture.py::TestC01SeparateAcquisitions",
             "tests/test_private_capture.py::TestC01Destinations",
+            "tests/test_private_capture.py::TestR52SyntheticNeverSatisfiesTheCalendar",
         ],
     ),
     "C02": (
@@ -106,12 +109,17 @@ MATRIX = {
         [
             "tests/test_private_capture.py::TestC02CpiFaults",
             "tests/test_private_capture.py::TestC02CaptureHappensBeforeParsing",
+            "tests/test_private_capture.py::TestR52CompetingVintagesAreNotResolvedByClock",
         ],
     ),
     "C03": (
         "Missing, stale, swapped or wrong-month U-3/U-6, contaminated "
         "staging, absent API key during replay",
-        ["tests/test_private_capture.py::TestC03LaborAndSlack"],
+        [
+            "tests/test_private_capture.py::TestC03LaborAndSlack",
+            "tests/test_private_capture.py::TestR52CompletenessIsCheckedAtCapture",
+            "tests/test_private_capture.py::TestR52PricesWithoutLaborRefusesCleanly",
+        ],
     ),
     "C04": (
         "Repeat capture, revised value, concurrent writers, interruption and "
@@ -121,7 +129,11 @@ MATRIX = {
     "C05": (
         "Edited bytes, manifest, receipt or identity, both payload and local "
         "manifest replaced, removed and added files, unsafe paths",
-        ["tests/test_private_capture.py::TestC05Verification"],
+        [
+            "tests/test_private_capture.py::TestC05Verification",
+            "tests/test_private_capture.py::TestR52TheTrustedChainIsDemandedAtTheMomentOfUse",
+            "tests/test_private_capture.py::TestR52ReportsAreWrittenPrivatelyAndCreateOnly",
+        ],
     ),
     "C06": (
         "Sentinel in the request credential, the response echo, error text "
@@ -131,7 +143,10 @@ MATRIX = {
     "C07": (
         "Clean and restored replay, wrong identity, conflicting alias, "
         "missing dependency or input, no historical modification",
-        ["tests/test_private_capture.py::TestC07Replay"],
+        [
+            "tests/test_private_capture.py::TestC07Replay",
+            "tests/test_private_capture.py::TestR52TheWorkbookIsHashedNotAssumed",
+        ],
     ),
     "C08": (
         "Independent reference agreement, mismatch and absence; the storage "
@@ -139,6 +154,7 @@ MATRIX = {
         [
             "tests/test_private_capture.py::TestC08ReferenceAndStorage",
             "tests/test_private_capture.py::TestSchemas",
+            "tests/test_private_capture.py::TestR52ReconciliationNeedsAnAttributedReference",
         ],
     ),
     "E01": (
@@ -148,6 +164,15 @@ MATRIX = {
             "tests/test_publication_hold.py::TestTheGateIsWiredIn",
             "tests/test_publication_hold.py::TestADisconnectedGateFailsTheSuite",
             "tests/test_unavailable_periods_gate.py::TestWorkflowsCannotReachTheRegistry",
+        ],
+    ),
+    "E02": (
+        "Protected paths and the deployment allowlist are unchanged, no "
+        "changed file leaks a private path or a credential, and the private "
+        "evidence packet verifies from a fresh extraction",
+        [
+            "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage",
+            "tests/test_evidence_packet.py::TestE02ThePacketVerifier",
         ],
     ),
 }
@@ -180,6 +205,48 @@ SINGLE_INTERPRETER_EXCLUSIONS = {
         "needs two interpreters, each with the repository's dependencies "
         "installed against its own lock file. A CI verify job has one.",
 }
+
+
+#: Where the pinned list of expected cases lives.
+#:
+#: Class-based selection alone cannot see a case REMOVED from a class that
+#: still has other tests: the class still resolves, the row still reports
+#: "ok", and the coverage is quietly smaller. The independent review named
+#: exactly this. So the node ids are pinned in a file, the runner fails when a
+#: pinned case is absent, and adding one is a deliberate edit with a visible
+#: diff rather than a silent change in what the row means.
+EXPECTED_CASES = ROOT / "tests" / "acceptance_cases.json"
+
+
+def read_expected() -> dict:
+    """``{row: [node_id, ...]}``, or an empty mapping if not pinned yet."""
+    if not EXPECTED_CASES.exists():
+        return {}
+    document = json.loads(EXPECTED_CASES.read_text(encoding="utf-8"))
+    return document.get("rows", {})
+
+
+def write_expected(rows: dict) -> None:
+    """Pin the current collection. A deliberate act, never automatic."""
+    EXPECTED_CASES.write_text(json.dumps({
+        "comment": [
+            "Pinned node ids per acceptance row. The matrix runner fails if "
+            "one of these is absent, because class-based selection cannot "
+            "see a case removed from a class that still has other tests.",
+            "Regenerate deliberately with --write-expected, and read the "
+            "diff: a line disappearing is coverage disappearing.",
+        ],
+        "rows": {row: sorted(ids) for row, ids in sorted(rows.items())},
+        "case_count": sum(len(ids) for ids in rows.values()),
+    }, indent=2) + "\n", encoding="utf-8")
+
+
+def missing_pinned(row: str, outcomes: dict, expected: dict,
+                   excluded) -> list:
+    """Pinned cases for ``row`` that did not run at all."""
+    excluded = set(excluded)
+    return sorted(nodeid for nodeid in expected.get(row, ())
+                  if nodeid not in outcomes and nodeid not in excluded)
 
 
 def _report_path(directory: Path) -> Path:
@@ -297,6 +364,11 @@ def main(argv=None) -> int:
     parser.add_argument("--other-python", metavar="PATH",
                         help="a second interpreter, enabling the "
                              "cross-interpreter replay case")
+    parser.add_argument("--write-expected", action="store_true",
+                        help="pin the cases that ran into "
+                             "tests/acceptance_cases.json. A deliberate act: "
+                             "read the diff, because a line disappearing is "
+                             "coverage disappearing.")
     parser.add_argument("--single-interpreter", action="store_true",
                         help="exclude by name the one case that needs two "
                              "interpreters with dependencies installed. For a "
@@ -339,8 +411,31 @@ def main(argv=None) -> int:
           f"on {sys.version.split()[0]}\n")
     outcomes, raw = collect_outcomes(wanted)
 
-    results = [evaluate(row, MATRIX[row][1], outcomes, excluded=excluded)
-               for row in rows]
+    expected = read_expected()
+    results = []
+    for row in rows:
+        result = evaluate(row, MATRIX[row][1], outcomes, excluded=excluded)
+        absent = missing_pinned(row, outcomes, expected, excluded)
+        if absent:
+            result["ok"] = False
+            result["counts"]["absent"] += len(absent)
+            result["problems"] = list(result.get("problems", ())) + [
+                f"{nodeid} is pinned in {EXPECTED_CASES.name} for {row} but "
+                "did not run. A case removed from a class that still has "
+                "other tests is invisible to class-based selection."
+                for nodeid in absent]
+        result["pinned"] = len(expected.get(row, ()))
+        result["pinned_absent"] = absent
+        # Per case, so the evidence can name command, expectation and outcome
+        # rather than only a row total.
+        result["cases"] = sorted(
+            ({"node_id": nodeid, "outcome": outcome,
+              "command": f"python -m pytest '{nodeid}'"}
+             for nodeid, outcome in outcomes.items()
+             if any(nodeid == w or nodeid.startswith(w + "::")
+                    for w in MATRIX[row][1]) and nodeid not in excluded),
+            key=lambda case: case["node_id"])
+        results.append(result)
     width = max(len(r) for r in rows)
     print(f"{'row':{width}}  {'pass':>5} {'fail':>5} {'skip':>5} "
           f"{'absent':>7} {'excl':>5}  status")
@@ -365,6 +460,11 @@ def main(argv=None) -> int:
         "rows": results,
         "excluded_by_name": sorted(excluded),
         "total_cases_collected": raw["collected"],
+        "distinct_cases": len({case["node_id"] for r in results
+                               for case in r["cases"]}),
+        "case_assignments": sum(len(r["cases"]) for r in results),
+        "expected_cases_file": EXPECTED_CASES.name,
+        "pinned_cases": sum(r.get("pinned", 0) for r in results),
         "pytest_returncode": raw["returncode"],
         "seconds": raw["seconds"],
         "ok": not problems and raw["returncode"] == 0,
@@ -374,9 +474,16 @@ def main(argv=None) -> int:
                                    encoding="utf-8")
         print(f"\nmatrix -> {args.json}")
 
+    if args.write_expected:
+        write_expected({r["row"]: [c["node_id"] for c in r["cases"]]
+                        for r in results})
+        print(f"\npinned {sum(len(r['cases']) for r in results)} cases -> "
+              f"{EXPECTED_CASES}")
+
     total = sum(r["counts"]["passed"] for r in results)
-    print(f"\n{total} cases passed across {len(rows)} rows "
-          f"in {raw['seconds']}s")
+    distinct = len({case["node_id"] for r in results for case in r["cases"]})
+    print(f"\n{total} case assignments passed across {len(rows)} rows "
+          f"({distinct} distinct tests; rows overlap) in {raw['seconds']}s")
     if raw["returncode"] != 0 and not problems:
         print("pytest exited non-zero with no row problem; see its output:",
               file=sys.stderr)

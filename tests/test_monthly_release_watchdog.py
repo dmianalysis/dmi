@@ -1434,3 +1434,132 @@ class TestTheHoldDoesNotRewriteHistory(unittest.TestCase):
         self.assertTrue(ev.approved_unavailable)
         self.assertEqual(verdict.classification, wd.SCHEDULED_RUN_FAILED)
         self.assertIn("does not show the run reaching", verdict.reason)
+
+
+class TestR52AReceiptMustBeAboutThisCycle(unittest.TestCase):
+    """The independent review of 0e791f8, H05.
+
+    OBSERVED: a receipt recording that ``deploy_production`` was held, and a
+    receipt naming an unrelated ref, were both accepted as proof that the
+    month's release preparation was held. Both returned PUBLICATION_HELD with
+    no alert.
+
+    Every held action gets a receipt and they all look alike. The watchdog
+    checked period, run, attempt, status and policy digest — but not WHAT was
+    held, WHO asked, WHICH workflow decided, or on WHICH ref. So a deployment
+    receipt landing in the same job log excused a scheduled run that had
+    prepared nothing, which is the one alert this watchdog exists to raise.
+    """
+
+    def _verdict(self, **options):
+        fake = FakeGitHub()
+        held_december(fake, **options)
+        return check(fake)[1]
+
+    def test_a_deployment_receipt_does_not_excuse_the_cycle(self):
+        verdict = self._verdict(action="deploy_production")
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertTrue(verdict.alert)
+
+    def test_an_unrelated_ref_does_not_excuse_the_cycle(self):
+        verdict = self._verdict(ref="unrelated")
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertTrue(verdict.alert)
+
+    def test_a_request_from_somebody_else_does_not_excuse_the_cycle(self):
+        """Refused one step earlier, and still an alert.
+
+        An explicit `workflow_dispatch` request for a held action is REFUSED
+        by the gate, exit 2, and a refusal writes no receipt — a receipt
+        describes a completed hold decision. So this case never reaches the
+        requester check: the run has a succeeded gate step and no receipt,
+        which is itself a problem and leaves the alerting classification.
+        """
+        verdict = self._verdict(requested_by="workflow_dispatch")
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertTrue(verdict.alert)
+
+    def test_the_requester_field_is_checked_when_a_receipt_carries_one(self):
+        """The check itself, on a receipt that does reach it.
+
+        Reached by a receipt written for a scheduled hold and then altered,
+        which is what a copied or forged marker would look like.
+        """
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        ev, _ = check(fake)
+        run = next(r for r in ev.scheduled_runs if r.id == run_id)
+        self.assertFalse(run.hold_problems, run.hold_problems)
+        run.hold_problems.clear()
+        run.hold_receipt = dict(run.hold_receipt,
+                                requested_by="somebody_else")
+        wd.check_hold_receipt(run, ev)
+        self.assertTrue(any("somebody else's request" in p
+                            for p in run.hold_problems), run.hold_problems)
+
+    def test_a_receipt_from_another_workflow_is_checked(self):
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        ev, _ = check(fake)
+        run = next(r for r in ev.scheduled_runs if r.id == run_id)
+        run.hold_problems.clear()
+        run.hold_receipt = dict(
+            run.hold_receipt,
+            workflow="dmianalysis/dmi/.github/workflows/deploy_production.yml"
+                     "@refs/heads/main")
+        wd.check_hold_receipt(run, ev)
+        self.assertTrue(any("not .github/workflows/monthly_dmi.yml" in p
+                            for p in run.hold_problems), run.hold_problems)
+
+    def test_a_gate_on_another_ref_is_checked(self):
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        ev, _ = check(fake)
+        run = next(r for r in ev.scheduled_runs if r.id == run_id)
+        run.hold_problems.clear()
+        run.hold_receipt = dict(
+            run.hold_receipt,
+            workflow="dmianalysis/dmi/.github/workflows/monthly_dmi.yml"
+                     "@refs/heads/some-branch")
+        wd.check_hold_receipt(run, ev)
+        self.assertTrue(any("is not on 'main'" in p
+                            for p in run.hold_problems), run.hold_problems)
+
+    def test_each_refusal_says_which_requirement_failed(self):
+        for options, phrase in (
+            ({"action": "deploy_production"}, "was held, not"),
+            ({"ref": "unrelated"}, "does not match the revision"),
+            ({"requested_by": "workflow_dispatch"}, "carries no "
+                                                    "publication-hold receipt"),
+        ):
+            with self.subTest(**options):
+                fake = FakeGitHub()
+                run_id = held_december(fake, **options)
+                ev, _ = check(fake)
+                run = next(r for r in ev.scheduled_runs if r.id == run_id)
+                self.assertTrue(run.hold_problems)
+                self.assertTrue(
+                    any(phrase in problem for problem in run.hold_problems),
+                    run.hold_problems)
+
+    def test_the_correct_receipt_is_still_accepted(self):
+        """Not vacuous: four new requirements, and a real receipt meets them."""
+        verdict = self._verdict()
+        self.assertEqual(verdict.classification, wd.PUBLICATION_HELD)
+        self.assertFalse(verdict.alert)
+
+    def test_a_ref_may_be_spelled_either_way(self):
+        """GitHub writes `main` here and `refs/heads/main` there."""
+        self.assertTrue(wd._ref_is("main", "main"))
+        self.assertTrue(wd._ref_is("refs/heads/main", "main"))
+        self.assertFalse(wd._ref_is("refs/tags/main", "main"))
+        self.assertFalse(wd._ref_is("mainline", "main"))
+        self.assertFalse(wd._ref_is("", "main"))
+        self.assertFalse(wd._ref_is(None, "main"))
+
+    def test_every_new_requirement_is_documented(self):
+        doc = wd.check_hold_receipt.__doc__
+        for phrase in ("prepare_release", "request from the schedule",
+                       "monthly_dmi.yml", "names the branch the run is "
+                       "recorded against"):
+            self.assertIn(phrase, doc)
