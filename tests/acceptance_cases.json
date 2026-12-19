@@ -61,6 +61,7 @@
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_custody_ledger_makes_every_role_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_raw_payload_is_named_as_missing_bytes",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_placeholder_observation_never_reaches_complete",
+      "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_receipt_the_ledger_never_recorded_is_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_technical_capture_is_complete_without_any_reference",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_an_intact_archive_is_reported_complete",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_changed_bytes_are_named_as_changed_not_merely_absent",
@@ -88,6 +89,7 @@
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_custody_ledger_makes_every_role_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_raw_payload_is_named_as_missing_bytes",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_placeholder_observation_never_reaches_complete",
+      "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_receipt_the_ledger_never_recorded_is_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_technical_capture_is_complete_without_any_reference",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_an_intact_archive_is_reported_complete",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_changed_bytes_are_named_as_changed_not_merely_absent",
@@ -143,6 +145,7 @@
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_custody_ledger_makes_every_role_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_raw_payload_is_named_as_missing_bytes",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_placeholder_observation_never_reaches_complete",
+      "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_receipt_the_ledger_never_recorded_is_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_technical_capture_is_complete_without_any_reference",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_an_intact_archive_is_reported_complete",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_changed_bytes_are_named_as_changed_not_merely_absent",
@@ -521,6 +524,7 @@
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_custody_ledger_makes_every_role_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_missing_raw_payload_is_named_as_missing_bytes",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_placeholder_observation_never_reaches_complete",
+      "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_receipt_the_ledger_never_recorded_is_untrusted",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_a_technical_capture_is_complete_without_any_reference",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_an_intact_archive_is_reported_complete",
       "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence::test_changed_bytes_are_named_as_changed_not_merely_absent",
@@ -537,5 +541,5 @@
       "tests/test_python_runtime_policy.py::TestPublicationHoldGateExemption::test_the_same_shape_is_rejected_for_an_unlisted_job"
     ]
   },
-  "case_count": 500
+  "case_count": 504
 }
