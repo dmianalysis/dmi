@@ -2550,14 +2550,14 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
 
     def test_an_equal_count_substitution_of_a_published_month_is_caught(
             self, tmp_path, capsys):
-        """A count that still reads nineteen does not certify the population.
+        """An unchanged case count does not certify the population.
 
         The earlier September-to-October substitution pointed the manifest at
         a month with no artifact, so the run stopped before the population was
         ever examined; that case is a missing-artifact probe and nothing more.
-        This one swaps January 2026 for November 2025, whose artifact exists,
-        so the audit completes with nineteen cases actually audited and the
-        population check is the only thing that can catch it.
+        This one swaps a listed release for a published month whose artifact
+        exists, so the audit completes with the same number of cases actually
+        audited and the population check is the only thing that can catch it.
         """
         root, results = self._stage(tmp_path)
         reviewed = {c["case_id"] for c in results["case_audit"]["cases"]}
@@ -2615,9 +2615,14 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
         adjudication = fresh["pr50_adjudication"]
         check = adjudication["population_check"]
         assert check["applicable"] is False
-        assert check["actual_case_count"] == check["reviewed_case_count"]
-        assert check["cases_absent"] == [absent]
-        assert check["cases_not_in_the_reviewed_set"] == [extra]
+        # Membership, not list equality: in a tree that also holds a later
+        # published release the extra set legitimately carries that release
+        # too. What the swap must produce is this pair, and the count the swap
+        # itself leaves unchanged is asserted above against the staged tree's
+        # own population — not against the fixed reviewed count, which a tree
+        # with a newer release exceeds for reasons that are not a defect.
+        assert absent in check["cases_absent"]
+        assert extra in check["cases_not_in_the_reviewed_set"]
         assert adjudication["applicable"] is False
         assert adjudication["findings"] == []
         assert adjudication["proposed_correction"] is None
