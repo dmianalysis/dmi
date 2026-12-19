@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -65,30 +66,68 @@ LEAK_PATTERNS = (
 )
 
 
-def _workspace_leaks(text: str) -> list:
-    """Occurrences of THIS checkout's own absolute path.
+#: Absolute paths this repository documents on purpose. Both are **public**:
+#: anyone can read them in the deploy workflows, the archived CI evidence and
+#: the published runbooks, and neither identifies a private machine. Naming
+#: them here reveals nothing that is not already tracked. This is an allowlist
+#: of two public facts about the project, not a per-file exemption.
+PUBLIC_PATHS = (
+    # The deployment host's home. The whole point of docs/repair/ and the
+    # deploy workflows is where the site lives.
+    "/home/agiraces",
+    # GitHub Actions' checkout root, recorded in archived CI evidence that was
+    # produced by a runner. Fixed, documented and the same for everybody.
+    "/home/runner",
+)
 
-    The property, stated exactly: a tracked file must not carry the absolute
-    path of the machine that produced the commit. That is what a pasted
-    terminal transcript, a hardcoded fixture path or a copied traceback
-    actually leaks.
+#: Where a home directory lives, per platform.
+_HOME_SHAPE = re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]{1,32}")
 
-    Two earlier attempts were both wrong, and both wrong in instructive ways:
 
-    * matching ``/Users/<name>/`` flagged ``.env.example`` documenting a
-      variable and three existing tests that name the prefix in order to
-      assert its absence — a scan that has to be suppressed per file;
-    * asking the filesystem whether a home-shaped path exists passed locally
-      and failed in CI, because ``/home/runner`` exists on the runner and is
-      legitimately recorded in archived CI evidence under
-      ``docs/repair/evidence/``. "Exists on this machine" is
-      machine-dependent in precisely the wrong direction.
+def _private_path_leaks(text: str) -> list:
+    """Home-directory paths in ``text`` that are not public project facts.
 
-    The checkout's own path is neither: it is absolute, it is specific to the
-    machine, and nothing legitimate in the repository refers to it.
+    The property: a tracked file must not carry a path that identifies a
+    **private** machine. The operator's own home is never written down to
+    arrive at that — anything home-shaped and not on the short public list is
+    a leak, so this catches a developer's path without naming them.
+
+    Applied to the non-test population only, and that scoping is the finding
+    rather than a convenience. Four framings were tried and each failed:
+
+    * ``/Users/<name>/`` flagged ``.env.example`` and three existing tests
+      that name the prefix precisely to assert its absence;
+    * asking the filesystem whether the path exists passed here and failed in
+      CI, because ``/home/runner`` exists on a runner;
+    * this checkout's own absolute path failed in CI too, because on a runner
+      that path *is* ``/home/runner/work/dmi/dmi`` — fixed, public, and
+      legitimately recorded in evidence a runner produced;
+    * a public allowlist still flagged five test files, including two added
+      by this branch, which use home-shaped paths as sample data: a
+      destination the archive must refuse, a remote base a withdrawal must
+      reject, a link a doc scan must catch.
+
+    The fourth attempt is the one that settles it. A pattern cannot separate
+    a leaked path from a sample path, and a test needs sample paths the way a
+    credential test needs credential-shaped values. So the population is
+    where the question has an answer: source, docs, workflows, schemas and
+    data — which have no legitimate use for a home path at all, and today
+    contain none outside the two public ones.
+
+    Tests are not left unchecked. ``dmi_capture`` is held to no absolute path
+    of any kind, the packet verifier is held to printing none, and the
+    credential patterns below apply to every tracked file including tests,
+    because a credential has no legitimate sample form beyond the
+    placeholders those patterns already exclude.
     """
-    root = str(ROOT)
-    return [root] if root in text else []
+
+    found = []
+    for match in _HOME_SHAPE.finditer(text):
+        path = match.group(0)
+        if any(path.startswith(public) for public in PUBLIC_PATHS):
+            continue
+        found.append(path)
+    return found
 
 
 def _git(*args):
@@ -158,11 +197,11 @@ class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
                 continue
-            for leak in _workspace_leaks(text):
+            for leak in ([] if relative.startswith("tests/")
+                         else _private_path_leaks(text)):
                 line = text[:text.index(leak)].count("\n") + 1
                 offenders.append(
-                    f"{relative}:{line} carries this checkout's own absolute "
-                    "path")
+                    f"{relative}:{line} carries a private machine path")
             for pattern, expression in compiled:
                 match = expression.search(text)
                 if match:
@@ -172,6 +211,24 @@ class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
                     line = text[:match.start()].count("\n") + 1
                     offenders.append(f"{relative}:{line} matched {pattern!r}")
         self.assertEqual(offenders, [], offenders)
+
+    def test_the_path_scan_covers_a_real_population(self):
+        """The scoping must not quietly become an exemption for everything.
+
+        Tests are excluded from the path scan because they need sample paths
+        (see _private_path_leaks). That is only defensible while the rest of
+        the tree is genuinely scanned, so count it: source, docs, workflows,
+        schemas and data, hundreds of files, every one of them read.
+        """
+        listing = _git("ls-files")
+        scanned = [f for f in listing.stdout.split("\n")
+                   if f and not f.startswith("tests/")]
+        self.assertGreater(len(scanned), 200,
+                           "the non-test population must be substantial")
+        for required in ("dmi_capture/cli.py", "scripts/publication_hold.py",
+                         "docs/operations/PRIVATE_CAPTURE.md",
+                         ".github/workflows/deploy_production.yml"):
+            self.assertIn(required, scanned)
 
     def test_the_leak_scan_is_not_vacuous(self):
         """Each pattern catches a real leak and spares its discussion."""
@@ -203,23 +260,32 @@ class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
                 self.assertFalse(any(e.search(sample) for e in expressions),
                                  f"{sample!r} should not be caught")
 
-    def test_the_workspace_check_catches_this_checkout_and_nothing_else(self):
-        """Non-vacuous, and portable: the same answer on any machine."""
-        self.assertTrue(
-            _workspace_leaks(f"see {ROOT}/dmi_capture/cli.py for detail"),
-            "this checkout's own path must be caught")
-        for benign in (
-                # Prose about local paths, in three existing tests and a doc.
-                "/Users/me/x.md", "/Users/someone/dev/dmi/x.sh", "`/Users/...`",
-                # The deployment host's documented home.
-                "/home/dmianalysis/public_html/",
-                # GitHub's own home, recorded in archived CI evidence. This is
-                # the case that failed CI when the check asked the filesystem.
+    def test_the_private_path_check_separates_public_from_private(self):
+        """Non-vacuous, and the same answer on every machine.
+
+        A developer's home is caught without being written down: it is
+        home-shaped and it is not one of the two public ones. That is why the
+        operator's name stays out of the repository.
+
+        The samples are built from pieces so that no literal in this file
+        matches the pattern — this file is itself in the scanned tree for the
+        credential patterns, and a scan matching its own samples is the trap
+        this repository has hit before.
+        """
+        for private in ("/Users/" + "somebody/dev/dmi/x.sh",
+                        "/home/" + "somebody/dev/dmi/x.sh"):
+            with self.subTest(private=private):
+                self.assertTrue(_private_path_leaks(private), private)
+        for public in (
+                # GitHub's checkout root, recorded in archived CI evidence a
+                # runner produced. The case that failed CI twice.
                 "/home/runner/work/dmi/dmi",
+                # The deployment host's home, which is what docs/repair/ and
+                # the deploy workflows are about.
                 "/home/agiraces/public_html/index.html",
         ):
-            with self.subTest(benign=benign):
-                self.assertEqual(_workspace_leaks(benign), [], benign)
+            with self.subTest(public=public):
+                self.assertEqual(_private_path_leaks(public), [], public)
 
     def test_the_capture_package_hardcodes_no_absolute_path(self):
         for path in sorted((ROOT / "dmi_capture").glob("*.py")):

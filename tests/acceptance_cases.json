@@ -194,7 +194,8 @@
       "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage::test_only_one_workflow_decides_production",
       "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage::test_the_capture_package_hardcodes_no_absolute_path",
       "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage::test_the_leak_scan_is_not_vacuous",
-      "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage::test_the_workspace_check_catches_this_checkout_and_nothing_else",
+      "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage::test_the_path_scan_covers_a_real_population",
+      "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage::test_the_private_path_check_separates_public_from_private",
       "tests/test_evidence_packet.py::TestE02ThePacketVerifier::test_a_changed_payload_is_caught",
       "tests/test_evidence_packet.py::TestE02ThePacketVerifier::test_a_duplicated_manifest_line_is_refused",
       "tests/test_evidence_packet.py::TestE02ThePacketVerifier::test_a_manifest_that_covers_itself_is_refused",
@@ -442,5 +443,5 @@
       "tests/test_python_runtime_policy.py::TestPublicationHoldGateExemption::test_the_same_shape_is_rejected_for_an_unlisted_job"
     ]
   },
-  "case_count": 405
+  "case_count": 406
 }
