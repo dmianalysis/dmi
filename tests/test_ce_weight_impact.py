@@ -2585,3 +2585,221 @@ class TestTheRealCommandOnAStagedRepositoryCopy:
 
         blob = json.dumps(fresh)
         assert "Across 19 reviewed cases" not in blob
+
+
+RESULTS_DIR = REPO_ROOT / "research/results/2026-12-19-fc4e39f"
+NOTICE = REPO_ROOT / "research/drafts/dmi-public-notice.md"
+PR50_DRAFT = REPO_ROOT / "research/drafts/pr50-results-correction.md"
+RESEARCH_DOC = REPO_ROOT / "docs/engineering/CE_WEIGHT_IMPACT_RESEARCH.md"
+
+
+def _committed(name):
+    return json.loads((RESULTS_DIR / name).read_text())
+
+
+def _enclosing_sentence(text, position):
+    """The sentence the character at ``position`` sits in.
+
+    Used so that a sentence retiring a claim is not mistaken for the claim.
+    A fixed character window would exempt a genuinely revived claim that
+    happened to sit near an unrelated retirement note; a sentence boundary
+    will not.
+    """
+    start = max((text.rfind(stop, 0, position) for stop in (". ", ".\n", "\n\n")),
+                default=-1)
+    end = min((e for e in (text.find(stop, position) for stop in (". ", ".\n", "\n\n"))
+               if e != -1), default=len(text))
+    return text[start + 1:end + 1]
+
+
+def narrative_problems(text, results, months):
+    """Check a prose document against the figures the study actually produced.
+
+    Every expectation is derived here from ``results.json`` — nothing is
+    hardcoded — so regenerating the study with different inputs moves the
+    expectations with it instead of freezing a snapshot into the test. The
+    return value is a list of human-readable problems, empty when the prose
+    agrees.
+
+    This reads figures and explicit claims only. It is not a substitute for
+    reading the prose; see the reviewer notes in each draft.
+    """
+    problems = []
+    cases = {c["case_id"]: c for c in results["case_audit"]["cases"]}
+    observed = [m for m in months if m["observed"]]
+
+    def median(month, vector):
+        return month["scores"][vector]["dmi_median"]
+
+    def rendered(case_id, vector, group):
+        return cases[case_id]["scores"][vector]["rendered_dmi_by_group"][group]
+
+    # --- the two transition magnitudes, and which one belongs where ---
+    peaks = {}
+    for a, b in (("C", "P"), ("A", "P"), ("A", "C")):
+        peaks[a + b] = max(
+            abs(median(m, a) - median(m, b))
+            for m in observed if has_candidate_scores(m)
+        )
+    selected = f"{peaks['AP']:.2f}"          # the selected methodology, A − P
+    repair_only = f"{peaks['CP']:.2f}"       # the repair alone, C − P
+    # Only a document that actually quotes a transition magnitude is asked to
+    # quote the right one. A document about the 19-case audit carries no
+    # historical maximum at all, and is not failed for its absence.
+    if repair_only in text and selected not in text:
+        problems.append(
+            f"{repair_only} (the C − P maximum) is quoted without "
+            f"{selected} (A − P), the selected methodology's figure"
+        )
+
+    # --- the display ties, per month, from the rendered strings themselves ---
+    for period in sorted({c["reference_period"] for c in cases.values()}):
+        specs = [cid for cid in cases if cid.startswith(period + "|")]
+        tie_vectors = sorted(
+            v for v in VECTOR_IDS
+            if all(rendered(cid, v, "Q4") == rendered(cid, v, "Q5")
+                   for cid in specs)
+        )
+        if not tie_vectors:
+            continue
+        claim = f"{month_name(period)} {period[:4]}"
+        if claim.lower() in text.lower():
+            for vector in tie_vectors:
+                if f"under {vector} only" in text or f"under C and {vector}" in text \
+                        or f"under {vector} and " in text or f"and under {vector}" in text \
+                        or f"under **C and {vector}**" in text:
+                    continue
+            # a document that names the month must not deny its tie
+            if re.search(rf"{claim}[^.]{{0,200}}?not? (?:a )?tie", text, re.I):
+                problems.append(f"{claim} ties under {tie_vectors} but the text denies it")
+            if re.search(rf"{claim}[^.]{{0,120}}under any vector", text, re.I):
+                problems.append(
+                    f"{claim} ties under {tie_vectors}; 'under any vector' is false")
+
+    # --- A - C is not consistently signed ---
+    up = sum(1 for m in observed
+             if has_candidate_scores(m) and median(m, "A") > median(m, "C"))
+    down = sum(1 for m in observed
+               if has_candidate_scores(m) and median(m, "A") < median(m, "C"))
+    if re.search(r"A\s*[-−]\s*C[^.]{0,120}consistently signed", text):
+        problems.append(
+            f"A - C is called consistently signed; it raises the Median in {up} "
+            f"months and lowers it in {down}")
+
+    # --- the retired end-to-end claim ---
+    direct = [m for m in observed if m["evidence_basis"] == "direct_replay"]
+    corroborated = results["history"]["input_category_summary"][
+        "direct_replays"]["slack_corroboration"]["corroborated"]
+    revived = [
+        m for m in re.finditer(r"\b14\b[^.]{0,60}(clean|end[- ]to[- ]end)",
+                               text, re.I)
+        # A sentence that retires the claim necessarily quotes it. Reading the
+        # surrounding text is what tells the two apart; without this the check
+        # fails the very correction it exists to require.
+        if not re.search(r"retire|withdraw|no longer|earlier phrasing|was wrong",
+                         _enclosing_sentence(text, m.start()), re.I)
+    ]
+    if revived:
+        problems.append(
+            f"the retired '14 end-to-end' claim is back; there are "
+            f"{len(direct)} direct replays and {len(corroborated)} fully "
+            "matched input replays")
+
+    # --- Food does not offset Transportation ---
+    if re.search(r"Food[^.]{0,90}(dominates|outweighs|offsets)[^.]{0,60}Transport",
+                 text, re.I):
+        sep, nov = cases["2026-09|baseline"], cases["2026-11|baseline"]
+        w = results["vectors"]["P"]["weights"]["Q3"]
+        pair = sum(
+            100 * w[c] * (nov["category_log_relatives"][c]
+                          - sep["category_log_relatives"][c])
+            for c in ("CPI_FOOD_BEVERAGES", "CPI_TRANSPORTATION"))
+        problems.append(
+            f"Food is said to outweigh Transportation; together they come to "
+            f"{pair:+.6f} under P, and the other six carry the total")
+    return problems
+
+
+def month_name(period):
+    return ["January", "February", "March", "April", "May", "June", "July",
+            "August", "September", "October", "November",
+            "December"][int(period[5:7]) - 1]
+
+
+class TestTheProseAgreesWithTheFigures:
+    """Targeted consistency checks over the drafts and the research document.
+
+    These bind the claims that the independent review found wrong. They read
+    figures and explicit assertions; prose is still reviewed by reading it,
+    and each draft carries its reviewer notes for that purpose.
+    """
+
+    @pytest.fixture(scope="class")
+    def study(self):
+        return _committed("results.json"), _committed("history_months.json")["months"]
+
+    @pytest.mark.parametrize("path", [NOTICE, PR50_DRAFT, RESEARCH_DOC])
+    def test_each_document_agrees_with_the_study(self, path, study):
+        results, months = study
+        problems = narrative_problems(path.read_text(encoding="utf-8"),
+                                      results, months)
+        assert problems == [], f"{path.name}: " + "; ".join(problems)
+
+    def test_a_false_september_tie_claim_is_detected(self, study):
+        """Seeded contradiction: deny the September tie that C produces."""
+        results, months = study
+        seeded = (NOTICE.read_text(encoding="utf-8")
+                  + "\n\nSeptember 2026 does not tie under any vector.\n")
+        problems = narrative_problems(seeded, results, months)
+        assert any("under any vector" in p for p in problems), problems
+
+    def test_the_wrong_transition_figure_is_detected(self, study):
+        """Seeded contradiction: quote the C - P maximum as the selected one."""
+        results, months = study
+        observed = [m for m in months
+                    if m["observed"] and has_candidate_scores(m)]
+        cp = max(abs(m["scores"]["C"]["dmi_median"] - m["scores"]["P"]["dmi_median"])
+                 for m in observed)
+        ap = max(abs(m["scores"]["A"]["dmi_median"] - m["scores"]["P"]["dmi_median"])
+                 for m in observed)
+        assert f"{cp:.2f}" != f"{ap:.2f}", "the two maxima must be distinguishable"
+        seeded = (
+            "The selected methodology moves the median by up to "
+            f"{cp:.2f} points.\n"
+        )
+        problems = narrative_problems(seeded, results, months)
+        assert any(f"{ap:.2f}" in p for p in problems), problems
+
+    def test_a_revived_end_to_end_claim_is_detected(self, study):
+        results, months = study
+        seeded = "Of 189 published months, 14 reproduce end to end.\n"
+        problems = narrative_problems(seeded, results, months)
+        assert any("end-to-end" in p for p in problems), problems
+
+    def test_a_revived_consistent_sign_claim_is_detected(self, study):
+        results, months = study
+        seeded = "The A − C difference is small and consistently signed.\n"
+        problems = narrative_problems(seeded, results, months)
+        assert any("consistently signed" in p for p in problems), problems
+
+    def test_a_revived_food_dominates_claim_is_detected(self, study):
+        results, months = study
+        seeded = ("Under P the Food acceleration dominates the Transportation "
+                  "deceleration and the rate ticks up.\n")
+        problems = narrative_problems(seeded, results, months)
+        assert any("other six" in p for p in problems), problems
+
+    def test_the_drafts_stay_unposted_and_under_human_review(self):
+        for path in (NOTICE, PR50_DRAFT):
+            text = path.read_text(encoding="utf-8")
+            assert "not posted" in text.lower() or "unposted" in text.lower()
+            assert "human review" in text.lower() or "for human" in text.lower()
+        # the publication decision is named in the notice, which is the only
+        # one of the two that would ever be published
+        assert "Thomas C. Williams" in NOTICE.read_text(encoding="utf-8")
+
+    def test_no_editorial_placeholder_survives_in_a_draft(self):
+        for path in (NOTICE, PR50_DRAFT):
+            text = path.read_text(encoding="utf-8")
+            for placeholder in ("Decide which", "TODO", "TBD", "XXX", "FIXME"):
+                assert placeholder not in text, f"{path.name} still says {placeholder}"

@@ -333,6 +333,17 @@ separately:
 | slack corroborated by every preserved reading | 11 |
 | slack reading agrees in one file and disagrees in another | 4 — 2025-02, 2025-05, 2025-07, 2025-11 |
 | **fully matched input replays** | **11** |
+| of those 11, price category verified against the reference | 0 |
+| of those 11, price category *substituted* | 1 — 2024-12 |
+| of those 11, no category verdict available at all | 10 |
+
+That last row is the one most easily misread. Ten of the eleven fully matched
+replays fall in 2025 and 2026, outside the two years the attributed reference
+covers, so the study has nothing to say about their price category in either
+direction. **An absent category verdict is an evidence gap, not a failed
+check**, and it is reported as `not_assessed` rather than folded into either
+column. The only direct replay with a category verdict is December 2024, and
+that verdict is negative.
 
 The four mixed months keep the published slack and keep their comparison; the
 conflict is reported rather than absorbed. Slack cannot move any difference
@@ -484,13 +495,41 @@ The reviewer's finding is confirmed on all four counts: median DMI fell under
 all three vectors, and the median inflation *rate* rose slightly under P while
 declining under C and A.
 
-**Why the rate moves in opposite directions.** Between September and November
-2026 the implied category relatives show Food and beverages accelerating from
-+2.42 % to +3.24 % while Transportation decelerated from +7.86 % to +5.48 %. P
-puts about 31 % of Q1's basket on Food and beverages and 13 % on
-Transportation; C and A put about 16 % and 15 %. Under P the Food acceleration
-dominates and the rate ticks up; under C and A the Transportation deceleration
-dominates and the rate falls.
+**Why the rate moves in opposite directions.** The median is supplied by **Q3**
+at all six endpoints — under P, C and A, in September and in November — so Q3's
+weights are the ones that explain it. An earlier version of this section
+reached for Q1's weights, which are not the median group's, and described the
+movement as Food outweighing Transportation. Neither is right.
+
+Decomposing the two-month change into its eight terms,
+`100 × w(Q3,c) × [ln rel_c(Nov) − ln rel_c(Sep)]`:
+
+| category | P | C | A |
+| --- | ---: | ---: | ---: |
+| Transportation | −0.384622 | −0.464869 | −0.461175 |
+| Food and beverages | +0.236214 | +0.125201 | +0.130553 |
+| Housing | +0.085570 | +0.103232 | +0.102412 |
+| Recreation | +0.059318 | +0.067064 | +0.066531 |
+| Medical care | +0.008714 | +0.011226 | +0.011137 |
+| Apparel | +0.007913 | +0.010194 | +0.010113 |
+| Other goods and services | +0.003268 | +0.002940 | +0.002916 |
+| Education and communication | −0.002696 | −0.003473 | −0.003446 |
+| **eight-term total, log units** | **+0.013679** | **−0.148485** | **−0.140959** |
+| rate change, percentage points | **+0.014181** | **−0.154148** | **−0.146323** |
+
+**Food alone does not offset Transportation under any vector.** Under P the two
+together come to **−0.148407**, already negative. What tips P's total positive
+is the *other six* combined, **+0.162087** — chiefly Housing and Recreation.
+Under C and A the same six contribute more (+0.191183 and +0.189664) but
+Transportation's term is larger still, and the total stays negative. The story
+is Transportation's weight: Q3 carries 17.2 % of it under P against 20.8 %
+under C, and that difference is what reverses the sign.
+
+Each endpoint is converted to a rate separately — `100 × expm1(Σ w · ln rel)` —
+and only then subtracted. The log-space total and the percentage-point change
+are therefore close but not equal: the gap is the nonlinear conversion, +5.0 ×
+10⁻⁴ pp under P and about −5.5 × 10⁻³ under C and A. Treating the log total as
+a percentage-point difference would discard exactly that.
 
 **A declining inflation rate is not a falling price level.** All six endpoint
 figures are positive: prices were rising at both ends under every vector, more
@@ -702,10 +741,12 @@ presented as a recomputed one.
 
 **Why A rather than C, on the evidence here.** A is the only one of the three
 whose Food and beverages weight covers what its price relative prices. The
-difference it makes is small and consistently signed — the largest A − C Median
-movement in sixteen years is 0.0345 points, it changes no ranking in the 19
-cases and only 6 in 189 months, and it narrows the Spread in 148 of those
-months — so adopting it is a coherence repair, not a change of answer. That is
+difference it makes is small — the largest A − C Median movement in sixteen
+years is 0.0345 points, it changes no ranking in the 19 cases and only 6 in 189
+months, and it narrows the Spread in 148 of those months — so adopting it is a
+coherence repair, not a change of answer. Its *size* is consistent; its
+direction is not, and an earlier draft of this section wrongly said it was:
+A raises the Median in 96 of the 189 observed months and lowers it in 93. That is
 also the argument against stopping at C: C's numbers are closer to A's than to
 P's, and it retains a mismatch that is simple to state and awkward to defend in
 public.
