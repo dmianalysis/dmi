@@ -26,7 +26,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -45,7 +45,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -64,7 +64,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -83,7 +83,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.021e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -102,7 +102,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 2.220e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -121,7 +121,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.997e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -140,7 +140,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -159,7 +159,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.332e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -178,7 +178,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.217e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -197,7 +197,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -216,7 +216,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -235,7 +235,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.329e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -254,7 +254,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.885e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -273,7 +273,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -292,7 +292,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -311,7 +311,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -330,7 +330,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -349,7 +349,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.438e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -368,7 +368,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -387,7 +387,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.661e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -406,7 +406,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -425,7 +425,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -444,7 +444,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.885e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -463,7 +463,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.661e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -482,7 +482,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.995e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -501,7 +501,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.243e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -520,7 +520,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.775e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -539,7 +539,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.773e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -558,7 +558,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.104e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -577,7 +577,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.661e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -596,7 +596,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.885e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -615,7 +615,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.548e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -634,7 +634,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.044e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -653,7 +653,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 2.665e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -672,7 +672,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.327e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -691,7 +691,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.104e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -710,7 +710,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.377e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -729,7 +729,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.219e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -748,7 +748,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.438e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -767,7 +767,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.326e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -786,7 +786,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -805,7 +805,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.550e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -824,7 +824,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -843,7 +843,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.992e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -862,7 +862,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.377e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -881,7 +881,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.775e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -900,7 +900,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.331e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -919,7 +919,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.995e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -938,7 +938,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.883e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -957,7 +957,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.086e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -976,7 +976,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.884e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -995,7 +995,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1014,7 +1014,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.107e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1033,7 +1033,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.542e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1052,7 +1052,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.654e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1071,7 +1071,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.532e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1090,7 +1090,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.828e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1109,7 +1109,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.829e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1128,7 +1128,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1147,7 +1147,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.044e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1166,7 +1166,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.155e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1185,7 +1185,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.549e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1204,7 +1204,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.188e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1223,7 +1223,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.772e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1242,7 +1242,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.144e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1261,7 +1261,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.088e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1280,7 +1280,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.330e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1299,7 +1299,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.177e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1318,7 +1318,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.109e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1337,7 +1337,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1356,7 +1356,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.772e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1375,7 +1375,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.326e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1394,7 +1394,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1413,7 +1413,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.199e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1432,7 +1432,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1451,7 +1451,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1470,7 +1470,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1489,7 +1489,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.883e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1508,7 +1508,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.327e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1527,7 +1527,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1546,7 +1546,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.997e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1565,7 +1565,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.885e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1584,7 +1584,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1603,7 +1603,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1622,7 +1622,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.109e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1641,7 +1641,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.441e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1660,7 +1660,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.553e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1679,7 +1679,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.441e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1698,7 +1698,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1717,7 +1717,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.199e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1736,7 +1736,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.021e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1755,7 +1755,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1774,7 +1774,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.217e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1793,7 +1793,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.329e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1812,7 +1812,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.885e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1831,7 +1831,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1850,7 +1850,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.331e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1869,7 +1869,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.107e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1888,7 +1888,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1907,7 +1907,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1926,7 +1926,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1945,7 +1945,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.326e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1964,7 +1964,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.660e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -1983,7 +1983,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 3.775e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2002,7 +2002,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.772e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2021,7 +2021,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.883e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2040,7 +2040,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2059,7 +2059,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2078,7 +2078,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.326e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2097,7 +2097,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.773e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2116,7 +2116,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.155e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2135,7 +2135,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.883e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2154,7 +2154,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.795e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2173,7 +2173,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2192,7 +2192,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2211,7 +2211,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2230,7 +2230,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.992e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2249,7 +2249,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2268,7 +2268,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2287,7 +2287,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.548e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2306,7 +2306,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.104e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2325,7 +2325,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.438e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2344,7 +2344,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.773e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2363,7 +2363,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2382,7 +2382,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.155e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2401,7 +2401,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 6.217e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2420,7 +2420,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2439,7 +2439,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2458,7 +2458,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2477,7 +2477,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2496,7 +2496,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2515,7 +2515,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2534,7 +2534,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.243e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2553,7 +2553,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2572,7 +2572,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.599e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2591,7 +2591,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2610,7 +2610,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2629,7 +2629,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.421e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2648,7 +2648,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2667,7 +2667,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2686,7 +2686,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.243e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2705,7 +2705,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 5.329e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2724,7 +2724,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2743,7 +2743,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.243e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2762,7 +2762,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2781,7 +2781,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2800,7 +2800,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.155e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2819,7 +2819,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2838,7 +2838,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2857,7 +2857,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.550e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2876,7 +2876,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2895,7 +2895,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.377e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2914,7 +2914,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2933,7 +2933,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.438e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2952,7 +2952,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2971,7 +2971,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.332e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -2990,7 +2990,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 2.220e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3009,7 +3009,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3028,7 +3028,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3047,7 +3047,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.021e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3066,7 +3066,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.021e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3085,7 +3085,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3104,7 +3104,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3123,7 +3123,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.199e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3142,7 +3142,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3161,7 +3161,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.332e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3182,7 +3182,7 @@
    "separate_vintage_reconstruction": true,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3201,7 +3201,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3220,7 +3220,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.550e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3239,7 +3239,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3258,7 +3258,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.021e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3277,7 +3277,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3296,7 +3296,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3315,7 +3315,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3334,7 +3334,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3353,7 +3353,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": false,
@@ -3372,7 +3372,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.066e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "approved_in": "dmianalysis/dmi#49",
@@ -3401,7 +3401,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.326e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3420,7 +3420,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3439,7 +3439,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.105e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3458,7 +3458,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 7.994e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3477,7 +3477,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.882e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3496,7 +3496,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 8.438e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3515,7 +3515,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.155e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3534,7 +3534,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.199e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3553,7 +3553,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 9.770e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3572,7 +3572,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.110e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "also_in_case_audit": true,
@@ -3591,7 +3591,7 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 4.885e-15 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   },
   {
    "approved_in": "dmianalysis/dmi#40",
@@ -3620,13 +3620,13 @@
    "separate_vintage_reconstruction": false,
    "specification": "baseline",
    "weights_vintage_declared": 2023,
-   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI to 1.332e-14 points"
+   "weights_vintage_verified": "verified: recomputing with the 2023 published vector P reproduces the published inflation and DMI within the point tolerance"
   }
  ],
  "notice": "RESEARCH ONLY. Nothing in this document is published, approved, activated or deployed. P remains the sole operationally recognized weight identity; C is unapproved; A is the selected successor methodology and is inactive pending separate authorization; the publication hold is in force. These numbers do not restate any published DMI observation.",
  "observed_month_count": 189,
  "research_only": true,
- "schema_version": "1.0.0",
+ "schema_version": "1.1.0",
  "slack_plus_case_months": [
   "2026-03",
   "2026-04",

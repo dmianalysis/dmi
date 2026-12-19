@@ -7,6 +7,7 @@
  },
  "determinism": "results.json contains no timestamp, hostname, interpreter version or absolute path. Machine-specific and time-varying metadata live in run_metadata.json, so two runs on one snapshot produce byte-identical results.json.",
  "evidence_basis": {
+  "artifact_unavailable": "the published series carries this month but no release document for it is in the snapshot. Absent evidence, not contradictory evidence: the five published P observations are preserved exactly as published under published_P_dmi_by_group, the category relatives cannot be recovered, so C, A and every difference are null rather than estimated, the calendar slot is retained and the month is excluded from every aggregate. Two artifacts that both reconcile with the series is a different matter and remains an error.",
   "calendar_gap": "a reviewed unavailable period. Calendar slot only: no observation, no comparison, no synthetic value.",
   "contribution_inversion": "the published scaled contributions invert into eight category relatives whose five per-quintile estimates agree, and those relatives reproduce the published inflation through P. A weight sensitivity on implied price relatives; NOT a claim to have recovered the raw CPI vintage.",
   "direct_replay": "one coherent preserved CPI file covers the reference month and its 12-month base, and those levels reproduce the published inflation through P. Carries documented input provenance.",
@@ -20,6 +21,20 @@
   "group_id": "income quintile, one of ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], Q1 lowest",
   "reference_period": "YYYY-MM, the month the DMI describes",
   "spec_id": "'baseline' (U-3 slack) or 'slack_plus' (U-6 slack)"
+ },
+ "input_category": {
+  "ambiguous": "more than one reference series fits the as-used relative, the intended one among them",
+  "not_assessed": "the attributed reference rows do not cover both endpoints of this month's window, so the question cannot be decided from them. Not a pass",
+  "substituted_series": "the as-used log relative matches a different published series from the one the registry maps to this category. The named series is what was used",
+  "unrecognised": "the as-used relative matches neither reference series; it may be another vintage of one of them",
+  "verified": "the as-used log relative matches the registry's series and no other reference series",
+  "what_it_asks": "whether the series the published computation used is the one registry/series_catalog_v0_1.json maps the category to. This is a second judgment, separate from whether the computation reproduces, and a reproduction under a substituted series certifies nothing about the intended input."
+ },
+ "input_category_comparison": {
+  "duplicate_artifacts": "a second artifact for a month, with its per-quintile difference from the published series. The difference is not uniform across quintiles: the range and the maximum are both reported, and the maximum is not a figure that applies to every quintile",
+  "preserved_files": "each preserved CPI file, and which published series its CPI_OTHER cells match to the printed digit",
+  "sign_convention": "the registry's series minus the substituted one, so a positive number is what the published figure would move by if the intended category were used",
+  "what_it_is": "research only: the effect of the CPI_OTHER category substitution, under fixed P. An input defect, reported on its own and never added into C - P, A - C, A - P or any aggregate built from them"
  },
  "legacy_fields": {
   "absent spec_id": "before methodology v0.1.12 a release document carried no spec_id and the only published specification was the baseline U-3 series. Those files are read as baseline by convention, and the inference is recorded in specification_source.",
@@ -46,13 +61,25 @@
   "observed_months_without_candidate_scores": "every observed month dropped from the pairing, with its evidence_basis and reason, so the denominator is visible",
   "rule": "adjacent observed calendar months only, pairing months that carry candidate scores"
  },
+ "pr50_adjudication": {
+  "applicable": "false when the population differs or the run is diagnostic. The findings, cause and proposed correction are then withheld rather than recomputed, and the rest of the study still stands on this run's own population",
+  "population_check": "whether this run's cases are, by identity and artifact bytes, the ones the dated finding was established on. Identity, not count: a substitution that preserves the count disqualifies the finding as surely as a removal"
+ },
  "purpose": "Definitions for every key in results.json. Nothing described here is published, authorized or deployed.",
  "research_only": true,
- "schema_version": "1.0.0",
+ "schema_version": "1.1.0",
+ "slack_corroboration": {
+  "contradicted": "readings exist and none agrees. The direct replay is refused with status refused_contradicted_slack even though the prices reproduce: a document whose recorded slack contradicts every preserved reading cannot be certified as reproduced from matched inputs. The case falls to the contribution path, the published slack and P are kept, and the weight comparison is unaffected because national slack cancels out of every difference between vectors",
+  "corroborated": "every preserved reading of this month's slack measure agrees with the published slack",
+  "matched_input_replay": "true only when the prices reproduce and the slack is corroborated. Fifteen direct replays are not fifteen matched inputs",
+  "mixed": "one preserved reading agrees and another disagrees. The published slack is kept and the conflict is reported; the replay is a price-input replay, not a fully matched one",
+  "uncorroborated": "no preserved reading covers this month. An explicit status, never a substitution of another measure and never an invented reading"
+ },
  "snapshot": {
   "cpi_cross_file_disagreements": "every month and category where two preserved CPI files carry different levels. Reported, never reconciled",
   "mixed_snapshot_allowed": "true only when --allow-mixed-snapshot was passed and the snapshot really is mixed, which is the case where the conflict itself is the subject",
   "mixed_snapshot_months": "months the study would have replayed directly but could not, because two files covering their endpoints disagree. Any such month makes the snapshot root more than one input vintage, and the command refuses it rather than falling back to the contribution path without saying so",
+  "mode": "verified or diagnostic. Verified means the hashed inventory matches, to the byte, the one this study was verified on and no diagnostic override was declared. Anything else is a diagnostic run: it computes and reports everything it can from the inputs actually present, and emits no dated correction text and no external evidence claim, because those belong to the verified study and an altered root does not inherit its adjudication",
   "required_inputs": "every file the study read, with its sha256, so the inventory is verifiable from the output alone"
  },
  "ties_and_display": {

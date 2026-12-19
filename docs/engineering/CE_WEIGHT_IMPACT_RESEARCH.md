@@ -239,12 +239,23 @@ published quintile scores: **6.8 × 10⁻¹⁴ points**.
 
 | basis | months | share |
 | --- | ---: | --- |
-| direct replay | 15 | 2024-12 and 2025-01 … 2026-03, from `cpi_levels_2023_2024.json` and `cpi_levels_2025_2026.json` |
+| direct replay | 15 | 2024-12 and 2025-01 … 2026-03, from `cpi_levels_2023_2024.json`, `cpi_levels_2024_2025.json` and `cpi_levels_2025_2026.json` |
 | contribution inversion | 174 | 2011-01 … 2024-11 and the rest |
 | separate vintage | 0 as a primary basis | but see below |
 | insufficient | 0 | — |
+| artifact unavailable | 0 | — |
 | calendar gap | 2 | 2025-10, 2026-10 |
 | **total** | **191** | |
+
+`artifact_unavailable` is zero here too, and is likewise not decorative: it is
+what a published month with no release document in the snapshot classifies as.
+Removing the January 2011 artifact used to raise an uncaught `StudyError`.
+It now preserves the five published P values exactly as published, leaves C, A
+and every difference null rather than estimated, keeps the calendar slot and
+drops out of every aggregate so the denominators adjust by themselves. Two
+artifacts that *both* reconcile with the published series is a different
+matter — contradictory evidence rather than absent evidence — and remains an
+error, because choosing between them is not this study's to decide.
 
 `insufficient` is zero on this snapshot, but the classification is not
 decorative. The inversion requires the five per-quintile estimates of each
@@ -258,31 +269,129 @@ test, not assumed.
 
 Two things are recorded beside the primary classification rather than inside it.
 
-**A disagreeing pair of preserved CPI files.** `cpi_levels_2023_2024.json` and
-the two later staging files both carry 2024-01 through 2024-12, and for
-`CPI_OTHER` they carry different series levels — 315.605 against 564.600 for
-2024-12, for example. Concatenating them would make the answer depend on
-iteration order, so a direct replay must draw both endpoints from a *single*
-file, and a request that would need two disagreeing files is refused as a mixed
-snapshot. The refusal is not a quiet downgrade: if any month the study would
-otherwise replay directly has two covering files that contradict each other,
-the snapshot root is not one input vintage and **the command stops** rather
-than falling back to the contribution path without saying so. This tree passes
-that gate — the 24 real disagreements all fall on months that rest on the
-contribution path anyway — while still reporting every one of them. For 2024-01 to 2024-11 the only covering file does not reproduce the
-published inflation (gaps of 0.03 to 0.13 points), so those months rest on the
-contribution path, and the other vintage is reported as a labelled P*/C*/A*
-reconstruction with `P* − P` kept as an input/reproduction residual. It is
-never attributed to the weight correction and never pooled into the same-input
-impact estimates.
+**A substituted CPI series, not two vintages in conflict.** The first version
+of this study read the disagreement between the preserved CPI files as two
+input vintages contradicting each other. That was wrong, and the independent
+review of `204f7f5` established what it is.
+
+The repository's own
+[`registry/series_catalog_v0_1.json`](../../registry/series_catalog_v0_1.json)
+maps `CPI_OTHER` to **`CUUR0000SAG`, "Other goods and services"**, and
+`CPI_ALL_ITEMS` to **`CUUR0000SA0`, "All items"**. Checked against the
+published BLS levels for both series:
+
+| preserved file | periods | what its `CPI_OTHER` cells are |
+| --- | --- | --- |
+| `cpi_levels_2023_2024.json` | 2023-01 … 2024-12 | **All items**, 24 of 24 cells exact; 0 of 24 match Other goods and services |
+| `cpi_levels_2024_2025.json` | 2024-01 … 2025-09 | Other goods and services, 12 of 12 overlapping cells exact; 0 of 12 match All items |
+| `cpi_levels_2025_2026.json` | 2024-01 … 2026-03 | Other goods and services, 12 of 12 overlapping cells exact; 0 of 12 match All items |
+
+The two later files agree with each other on all 21 periods they share, with
+no differing cell. A revision to one series does not reproduce a *different*
+series to the last printed digit two dozen times. This is a category
+substitution in one file, and the earlier description of it as a vintage
+conflict is withdrawn.
+
+What the files contain is established. Which process or person produced them
+is not, and is not inferred here.
+
+The attributed source rows are committed under
+[`research/inputs/`](../../research/inputs/) with a checksum, so the question
+is settled from bytes in the repository and no test or normal run makes a
+network request. Nine of the 48 cells were re-read verbatim from the cited BLS
+releases during the revision; the other 39 rest on the independent reviewer's
+transcription, and every row says which it is.
+
+**Two judgments, kept apart.** The distinction this forces is the central
+correction to the first version of this study:
+
+| judgment | what it asks | answer here |
+| --- | --- | --- |
+| computation reproducible | does recomputing from the inputs the document was built on reproduce its published numbers? | 189 of 189 observed months |
+| input category verified | are those inputs the series the registry maps the category to? | 11 verified, 1 substituted, 177 not assessable from the committed reference rows |
+
+A document can pass the first and fail the second, and a reproduction under a
+substituted series is evidence of *what happened*. It does not certify the
+intended input. The first version reported 15 direct replays as 15 months with
+matched inputs; that is three claims run together, and they are now counted
+separately:
+
+| of the 15 direct replays | count |
+| --- | ---: |
+| price inputs reproduce the published figures | 15 |
+| slack corroborated by every preserved reading | 11 |
+| slack reading agrees in one file and disagrees in another | 4 — 2025-02, 2025-05, 2025-07, 2025-11 |
+| **fully matched input replays** | **11** |
+
+The four mixed months keep the published slack and keep their comparison; the
+conflict is reported rather than absorbed. Slack cannot move any difference
+this study reports, because national slack shifts all five quintiles equally
+and cancels out of every comparison between vectors. What it can tell us is
+whether a document was built from the inputs the snapshot preserves, and for
+those four months the answer is: not from all of them.
+
+**The December 2024 exception.** Exactly one published month rests on the
+substituted series itself. The root artifact `dmi_release_2024-12.json`
+reproduces under All items to 1.2 × 10⁻¹⁴ points and reconciles with the
+published series, so the published December figure carries the substitution.
+Its direct replay drew both endpoints from the one file that carries the
+substitution, which is why it reproduced at all; the claim that every
+disagreement falls on a contribution-only month was false in both directions,
+because December is a direct-replay month and shows no disagreement precisely
+because its artifact shares the defect.
+
+For January to November 2024 the historical backfill files reproduce under
+**Other goods and services**, to a worst residual of 1.1 × 10⁻¹⁴ points across
+all 55 scores. Under All items they do not reproduce at all, missing by 0.0246
+to 0.1255 points. Those eleven months are the `verified` row of the table
+above.
+
+The effect of the substitution, under fixed P and reported entirely apart from
+every weight comparison, signed as the registry's series minus the substituted
+one:
+
+| 2024-12, fixed P | Q1 | Q2 | Q3 | Q4 | Q5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| points | +0.015585 | **+0.018033** | +0.017366 | +0.017564 | +0.016721 |
+
+Median **+0.017366** (Q3, the group that supplies the median), largest
+absolute change **+0.018033** at **Q2**. This is an input effect and it is kept
+out of `C − P`, `A − C`, `A − P` and every aggregate built from them. It is
+also distinct from the P*/C*/A* vintage residual, which measures something
+else: a preserved file that covers a month and does not reproduce it.
+
+No published observation is changed by any of this.
 
 **A duplicate 2024-11 artifact.** `data/outputs/dmi_release_2024-11.json`
-disagrees with the published series and with the backfill file by
-**0.032504 points** on every quintile. The backfill file under
-`published/historical/` is the one that reconciles; the duplicate is recorded as
-a separate-vintage artifact, neither preferred nor discarded. Neither is a
-manifest release — a backfill file is not proof that a monthly release was
-published.
+disagrees with the published series and with the backfill file. The first
+version of this study reported **0.032504 points** as if it applied to every
+quintile. It does not — that is the maximum:
+
+| 2024-11 duplicate, minus the published series | Q1 | Q2 | Q3 | Q4 | Q5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| points | −0.028097 | **−0.032504** | −0.031294 | −0.031647 | −0.030128 |
+
+The range is 0.028097 to 0.032504 and the maximum is at **Q2**. The duplicate
+reproduces under All items; the backfill file under `published/historical/`
+reproduces under Other goods and services and is the one that reconciles. The
+duplicate is recorded as a separate-vintage artifact, neither preferred nor
+discarded. Neither is a manifest release — a backfill file is not proof that a
+monthly release was published.
+
+**Which replay used which file.** Only one direct replay draws both endpoints
+from the substituted file:
+
+| replay | base | source | window |
+| --- | --- | --- | --- |
+| 2024-12 | 2023-12 | `cpi_levels_2023_2024.json` | **substituted at both endpoints** |
+| 2025-01 … 2025-09 | 2024-01 … 2024-09 | `cpi_levels_2024_2025.json` | clean |
+| 2025-11 … 2026-03 | 2024-11 … 2025-03 | `cpi_levels_2025_2026.json` | clean |
+
+The eleven inverted months 2024-01 to 2024-11 disagree with the one staging
+file that covers them, in `CPI_OTHER` and no other category. No additional
+affected period was found. The provenance of the substitution itself — how the
+wrong series came to be written into that file — is unresolved and is recorded
+as unresolved; repairing production inputs is outside this pull request.
 
 ### Slack Plus coverage, reported separately
 
@@ -402,6 +511,141 @@ change to 3.6 × 10⁻¹⁵ points. In November the same weight deltas meet a
 different price pattern and give **+0.060711** points — the weight change is
 fixed, its effect is not.
 
+### The historical extrema, decomposed
+
+The first version of this study ran the eight-term decomposition over the 19
+manifest cases only, which left the largest movements in the study — all of
+them historical, several times anything in the manifest window — without one.
+It now runs over every comparable observed month, selecting every case that
+holds a distinct extremum of Median, Stress, Spread or Tilt under any of the
+three contrasts, ties included, plus September and November 2026.
+
+| contrast | metric | largest \|Δ\|, points | month | median/max group |
+| --- | --- | ---: | --- | --- |
+| C − P | Median | 0.746497 | 2020-05 | Q3 → Q3 |
+| C − P | Stress | 0.646783 | 2022-12 | Q1 → Q1 |
+| C − P | Spread | 0.219112 | 2022-03 | — |
+| C − P | Tilt | 0.103543 | 2022-07 | — |
+| A − C | Median | 0.034484 | 2020-05 | Q3 → Q3 |
+| A − C | Stress | 0.044801 | 2021-06 | Q1 → Q1 |
+| A − C | Spread | 0.029981 | 2020-05 | — |
+| A − C | Tilt | 0.029981 | 2020-05 | — |
+| A − P | Median | 0.712013 | 2020-05 | Q3 → Q3 |
+| A − P | Stress | 0.624852 | 2022-12 | Q1 → Q1 |
+| A − P | Spread | 0.208145 | 2022-03 | — |
+| A − P | Tilt | 0.111799 | 2022-08 | — |
+
+No extremum is tied on this snapshot; ties would be listed in full rather than
+resolved to the first case found. For every selected case and every quintile
+the eight log terms sum to the log-space total with a residual under
+10⁻¹² and reconcile to the observed points change under 10⁻¹⁰, so the
+decomposition is exact and the nonlinear step is accounted for separately.
+
+The **A − P maximum is its own figure**, not the C − P one. Median peaks at
+0.712013 under A − P against 0.746497 under C − P, and Tilt peaks in a
+different month entirely — August 2022 under A − P, July 2022 under C − P.
+Transition risk is a question about A against P, so it is the A − P column
+that bears on it.
+
+### A changed group is not a changed group's value
+
+Median and Stress are order statistics over the five quintiles, so each is some
+group's value, and *which* group can differ between two weight vectors.
+Explaining a movement by decomposing a fixed quintile is only right when the
+same quintile supplies the value under both. Where it does not, part of the
+reported change is a change in which number is being read.
+
+September 2026 is such a case. Under C − P the Stress maximum **switches from
+Q5 to Q4**: of the +0.183035 points, +0.235908 is Q4's own movement and the
+remainder is the switch. Under A − P it switches the same way, +0.166584 total
+against +0.219457 within Q4. The Median group does not switch in any selected
+case, so median movements there are entirely Q3's own — but that is a finding,
+not an assumption, and the decomposition is keyed to the group that actually
+supplies the value.
+
+### Signed monthly direction reversals
+
+A reversal is an adjacent observed calendar pair where the month-over-month
+change in the Median moves one way under the first vector and the other way
+under the second. Gap months and observed months the evidence could not score
+are excluded, so September to November 2026 stays a two-month change and is
+never counted here.
+
+| contrast | reversals | of adjacent pairs | exact-zero pairs |
+| --- | ---: | ---: | ---: |
+| C − P | **10** | 186 | 0 |
+| A − C | **0** | 186 | 0 |
+| A − P | **10** | 186 | 0 |
+
+The ten C − P pairs are 2012-08→09, 2013-06→07, 2013-10→11, 2014-03→04,
+2014-06→07, 2019-03→04, 2020-02→03, 2023-06→07, 2025-01→02 and 2026-07→08.
+A − P reverses on the same ten pairs. **None touches the December 2024 input
+exception**; the two adjacent pairs that do — 2024-11→2024-12 and
+2024-12→2025-01 — are flagged in the output whether or not they reverse. No
+pair has an exactly zero change under either vector, so none had to be
+excluded on that ground.
+
+That A − C never reverses while A − P reverses ten times is the expected shape:
+A and C differ only in the coverage revision, which is small beside the
+correction itself.
+
+A pair whose two months rest on different evidence sources is flagged as such.
+A different evidence source is **not** a different methodology: all three
+artifact generations compute the same formula on the same 2023 vintage, and the
+basis records how the inputs were recovered, not how the number was produced.
+
+### The eight controls
+
+Each of the following was a case where the study accepted something it should
+have refused. The table is before and after, at the actual command line, on a
+copy of the input inventory; nothing in the checkout is touched.
+
+| control | before `204f7f5` | after |
+| --- | --- | --- |
+| one series row's `weights_vintage` set to 2024 | exit 0, month still reported `verified` | exit 1, names the row and the year, no output written |
+| Slack Plus release declaring `weights_year` 2024 | exit 0, reported as 2024 and `supported` | exit 1, the year is never coerced; the gate applies to every specification |
+| duplicate contribution row | exit 0, inversion reported it, direct replay carried the case | exit 1 at read time, before any evidence path is chosen, in both artifact formats |
+| staged U-6 of 18.0 against published 8.0 | exit 0, `agrees_with_published: false` yet `supported` | direct replay refused as `contradicted`; the case falls to the contribution path, published slack and P kept |
+| U-6 file removed | exit 0, `slack_inputs: []` yet `supported` | explicit `uncorroborated`, `matched_input_replay: false`, Slack Plus observation kept, no substitution of U-3 |
+| U-3 files removed | not tested | same logic, no invented reading |
+| September 2026 removed from the manifest | exit 0, 17 cases, still printed a result "across 19 reviewed cases" | 17 cases, dated correction and its external evidence claims withheld |
+| same-count manifest substitution | refused | refused; the population check is identity, not arithmetic |
+| January 2011 artifact removed | **exit 1, uncaught `StudyError`** | exit 0, P preserved, C/A null, slot kept, denominators adjusted |
+| 2026-01 release labelled `slack_plus` | exit 0, label ignored, inferred `baseline` | exit 1, the explicit specification is read and the contradiction with the filename refused |
+
+Three positive controls run beside them: an unmutated inventory, which is the
+verified study and produces the dated adjudication; a shuffled inventory, where
+every reported number is byte-identical and only the shuffled file's own
+digest differs; and a well-formed later release, which is studied as a
+twentieth case rather than refused, with the dated adjudication withheld
+because the population is no longer the reviewed one.
+
+The driver's own exit code proves nothing: each control carries its own verdict
+and the harness counts them. At the reviewed head 1 of 14 passes; here 14 of 14.
+
+### Verified study, or diagnostic run
+
+A dated correction and the external evidence claims that go with it belong to
+the verified study and to no other run. Two gates now decide that.
+
+The **population check** compares this run's cases, by case id and artifact
+sha256, against the nineteen the finding was established on. Identity, not
+count: a substitution that preserves the count disqualifies the finding as
+surely as a removal.
+
+The **snapshot mode** compares the hashed inventory, after the study has read
+and hashed all 214 files, against the one digest the verified study ran on. A
+changed, added or removed byte makes the run *diagnostic*, and so does a
+declared override such as `--allow-mixed-snapshot`. A diagnostic run computes
+and reports everything it can from the inputs actually present, says loudly
+that it is one, and emits no dated correction text. An altered root does not
+inherit the original adjudication, and no recomputation on it restores the
+inheritance.
+
+The default mixed-source refusal is unchanged: a snapshot where two preserved
+files disagree about a month the study would otherwise replay directly still
+stops the command.
+
 ## Transition assessment
 
 **Earliest defensible A coverage: January 2011**, with one qualification that
@@ -413,22 +657,36 @@ them P is reproduced exactly first. But 174 of those months rest on
 artifacts, not raw CPI vintages re-fetched and re-run. That is strong enough to
 measure a weight change — the relatives are exactly determined and
 over-identified five ways — and it is **not** strong enough to call a published
-figure restated. The 15 months from December 2024 to March 2026 additionally
-replay from matched preserved inputs; for 2024-01 to 2024-11 the preserved
-inputs disagree with the published series and are kept as a labelled residual.
+figure restated.
+
+The reassessment forced by the category finding **lowers** the evidential
+grade of the fifteen replay months, and raises it for eleven others:
+
+- Of the 15 direct replays, **11** match both prices and slack against
+  preserved inputs. Four (2025-02, 2025-05, 2025-07, 2025-11) have a preserved
+  labour reading in one file that disagrees with the published slack.
+- Of those 15, **one — December 2024 — was computed from the substituted CPI
+  series**. Its arithmetic reproduces exactly and its input is not the category
+  the registry intends, so it is a reproduction, not a verified input.
+  Fourteen clean replays, not fifteen.
+- For **January to November 2024** the position improves: those eleven months
+  reproduce under the registry's own series to 1.1 × 10⁻¹⁴ points, so their
+  implied relatives are now corroborated by an attributed external source,
+  which no other inverted month has. They remain inversions, but better
+  evidenced ones.
 
 Interruptions to flag: the two reviewed calendar gaps (October 2025, October
-2026), which stay empty under any methodology; and the 2024-01 to 2024-11
-vintage mismatch, which does not block the weight analysis but does mean a
-full-chain reproduction from raw inputs is not currently available for those
-eleven months.
+2026), which stay empty under any methodology; the December 2024 input
+exception, which is the one published month resting on the substituted series;
+and the unresolved provenance of the substitution itself, which this pull
+request records rather than repairs.
 
 **Full restatement of the series is not supportable on this evidence.** Not
 because A is wrong — on the contrary, A is close to C throughout and both are
 defensible corrections of a real double-count — but because restating sixteen
 years of published figures would require re-running the chain from raw CPI
-vintages for every month, and this study has those for fifteen months out of
-189. A restatement built on implied relatives would be a derived series
+vintages for every month, and this study has those for fourteen months out of
+189 — fifteen replays less the December 2024 exception. A restatement built on implied relatives would be a derived series
 presented as a recomputed one.
 
 **Why A rather than C, on the evidence here.** A is the only one of the three
@@ -458,16 +716,38 @@ disclosed methodological break is the supportable option:
 5. Before any restatement is considered, recover and pin the raw CPI vintage for
    each month to be restated. That, not more analysis of the existing
    artifacts, is the missing input.
+6. Treat the `CPI_OTHER` mapping in `cpi_levels_2023_2024.json` as a separate
+   question from the weight vectors. It is an input defect in one preserved
+   file, its measured effect on December 2024 is about +0.017 points on the
+   median, and whether to correct the file, the published December figure,
+   both or neither is a production decision that does not follow from anything
+   here. No such repair is attempted in this pull request.
 
 Draft public correction language, for review only, is in `results.json` under
-`pr50_adjudication.proposed_correction`. Nothing has been edited, posted or
-published.
+`pr50_adjudication.proposed_correction`, and two longer drafts — a correction
+to the PR #50 Results section and a public-facing DMI notice — are in
+[`research/drafts/`](../../research/drafts/). **Neither is to be posted.**
+Nothing has been edited, posted or published, P remains the sole operationally
+recognized identity, C and A remain inactive and unapproved, and the
+publication hold is in force.
 
 ## Limitations
 
 - 174 of 189 months rest on implied relatives, not recovered raw vintages.
-- 2024-01 to 2024-11 have a preserved input vintage that does not reproduce the
-  published series; the residual is reported, not explained.
+- 2024-01 to 2024-11 disagree with the one preserved file that covers them, in
+  `CPI_OTHER` and no other category, because that file carries All items where
+  the registry maps the category to Other goods and services. The eleven
+  months reproduce under the registry's series; the file is not corrected here.
+- December 2024's published observation rests on the substituted series. The
+  effect is quantified under fixed P and reported apart from every weight
+  comparison; the observation itself is unchanged.
+- 39 of the 48 attributed reference cells rest on the independent reviewer's
+  transcription rather than a verbatim re-read, and every row says which it is.
+  The packet is external review evidence. It does not reconstruct how the
+  project originally retrieved its inputs and it does not recover a missing
+  original raw file.
+- How the substituted series came to be written into that file is unresolved.
+  It is recorded as unresolved and not attributed to any process or person.
 - Slack Plus exists for eight months only. No U-6 history was reconstructed.
 - The October 2025 and October 2026 gaps are unestimable under every vector.
 - The cause analysis of PR #50's description rests on that pull request's own
