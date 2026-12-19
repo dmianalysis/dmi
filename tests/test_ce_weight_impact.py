@@ -2323,3 +2323,265 @@ class TestHistoryWideCategoryAttribution:
                     assert scores[vector]["dmi_by_group"][group] == pytest.approx(
                         scores[vector]["dmi_median"], abs=0
                     ), (case_id, vector)
+
+
+class TestTheRealCommandOnAStagedRepositoryCopy:
+    """The CLI's own behaviour on the four archive states and the six refusals.
+
+    These exercise ``main`` against a disposable copy of the repository's own
+    required inputs, because the states under test are statements about real
+    artifacts and their agreement with the real published series. Each case
+    proves three things together: the mutation changed a file, the run reached
+    the check it is aimed at, and the command's answer — exit code, diagnostic
+    and whether anything was written — is the required one.
+    """
+
+    ARCHIVE = "data/outputs/published/historical/dmi_release_2011-01.json"
+    NOV_ROOT = "data/outputs/dmi_release_2024-11.json"
+    NOV_HIST = "data/outputs/published/historical/dmi_release_2024-11.json"
+
+    @staticmethod
+    def _stage(tmp_path):
+        """Copy the study's own required inputs into a disposable tree."""
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        root = tmp_path / "staged"
+        for rel in results["snapshot"]["required_inputs"]:
+            dst = root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO_ROOT / rel, dst)
+        return root, results
+
+    @staticmethod
+    def _edit(root, rel, change):
+        path = root / rel
+        before = path.read_bytes()
+        doc = json.loads(path.read_text())
+        change(doc)
+        path.write_text(json.dumps(doc))
+        assert path.read_bytes() != before, f"mutation did not change {rel}"
+
+    @staticmethod
+    def _run(root, out_dir, capsys):
+        from research.ce_weight_impact.__main__ import main
+        code = main(["--snapshot-root", str(root), "--out-dir", str(out_dir)])
+        captured = capsys.readouterr()
+        written = sorted(p.name for p in out_dir.glob("*")) if out_dir.is_dir() else []
+        return code, captured.err, written
+
+    # ------------------------------------------------- the four archive states
+
+    def test_an_absent_archive_stays_a_diagnostic_and_preserves_P(
+            self, tmp_path, capsys):
+        """State one: no candidate at all. Absence is reported, not refused."""
+        root, _ = self._stage(tmp_path)
+        (root / self.ARCHIVE).unlink()
+        code, err, written = self._run(root, tmp_path / "out", capsys)
+        assert code == 0 and err == "" and len(written) == 4
+
+        months = json.loads(
+            (tmp_path / "out/history_months.json").read_text())["months"]
+        slot, = [m for m in months if m["reference_period"] == "2011-01"]
+        assert slot["evidence_basis"] == "artifact_unavailable"
+        assert slot["observed"] is True and slot["artifact"] is None
+
+        series = json.loads(
+            (root / "data/outputs/published/dmi_timeseries.json").read_text())
+        published = {o["group_id"]: o["dmi"] for o in series["observations"]
+                     if o["period"] == "2011-01"}
+        assert len(published) == 5
+        assert slot["published_P_dmi_by_group"] == published
+        assert slot["scores"] is None and slot["comparisons"] is None
+
+        results = json.loads((tmp_path / "out/results.json").read_text())
+        assert len(months) == 191
+        assert sum(m["observed"] for m in months) == 189
+        assert results["history"]["impact"]["comparable_month_count"] == 188
+        assert results["pr50_adjudication"]["applicable"] is False
+        assert results["pr50_adjudication"]["proposed_correction"] is None
+
+    def test_a_present_archive_that_contradicts_the_series_is_refused(
+            self, tmp_path, capsys):
+        """State two: a candidate exists and none reconciles.
+
+        The reviewed head reported this as ``artifact_unavailable`` and wrote
+        four files, which said a record that is right there is missing. It is
+        a contradiction, and the refusal has to name what disagrees.
+        """
+        root, _ = self._stage(tmp_path)
+        original = json.loads((root / self.ARCHIVE).read_text())
+        was, = [r["dmi"] for r in original["dmi_by_group"] if r["group_id"] == "Q1"]
+
+        def change(doc):
+            row, = [r for r in doc["dmi_by_group"] if r["group_id"] == "Q1"]
+            row["dmi"] = 99
+        self._edit(root, self.ARCHIVE, change)
+
+        code, err, written = self._run(root, tmp_path / "out", capsys)
+        assert code == 2 and written == []
+        assert "Traceback (" not in err and "usage:" not in err.lower()
+        assert "StudyError" in err
+        # the period, the file, its digest, the field and both values
+        assert "2011-01" in err and self.ARCHIVE in err
+        assert "Q1.dmi" in err
+        assert repr(was) in err and "99.0" in err
+        assert "contradictory rather than absent" in err
+        assert "never reported as missing" in err
+
+    def test_one_reconciling_archive_is_used_and_the_other_kept_as_contrary(
+            self, tmp_path, capsys):
+        """State three: exactly one reconciles. November 2024 is the real case."""
+        root, results = self._stage(tmp_path)
+        code, err, written = self._run(root, tmp_path / "out", capsys)
+        assert code == 0 and err == "" and len(written) == 4
+
+        months = json.loads(
+            (tmp_path / "out/history_months.json").read_text())["months"]
+        slot, = [m for m in months if m["reference_period"] == "2024-11"]
+        assert slot["artifact"] == self.NOV_HIST
+
+        fresh = json.loads((tmp_path / "out/results.json").read_text())
+        contrary = [a for a in fresh["history"]["duplicate_or_variant_artifacts"]
+                    if a["relative_path"] == self.NOV_ROOT]
+        assert len(contrary) == 1, "the alternate must be retained, not discarded"
+        assert contrary[0]["sha256"] == (
+            results["snapshot"]["required_inputs"][self.NOV_ROOT])
+        assert contrary[0]["max_abs_difference_from_series_points"] > 0
+
+    def test_two_reconciling_archives_are_refused_even_when_identical(
+            self, tmp_path, capsys):
+        """State four: ambiguous authority. Identical bytes do not resolve it."""
+        root, _ = self._stage(tmp_path)
+        shutil.copyfile(root / self.NOV_HIST, root / self.NOV_ROOT)
+        assert (root / self.NOV_HIST).read_bytes() == (root / self.NOV_ROOT).read_bytes()
+
+        code, err, written = self._run(root, tmp_path / "out", capsys)
+        assert code == 2 and written == []
+        assert "Traceback (" not in err
+        assert "2024-11" in err and "reconcile" in err
+        assert self.NOV_HIST in err and self.NOV_ROOT in err
+        assert "not this study's to decide" in err
+
+    # ------------------------------------------------------- the six refusals
+
+    @pytest.mark.parametrize("name,rel,change,expected", [
+        (
+            "row vintage",
+            "data/outputs/published/dmi_timeseries.json",
+            lambda d: d["observations"][0].update(weights_vintage=2024),
+            ("weights_vintage", "2024", "not coerced"),
+        ),
+        (
+            "slack_plus year",
+            "data/outputs/dmi_release_2026-03_slack_plus.json",
+            lambda d: d["parameters"].update(weights_year=2024),
+            ("weights_year 2024", "never coerced"),
+        ),
+        (
+            "duplicate contribution, spec-aware format",
+            "data/outputs/dmi_release_2026-03_slack_plus.json",
+            lambda d: d["inflation_contributions"].append(
+                dict(d["inflation_contributions"][0])),
+            ("more than once", "whichever evidence path"),
+        ),
+        (
+            "duplicate contribution, historical format",
+            "data/outputs/published/historical/dmi_release_2011-01.json",
+            lambda d: d["contributions"].append(dict(d["contributions"][0])),
+            ("more than once",),
+        ),
+        (
+            "contradictory specification label",
+            "data/outputs/dmi_release_2026-01.json",
+            lambda d: d.update(specification="slack_plus"),
+            ("slack_plus", "cannot be both"),
+        ),
+        (
+            "a manifest entry with no artifact",
+            "data/outputs/releases.json",
+            lambda d: d["releases"].__setitem__(
+                next(i for i, r in enumerate(d["releases"])
+                     if r["release_id"] == "2026-09"),
+                {**next(r for r in d["releases"]
+                        if r["release_id"] == "2026-09"),
+                 "release_id": "2026-10", "reference_period": "2026-10"}),
+            ("2026-10", "no artifact"),
+        ),
+    ])
+    def test_a_contradictory_input_earns_a_controlled_refusal(
+            self, tmp_path, capsys, name, rel, change, expected):
+        """Nonzero exit, specific diagnostic, no traceback, nothing written."""
+        root, _ = self._stage(tmp_path)
+        self._edit(root, rel, change)
+        out = tmp_path / "out"
+        code, err, written = self._run(root, out, capsys)
+        assert code == 2, f"{name}: expected a controlled refusal"
+        assert written == [], f"{name}: a refusal wrote {written}"
+        assert not out.exists() or list(out.glob("*")) == []
+        assert "Traceback (" not in err, f"{name}: uncaught exception"
+        assert "usage:" not in err.lower(), f"{name}: argument-parser error"
+        for fragment in expected:
+            assert fragment in err, f"{name}: diagnostic lacks {fragment!r}"
+
+    def test_a_programmer_error_is_not_swallowed_by_the_refusal_path(self):
+        """The boundary catches typed validation errors and nothing wider."""
+        from research.ce_weight_impact.__main__ import VALIDATION_ERRORS
+        assert set(VALIDATION_ERRORS) == {
+            SnapshotError, VectorError, StudyError, ArtifactError,
+            SeriesIdentityError,
+        }
+        for caught in VALIDATION_ERRORS:
+            assert issubclass(caught, Exception)
+            assert not issubclass(AttributeError, caught)
+            assert not issubclass(TypeError, caught)
+            assert not issubclass(KeyError, caught)
+
+    # ------------------------------------------- identity, not arithmetic
+
+    def test_an_equal_count_substitution_of_a_published_month_is_caught(
+            self, tmp_path, capsys):
+        """A count that still reads nineteen does not certify the population.
+
+        The earlier September-to-October substitution pointed the manifest at
+        a month with no artifact, so the run stopped before the population was
+        ever examined; that case is a missing-artifact probe and nothing more.
+        This one swaps January 2026 for November 2025, whose artifact exists,
+        so the audit completes with nineteen cases actually audited and the
+        population check is the only thing that can catch it.
+        """
+        root, results = self._stage(tmp_path)
+        reviewed = {c["case_id"] for c in results["case_audit"]["cases"]}
+        absent, extra = "2026-01|baseline", "2025-11|baseline"
+        assert absent in reviewed and extra not in reviewed
+        assert (root / "data/outputs/dmi_release_2025-11.json").is_file(), (
+            "this test needs a month whose artifact is present")
+
+        def change(doc):
+            row, = [r for r in doc["releases"] if r["release_id"] == "2026-01"]
+            row["release_id"] = "2025-11"
+        self._edit(root, "data/outputs/releases.json", change)
+
+        code, err, written = self._run(root, tmp_path / "out", capsys)
+        assert code == 0 and err == "" and len(written) == 4
+
+        fresh = json.loads((tmp_path / "out/results.json").read_text())
+        audit = fresh["case_audit"]
+        got = {c["case_id"] for c in audit["cases"]}
+        assert audit["case_count"] == len(got) == len(reviewed) == 19
+        assert reviewed - got == {absent}
+        assert got - reviewed == {extra}
+
+        adjudication = fresh["pr50_adjudication"]
+        check = adjudication["population_check"]
+        assert check["applicable"] is False
+        assert check["actual_case_count"] == check["reviewed_case_count"]
+        assert check["cases_absent"] == [absent]
+        assert check["cases_not_in_the_reviewed_set"] == [extra]
+        assert adjudication["applicable"] is False
+        assert adjudication["findings"] == []
+        assert adjudication["proposed_correction"] is None
+        assert fresh["snapshot"]["mode"]["mode"] == "diagnostic"
+        assert fresh["snapshot"]["mode"]["is_the_verified_study"] is False
+
+        blob = json.dumps(fresh)
+        assert "Across 19 reviewed cases" not in blob

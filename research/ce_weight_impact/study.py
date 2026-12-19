@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .artifacts import (
+    RECONCILE_TOLERANCE,
     ArtifactError,
     Case,
     PublishedSeries,
@@ -1122,6 +1123,39 @@ def _gap_registry(snapshot: Snapshot) -> Dict[str, dict]:
     return out
 
 
+def worst_reconciliation_discrepancy(
+    artifact: ReleaseArtifact, series: PublishedSeries
+) -> Optional[dict]:
+    """Name the single field on which an artifact most disagrees with the series.
+
+    ``reconcile`` records only the magnitude, which is enough to decide
+    whether an artifact reconciles but not enough to say what is wrong with
+    one that does not. A refusal has to name the field, so this walks the same
+    comparison again and keeps the worst offender.
+    """
+    keys = [(artifact.reference_period, g) for g in GROUP_IDS]
+    if any(k not in series.rows for k in keys):
+        return None
+    worst: Optional[dict] = None
+    for group in GROUP_IDS:
+        row = series.rows[(artifact.reference_period, group)]
+        for field_name, published, found in (
+            ("dmi", float(row["dmi"]), artifact.dmi[group]),
+            ("inflation", float(row["inflation"]), artifact.inflation[group]),
+            ("slack", float(row["slack"]), artifact.slack),
+        ):
+            difference = abs(published - found)
+            if worst is None or difference > worst["difference_points"]:
+                worst = {
+                    "group_id": group,
+                    "field": field_name,
+                    "published": published,
+                    "in_artifact": found,
+                    "difference_points": difference,
+                }
+    return worst
+
+
 def run_history(
     snapshot: Snapshot,
     vectors: Mapping[str, WeightVector],
@@ -1196,6 +1230,37 @@ def run_history(
                 f"({', '.join(a.relative_path for a in reconciling)}); exactly "
                 f"one is required, and choosing between them is not this "
                 f"study's to decide"
+            )
+        if candidates and not reconciling:
+            # A record that is present but disagrees with the published series
+            # is a contradiction, not a gap. Reporting it as absent evidence
+            # would be a false statement about a file that is right there, so
+            # this refuses and names what disagrees.
+            detail = []
+            for found in candidates:
+                worst = worst_reconciliation_discrepancy(found, series)
+                if worst is None:
+                    detail.append(
+                        f"{found.relative_path} (sha256 {found.sha256}) covers "
+                        f"no published row for {period}"
+                    )
+                    continue
+                detail.append(
+                    f"{found.relative_path} (sha256 {found.sha256}) differs "
+                    f"from the published series at {worst['group_id']}."
+                    f"{worst['field']}: published {worst['published']!r}, "
+                    f"artifact {worst['in_artifact']!r}, max absolute "
+                    f"difference {worst['difference_points']:.6e} points "
+                    f"against a tolerance of {RECONCILE_TOLERANCE:.0e}"
+                )
+            raise StudyError(
+                f"{period} has {len(candidates)} baseline artifact(s) present "
+                f"and none reconciles with the published series, so the "
+                f"evidence is contradictory rather than absent: "
+                + "; ".join(detail)
+                + ". A present record is never reported as missing, and this "
+                "study does not choose which of a published row and its own "
+                "artifact is wrong"
             )
         if not reconciling:
             # Absent evidence is not a contradiction. The published rows are

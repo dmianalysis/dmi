@@ -23,10 +23,28 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .artifacts import ArtifactError
 from .dictionary import RESULTS_SCHEMA_VERSION
 from .runner import RESEARCH_ONLY_NOTICE, build_results, write_results
+from .series_identity import SeriesIdentityError
 from .snapshot import SnapshotError, load_snapshot
+from .study import StudyError
 from .vectors import VectorError, load_vectors
+
+#: The typed validation errors this command is expected to meet when the
+#: snapshot it is pointed at is wrong: a contradictory record, a malformed
+#: artifact, a disagreeing series identity, a mixed checkout, an unusable
+#: weight vector. Each is a statement about the *inputs*, so each earns a
+#: concise diagnostic and a nonzero exit rather than a traceback. Anything
+#: outside this tuple is a fault in this code and is deliberately left to
+#: propagate, traceback and all.
+VALIDATION_ERRORS = (
+    SnapshotError,
+    VectorError,
+    StudyError,
+    ArtifactError,
+    SeriesIdentityError,
+)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -97,7 +115,7 @@ def main(argv=None) -> int:
     try:
         snapshot = load_snapshot(args.snapshot_root)
         vectors = load_vectors(snapshot.root)
-    except (SnapshotError, VectorError) as exc:
+    except VALIDATION_ERRORS as exc:
         print(f"✗ {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 
@@ -105,7 +123,7 @@ def main(argv=None) -> int:
         results = build_results(
             snapshot, vectors, allow_mixed_snapshot=args.allow_mixed_snapshot
         )
-    except (SnapshotError, VectorError) as exc:
+    except VALIDATION_ERRORS as exc:
         print(f"✗ {type(exc).__name__}: {exc}", file=sys.stderr)
         if isinstance(exc, SnapshotError) and "mixed snapshot" in str(exc):
             print(
