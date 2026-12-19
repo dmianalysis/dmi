@@ -253,7 +253,12 @@ the two later staging files both carry 2024-01 through 2024-12, and for
 2024-12, for example. Concatenating them would make the answer depend on
 iteration order, so a direct replay must draw both endpoints from a *single*
 file, and a request that would need two disagreeing files is refused as a mixed
-snapshot. For 2024-01 to 2024-11 the only covering file does not reproduce the
+snapshot. The refusal is not a quiet downgrade: if any month the study would
+otherwise replay directly has two covering files that contradict each other,
+the snapshot root is not one input vintage and **the command stops** rather
+than falling back to the contribution path without saying so. This tree passes
+that gate — the 24 real disagreements all fall on months that rest on the
+contribution path anyway — while still reporting every one of them. For 2024-01 to 2024-11 the only covering file does not reproduce the
 published inflation (gaps of 0.03 to 0.13 points), so those months rest on the
 contribution path, and the other vintage is reported as a labelled P*/C*/A*
 reconstruction with `P* − P` kept as an input/reproduction residual. It is

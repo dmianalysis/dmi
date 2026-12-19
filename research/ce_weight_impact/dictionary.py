@@ -106,6 +106,28 @@ def data_dictionary() -> Dict[str, object]:
                 "observation, no comparison, no synthetic value."
             ),
         },
+        "snapshot": {
+            "required_inputs": (
+                "every file the study read, with its sha256, so the inventory "
+                "is verifiable from the output alone"
+            ),
+            "cpi_cross_file_disagreements": (
+                "every month and category where two preserved CPI files carry "
+                "different levels. Reported, never reconciled"
+            ),
+            "mixed_snapshot_months": (
+                "months the study would have replayed directly but could not, "
+                "because two files covering their endpoints disagree. Any such "
+                "month makes the snapshot root more than one input vintage, and "
+                "the command refuses it rather than falling back to the "
+                "contribution path without saying so"
+            ),
+            "mixed_snapshot_allowed": (
+                "true only when --allow-mixed-snapshot was passed and the "
+                "snapshot really is mixed, which is the case where the "
+                "conflict itself is the subject"
+            ),
+        },
         "monthly_changes": {
             "rule": (
                 "adjacent observed calendar months only, pairing months that "

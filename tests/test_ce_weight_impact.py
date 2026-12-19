@@ -903,12 +903,56 @@ class TestTheSnapshotContract:
         snapshot = load_snapshot(root)
         with pytest.raises(MixedSnapshotError, match="two different CPI vintages"):
             snapshot.coherent_cpi_sources("2026-01", "2025-01")
-        results = build_results(snapshot, load_vectors(snapshot.root))
+
+    def test_a_mixed_snapshot_is_refused_by_the_command_not_downgraded(
+            self, tmp_path):
+        """The refusal must not be a quiet fallback to weaker evidence.
+
+        Two files disagreeing about a month the study would otherwise replay
+        directly means the snapshot is not one input vintage. Falling back to
+        the contribution path would still produce an answer, from thinner
+        evidence, with nothing in the result saying so.
+        """
+        root = build_snapshot(tmp_path, with_staging=True, staging_conflict=True)
+        snapshot = load_snapshot(root)
+        with pytest.raises(SnapshotError, match="mixed snapshot"):
+            build_results(snapshot, load_vectors(snapshot.root))
+
+    def test_a_mixed_snapshot_may_be_studied_when_that_is_the_point(self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True, staging_conflict=True)
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(snapshot.root),
+                                allow_mixed_snapshot=True)
+        assert results["snapshot"]["mixed_snapshot_allowed"] is True
+        affected = results["snapshot"]["mixed_snapshot_months"]
+        assert [m["reference_period"] for m in affected] == ["2026-01", "2026-02"]
+        assert "two different CPI vintages" in affected[0]["detail"]
         for case in results["case_audit"]["cases"]:
             verdict = case["paths_attempted"]["direct_replay"]
             assert verdict["status"] == "refused_mixed_snapshot"
-            # The study still answers, on the other path.
+            # The study still answers, on the other path -- but only because
+            # the conflict was acknowledged on the command line.
             assert case["evidence_basis"] == "contribution_inversion"
+        assert results["snapshot"]["cpi_cross_file_disagreements"]
+
+    def test_a_coherent_snapshot_reports_no_mixed_months(self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True)
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        assert results["snapshot"]["mixed_snapshot_months"] == []
+        assert results["snapshot"]["mixed_snapshot_allowed"] is False
+
+    def test_the_real_snapshot_is_not_a_mixed_snapshot(self):
+        """It carries a real disagreement, but not on a month it replays.
+
+        The preserved files disagree on CPI_OTHER for 2024. No month whose
+        direct replay the study performs has two covering files that
+        contradict each other, so the gate accepts the tree while still
+        reporting the disagreement.
+        """
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        assert results["snapshot"]["mixed_snapshot_months"] == []
         assert results["snapshot"]["cpi_cross_file_disagreements"]
 
     def test_the_real_snapshot_records_its_known_cpi_disagreement(self):

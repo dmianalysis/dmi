@@ -49,6 +49,12 @@
  "purpose": "Definitions for every key in results.json. Nothing described here is published, authorized or deployed.",
  "research_only": true,
  "schema_version": "1.0.0",
+ "snapshot": {
+  "cpi_cross_file_disagreements": "every month and category where two preserved CPI files carry different levels. Reported, never reconciled",
+  "mixed_snapshot_allowed": "true only when --allow-mixed-snapshot was passed and the snapshot really is mixed, which is the case where the conflict itself is the subject",
+  "mixed_snapshot_months": "months the study would have replayed directly but could not, because two files covering their endpoints disagree. Any such month makes the snapshot root more than one input vintage, and the command refuses it rather than falling back to the contribution path without saying so",
+  "required_inputs": "every file the study read, with its sha256, so the inventory is verifiable from the output alone"
+ },
  "ties_and_display": {
   "display_decimals": 2,
   "display_rule": "published surfaces render DMI and the summary scalars with two decimals: toFixed(2) in web/dashboard.html and the release notes, number_format_i18n($v, 2) in the WordPress plugins",

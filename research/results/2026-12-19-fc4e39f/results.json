@@ -23391,6 +23391,8 @@
     "sha256": "42301b5923e9fdd71180e8f5fe55591dc61d178ae45960ea2448774e77e74346"
    }
   ],
+  "mixed_snapshot_allowed": false,
+  "mixed_snapshot_months": [],
   "notes": [],
   "required_inputs": {
    "data/curated/weights_by_group_2023.json": "aa00bf5ed2f4589adcbe9547f6073f8fe6438ee6cbb2f9d086965acfad3f9357",

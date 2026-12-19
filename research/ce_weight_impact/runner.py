@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, Mapping
+from typing import Dict, List, Mapping
 
 from .dictionary import RESULTS_SCHEMA_VERSION, data_dictionary
 from .metrics import DisplayRule
-from .snapshot import Snapshot, load_snapshot
+from .snapshot import Snapshot, SnapshotError, load_snapshot
 from .study import (
     COMPARISONS,
     POINT_TOLERANCE,
@@ -88,13 +88,55 @@ def _vector_payload(vector: WeightVector) -> Dict[str, object]:
     }
 
 
+def mixed_snapshot_months(*blocks: Mapping) -> List[dict]:
+    """Every month whose direct replay was refused for a vintage conflict.
+
+    ``Snapshot.coherent_cpi_sources`` refuses to replay a month when two
+    preserved files that both carry its endpoints disagree, because the answer
+    would then depend on which file was read first. That refusal is recorded
+    per month. On its own it is only a downgrade: the month falls back to the
+    contribution path and the study still runs, which is exactly how a bad
+    vintage dropped into ``data/staging/`` could weaken the evidence without
+    anyone noticing. This collects those months so the command can refuse the
+    snapshot instead.
+    """
+    out: Dict[str, dict] = {}
+    for block in blocks:
+        for case in block.get("cases", ()) or ():
+            verdict = (case.get("paths_attempted") or {}).get("direct_replay") or {}
+            if verdict.get("status") == "refused_mixed_snapshot":
+                out[case["case_id"]] = {
+                    "case_id": case["case_id"],
+                    "reference_period": case["reference_period"],
+                    "detail": verdict.get("detail"),
+                }
+        for month in block.get("months", ()) or ():
+            verdict = (month.get("paths_attempted") or {}).get("direct_replay") or {}
+            if verdict.get("status") == "refused_mixed_snapshot":
+                key = month.get("case_id") or month["reference_period"]
+                out.setdefault(key, {
+                    "case_id": key,
+                    "reference_period": month["reference_period"],
+                    "detail": verdict.get("detail"),
+                })
+    return [out[k] for k in sorted(out)]
+
+
 def build_results(
     snapshot: Snapshot,
     vectors: Mapping[str, WeightVector],
     *,
     rule: DisplayRule | None = None,
+    allow_mixed_snapshot: bool = False,
 ) -> Dict[str, object]:
-    """The whole study, as one deterministic document."""
+    """The whole study, as one deterministic document.
+
+    Refuses a mixed snapshot: if any month's direct replay was refused because
+    two preserved CPI files disagree about its endpoints, the snapshot is not
+    one coherent vintage and the study stops. ``allow_mixed_snapshot`` proceeds
+    anyway and records the affected months in the output, for the case where
+    the conflict is itself what is being studied.
+    """
     rule = rule or DisplayRule()
     case_audit = run_case_audit(snapshot, vectors, rule)
     display = run_display_study(case_audit, rule)
@@ -103,6 +145,18 @@ def build_results(
     history = run_history(
         snapshot, vectors, rule, [c["case_id"] for c in case_audit["cases"]]
     )
+    mixed = mixed_snapshot_months(case_audit, history)
+    if mixed and not allow_mixed_snapshot:
+        periods = ", ".join(m["reference_period"] for m in mixed[:8])
+        more = f" and {len(mixed) - 8} more" if len(mixed) > 8 else ""
+        raise SnapshotError(
+            f"mixed snapshot: {len(mixed)} month(s) cannot be replayed because "
+            f"two preserved CPI files disagree about their endpoints "
+            f"({periods}{more}). The snapshot under --snapshot-root is not one "
+            f"coherent input vintage, and every affected month would silently "
+            f"fall back to weaker evidence. First conflict: "
+            f"{mixed[0]['detail']}"
+        )
     return {
         "research_only": True,
         "notice": RESEARCH_ONLY_NOTICE,
@@ -120,6 +174,8 @@ def build_results(
         "comparisons_reported": [name for name, _, _ in COMPARISONS],
         "point_tolerance": POINT_TOLERANCE,
         "snapshot": {
+            "mixed_snapshot_months": mixed,
+            "mixed_snapshot_allowed": bool(mixed) and allow_mixed_snapshot,
             "required_inputs": {
                 rel: digest for rel, digest in sorted(snapshot.inventory.items())
             },
@@ -267,11 +323,14 @@ def write_results(
 
 
 def run(snapshot_root: Path, out_dir: Path | None = None,
-        run_metadata: Mapping[str, object] | None = None) -> Dict[str, object]:
+        run_metadata: Mapping[str, object] | None = None,
+        *, allow_mixed_snapshot: bool = False) -> Dict[str, object]:
     """Load, study and optionally write. Returns the results document."""
     snapshot = load_snapshot(Path(snapshot_root))
     vectors = load_vectors(snapshot.root)
-    results = build_results(snapshot, vectors)
+    results = build_results(
+        snapshot, vectors, allow_mixed_snapshot=allow_mixed_snapshot
+    )
     if out_dir is not None:
         write_results(results, Path(out_dir), run_metadata=run_metadata)
     return results

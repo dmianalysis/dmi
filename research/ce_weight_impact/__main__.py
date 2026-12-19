@@ -58,6 +58,16 @@ def parse_args(argv=None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--allow-mixed-snapshot", action="store_true",
+        help=(
+            "Proceed when two preserved CPI files disagree about a month the "
+            "study would otherwise replay directly, recording the affected "
+            "months instead of refusing. Without this the snapshot is "
+            "rejected, because every affected month would silently fall back "
+            "to weaker evidence."
+        ),
+    )
+    parser.add_argument(
         "--print-summary", action="store_true",
         help="Print a short human summary to stdout.",
     )
@@ -91,7 +101,19 @@ def main(argv=None) -> int:
         print(f"✗ {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 
-    results = build_results(snapshot, vectors)
+    try:
+        results = build_results(
+            snapshot, vectors, allow_mixed_snapshot=args.allow_mixed_snapshot
+        )
+    except (SnapshotError, VectorError) as exc:
+        print(f"✗ {type(exc).__name__}: {exc}", file=sys.stderr)
+        if isinstance(exc, SnapshotError) and "mixed snapshot" in str(exc):
+            print(
+                "  Point --snapshot-root at one coherent checkout, or pass "
+                "--allow-mixed-snapshot to study the conflict itself.",
+                file=sys.stderr,
+            )
+        return 2
 
     if args.out_dir is not None:
         metadata = _run_metadata(args.snapshot_root, args.out_dir) \
