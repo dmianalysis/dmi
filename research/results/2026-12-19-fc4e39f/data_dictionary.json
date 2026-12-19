@@ -1,0 +1,111 @@
+{
+ "comparisons": {
+  "A_minus_C": "candidate A minus candidate C, same inputs",
+  "A_minus_P": "candidate A minus published P, same inputs",
+  "C_minus_P": "candidate C minus published P, same inputs",
+  "additive_identity": "(C − P) + (A − C) = (A − P) must hold for every scalar at source precision; the residual is reported per scalar"
+ },
+ "determinism": "results.json contains no timestamp, hostname, interpreter version or absolute path. Machine-specific and time-varying metadata live in run_metadata.json, so two runs on one snapshot produce byte-identical results.json.",
+ "evidence_basis": {
+  "artifact_unavailable": "the published series carries this month but no release document for it is in the snapshot. Absent evidence, not contradictory evidence: the five published P observations are preserved exactly as published under published_P_dmi_by_group, the category relatives cannot be recovered, so C, A and every difference are null rather than estimated, the calendar slot is retained and the month is excluded from every aggregate. Two artifacts that both reconcile with the series is a different matter and remains an error.",
+  "calendar_gap": "a reviewed unavailable period. Calendar slot only: no observation, no comparison, no synthetic value.",
+  "contribution_inversion": "the published scaled contributions invert into eight category relatives whose five per-quintile estimates agree, and those relatives reproduce the published inflation through P. A weight sensitivity on implied price relatives; NOT a claim to have recovered the raw CPI vintage.",
+  "direct_replay": "one coherent preserved CPI file covers the reference month and its 12-month base, and those levels reproduce the published inflation through P. Carries documented input provenance.",
+  "insufficient": "no path supports a candidate value. The observed P is retained and the candidate fields are null, with the reason. A simulated or synthetic release lands here: its per-quintile contributions are not generated from one common price relative per category, so the five estimates of ln(rel) disagree and the inversion refuses the month rather than inventing relatives for it. Note that scores is still present and still a mapping, holding an explicit null per vector; test it with has_candidate_scores, never for truthiness.",
+  "separate_vintage": "preserved inputs cover the month but do not reproduce the published inflation. Scores are labelled P*, C*, A*; P* − P is an input/reproduction residual, never attributed to the weight correction and never pooled with the same-input impact estimates."
+ },
+ "identifiers": {
+  "case_id": "<reference_period>|<spec_id>, for example '2026-09|baseline'",
+  "category_id": "weighted CPI-U major group, one of ['CPI_APPAREL', 'CPI_EDU_COMM', 'CPI_FOOD_BEVERAGES', 'CPI_HOUSING', 'CPI_MEDICAL_CARE', 'CPI_OTHER', 'CPI_RECREATION', 'CPI_TRANSPORTATION']",
+  "comparison_period": "YYYY-MM, the 12-month base month the year-over-year inflation is measured against",
+  "group_id": "income quintile, one of ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], Q1 lowest",
+  "reference_period": "YYYY-MM, the month the DMI describes",
+  "spec_id": "'baseline' (U-3 slack) or 'slack_plus' (U-6 slack)"
+ },
+ "input_category": {
+  "ambiguous": "more than one reference series fits the as-used relative, the intended one among them",
+  "not_assessed": "the attributed reference rows do not cover both endpoints of this month's window, so the question cannot be decided from them. Not a pass",
+  "substituted_series": "the as-used log relative matches a different published series from the one the registry maps to this category. The named series is what was used",
+  "unrecognised": "the as-used relative matches neither reference series; it may be another vintage of one of them",
+  "verified": "the as-used log relative matches the registry's series and no other reference series",
+  "what_it_asks": "whether the series the published computation used is the one registry/series_catalog_v0_1.json maps the category to. This is a second judgment, separate from whether the computation reproduces, and a reproduction under a substituted series certifies nothing about the intended input."
+ },
+ "input_category_comparison": {
+  "duplicate_artifacts": "a second artifact for a month, with its per-quintile difference from the published series. The difference is not uniform across quintiles: the range and the maximum are both reported, and the maximum is not a figure that applies to every quintile",
+  "preserved_files": "each preserved CPI file, and which published series its CPI_OTHER cells match to the printed digit",
+  "sign_convention": "the registry's series minus the substituted one, so a positive number is what the published figure would move by if the intended category were used",
+  "what_it_is": "research only: the effect of the CPI_OTHER category substitution, under fixed P. An input defect, reported on its own and never added into C - P, A - C, A - P or any aggregate built from them"
+ },
+ "legacy_fields": {
+  "absent spec_id": "before methodology v0.1.12 a release document carried no spec_id and the only published specification was the baseline U-3 series. Those files are read as baseline by convention, and the inference is recorded in specification_source.",
+  "contributions": "the historical generation's name for the array the later generations call inflation_contributions. Same convention.",
+  "dmi_income_pressure_gap": "written by every file under data/outputs/published/historical/. It is Q1 − Q5, the signed Tilt — NOT max − min. It is negative in 54 of the 167 historical files, which a spread cannot be. Mapped to income_pressure_tilt on load."
+ },
+ "metrics": {
+  "contribution": "a category's scaled share of its quintile's inflation, in points, on the same convention as the published artifacts: 100 · w · ln(rel) · (π / Σ 100 · w · ln(rel))",
+  "dmi": "scale_factor × (alpha × inflation + (1 − alpha) × slack), points",
+  "dmi_median": "median of the five quintile DMI values, points",
+  "dmi_stress": "maximum of the five quintile DMI values, points",
+  "income_pressure_spread": "maximum − minimum DMI, points; never negative",
+  "income_pressure_tilt": "Q1 DMI − Q5 DMI, points; signed, positive when the bottom fifth is under more pressure",
+  "inflation": "group-weighted year-over-year inflation, percent",
+  "slack": "national unemployment rate, percent; one value per case"
+ },
+ "missing_values": {
+  "null": "not supported by the evidence. Every null is accompanied by an evidence_basis and a reason; none means zero."
+ },
+ "monthly_changes": {
+  "bridged_unavailable_periods": "calendar months between the pair that are reviewed unavailable periods, each with its reviewed reason",
+  "bridged_unscored_periods": "calendar months between the pair that carry an observation but no candidate score. Named, not absorbed: the pair still reports its true elapsed-month count",
+  "consecutive": "elapsed_months == 1",
+  "observed_months_without_candidate_scores": "every observed month dropped from the pairing, with its evidence_basis and reason, so the denominator is visible",
+  "rule": "adjacent observed calendar months only, pairing months that carry candidate scores"
+ },
+ "pr50_adjudication": {
+  "applicable": "false when the population differs or the run is diagnostic. The findings, cause and proposed correction are then withheld rather than recomputed, and the rest of the study still stands on this run's own population",
+  "population_check": "whether this run's cases are, by identity and artifact bytes, the ones the dated finding was established on. Identity, not count: a substitution that preserves the count disqualifies the finding as surely as a removal"
+ },
+ "purpose": "Definitions for every key in results.json. Nothing described here is published, authorized or deployed.",
+ "research_only": true,
+ "schema_version": "1.1.0",
+ "slack_corroboration": {
+  "contradicted": "readings exist and none agrees. The direct replay is refused with status refused_contradicted_slack even though the prices reproduce: a document whose recorded slack contradicts every preserved reading cannot be certified as reproduced from matched inputs. The case falls to the contribution path, the published slack and P are kept, and the weight comparison is unaffected because national slack cancels out of every difference between vectors",
+  "corroborated": "every preserved reading of this month's slack measure agrees with the published slack",
+  "matched_input_replay": "true only when the prices reproduce and the slack is corroborated. Fifteen direct replays are not fifteen matched inputs",
+  "mixed": "one preserved reading agrees and another disagrees. The published slack is kept and the conflict is reported; the replay is a price-input replay, not a fully matched one",
+  "uncorroborated": "no preserved reading covers this month. An explicit status, never a substitution of another measure and never an invented reading"
+ },
+ "snapshot": {
+  "cpi_cross_file_disagreements": "every month and category where two preserved CPI files carry different levels. Reported, never reconciled",
+  "mixed_snapshot_allowed": "true only when --allow-mixed-snapshot was passed and the snapshot really is mixed, which is the case where the conflict itself is the subject",
+  "mixed_snapshot_months": "months the study would have replayed directly but could not, because two files covering their endpoints disagree. Any such month makes the snapshot root more than one input vintage, and the command refuses it rather than falling back to the contribution path without saying so",
+  "mode": "verified or diagnostic. Verified means the hashed inventory matches, to the byte, the one this study was verified on and no diagnostic override was declared. Anything else is a diagnostic run: it computes and reports everything it can from the inputs actually present, and emits no dated correction text and no external evidence claim, because those belong to the verified study and an altered root does not inherit its adjudication",
+  "required_inputs": "every file the study read, with its sha256, so the inventory is verifiable from the output alone"
+ },
+ "ties_and_display": {
+  "display_decimals": 2,
+  "display_rule": "published surfaces render DMI and the summary scalars with two decimals: toFixed(2) in web/dashboard.html and the release notes, number_format_i18n($v, 2) in the WordPress plugins",
+  "display_tie": "two quintiles that differ numerically but render identically at two decimals",
+  "half_way": "true when Python's round-half-to-even and JavaScript's round-half-away-from-zero would render a value differently; reported so no conclusion rests on an unexamined assumption",
+  "numerical_tie": "two quintiles equal as IEEE-754 doubles"
+ },
+ "tolerances": {
+  "agreement_tolerance_log": 1e-12,
+  "point_tolerance": "1e-10 points absolute, zero relative, for full-precision numeric comparison",
+  "recovery_tolerance_points": 1e-10
+ },
+ "vectors": {
+  "A": {
+   "numeric_digest": "ebe856f265430461f6bfce379f6d658eabd18e260be1d0a9f68b71c6bbf31105",
+   "role": "selected successor methodology; inactive pending separate authorization; starts from C and includes alcoholic beverages once"
+  },
+  "C": {
+   "numeric_digest": "9ab2c305e1a0ffb7e27d493260b7c63d72f2f78c0d7829a0cfff3f042344042e",
+   "role": "technical correction under the reviewed written mapping; unapproved and not published"
+  },
+  "P": {
+   "numeric_digest": "9396c89913bb6a54849bf1e194e3cab699244892ea8532de3784830b25fb8d42",
+   "role": "as-published reference; the sole currently recognized operational identity; immutable in this study"
+  }
+ }
+}
