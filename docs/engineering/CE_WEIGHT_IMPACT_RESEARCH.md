@@ -731,6 +731,17 @@ the repository's own inventory, covering the four states above and the six
 refusals. Nine of the twelve fail at `54ca867`; the three that pass are the
 behaviours this revision had to preserve rather than change.
 
+Both drivers are kept and both are run. The earlier one still reports 14 of 14
+with no partial output, so none of its substantive success-path coverage was
+lost. Two details of what it prints did change: six refusals now exit 2 rather
+than 1, because they take the command's documented validation path instead of
+dying, and their diagnostic now reads `✗ StudyError: …` rather than
+`research.ce_weight_impact.study.StudyError: …`, because it comes from the
+command rather than from a traceback's last line. The message itself is
+unchanged, which is why the older driver's substring checks still match it.
+That its wording moved at all is the finding: a traceback and a refusal were
+indistinguishable to it.
+
 ### Verified study, or diagnostic run
 
 A dated correction and the external evidence claims that go with it belong to
