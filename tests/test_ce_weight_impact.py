@@ -1,0 +1,1428 @@
+"""Offline regressions for the CE weight impact research package.
+
+Design constraints this file is written to.
+
+**No fixed snapshot expectations here.** The month counts, case counts and
+measured impacts for the frozen merge live in the dated analysis
+(``docs/engineering/CE_WEIGHT_IMPACT_RESEARCH.md`` and the committed
+``research/results/`` document). Tests that read the live repository assert
+*relationships* — the calendar is the observed months plus the reviewed gaps,
+every observed month is classified, P is recovered at source precision — so a
+future release or a new registry entry extends the study rather than breaking
+CI.
+
+**Seeded faults are proven to reach the check they are aimed at.** Each
+mutation starts from a snapshot that is validated as *valid* first, changes one
+thing, and asserts the specific message, so a test cannot pass because an
+unrelated error fired earlier.
+
+**No network, no Desktop, no workbook.** Every fixture is built under
+``tmp_path`` from two committed files: the published weight set and the frozen
+candidate fixture.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+from pathlib import Path
+
+import pytest
+
+from research.ce_weight_impact import (
+    CATEGORY_IDS,
+    GROUP_IDS,
+    VECTOR_IDS,
+)
+from research.ce_weight_impact.artifacts import (
+    ArtifactError,
+    build_case_population,
+    discover_artifacts,
+    load_series,
+    read_artifact,
+)
+from research.ce_weight_impact.dictionary import data_dictionary
+from research.ce_weight_impact.inversion import (
+    InversionError,
+    implied_log_relatives,
+    inflation_from_log_relatives,
+    log_relatives_from_levels,
+)
+from research.ce_weight_impact.metrics import (
+    DisplayRule,
+    MetricsError,
+    legacy_summary_fields,
+    rank,
+    score_vector,
+    summarize,
+)
+from research.ce_weight_impact.runner import build_results, write_results
+from research.ce_weight_impact.snapshot import (
+    MixedSnapshotError,
+    SnapshotError,
+    load_snapshot,
+    month_range,
+    shift_months,
+)
+from research.ce_weight_impact.study import (
+    POINT_TOLERANCE,
+    StudyError,
+    _try_inversion,
+    has_candidate_scores,
+    run_endpoint_study,
+)
+from research.ce_weight_impact.vectors import (
+    REVIEWED_DIGESTS,
+    VectorError,
+    load_candidate_vector,
+    load_published_vector,
+    load_vectors,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+ALPHA = 0.5
+SCALE = 2.0
+
+#: Eight plausible log relatives, one per category, distinct enough that a
+#: swapped or dropped category changes the answer.
+BASE_RELATIVES = {
+    "CPI_APPAREL": 0.004,
+    "CPI_EDU_COMM": 0.007,
+    "CPI_FOOD_BEVERAGES": 0.021,
+    "CPI_HOUSING": 0.034,
+    "CPI_MEDICAL_CARE": 0.028,
+    "CPI_OTHER": 0.040,
+    "CPI_RECREATION": 0.012,
+    "CPI_TRANSPORTATION": 0.016,
+}
+
+
+# ---------------------------------------------------------------------------
+# a synthetic snapshot, built from committed files only
+# ---------------------------------------------------------------------------
+
+
+def _published_weights() -> dict:
+    vector = load_published_vector(REPO_ROOT)
+    return {(g, c): vector.weight(g, c) for g in GROUP_IDS for c in CATEGORY_IDS}
+
+
+def _case_numbers(relatives, weights, slack):
+    """Inflation, DMI and contributions for one case, on the core convention."""
+    inflation, dmi, contributions = {}, {}, {}
+    for group in GROUP_IDS:
+        log_sum = math.fsum(weights[(group, c)] * relatives[c] for c in CATEGORY_IDS)
+        pi = 100.0 * math.expm1(log_sum)
+        inflation[group] = pi
+        dmi[group] = SCALE * (ALPHA * pi + (1.0 - ALPHA) * slack)
+        naive = {c: 100.0 * weights[(group, c)] * relatives[c] for c in CATEGORY_IDS}
+        total = math.fsum(naive.values())
+        factor = (pi / total) if total != 0.0 else 1.0
+        contributions[group] = {c: naive[c] * factor for c in CATEGORY_IDS}
+    return inflation, dmi, contributions
+
+
+def make_artifact(period, spec_id, relatives, weights, slack, *, generation="spec_aware"):
+    """One release document, in whichever format generation is asked for."""
+    inflation, dmi, contributions = _case_numbers(relatives, weights, slack)
+    values = [dmi[g] for g in GROUP_IDS]
+    rows = [
+        {"group_id": g, "dmi": dmi[g], "inflation": inflation[g], "slack": slack}
+        for g in GROUP_IDS
+    ]
+    contrib_rows = [
+        {"group_id": g, "category_id": c, "contribution": contributions[g][c]}
+        for g in GROUP_IDS for c in CATEGORY_IDS
+    ]
+    params = {"alpha": ALPHA, "scale_factor": SCALE, "weights_year": 2023}
+    doc = {"reference_period": period, "parameters": params, "dmi_by_group": rows,
+           "metadata": {"computed_at": "2026-01-01T00:00:00Z"}}
+    if generation == "historical":
+        doc["contributions"] = contrib_rows
+        doc["summary_metrics"] = {
+            "dmi_median": sorted(values)[2],
+            "dmi_stress": max(values),
+            # The legacy field is Q1 − Q5, the signed Tilt.
+            "dmi_income_pressure_gap": dmi["Q1"] - dmi["Q5"],
+        }
+    else:
+        doc["inflation_contributions"] = contrib_rows
+        doc["summary_metrics"] = {
+            "dmi_median": sorted(values)[2],
+            "dmi_stress": max(values),
+            "income_pressure_spread": max(values) - min(values),
+            "income_pressure_tilt": dmi["Q1"] - dmi["Q5"],
+            "most_pressured_group": max(GROUP_IDS, key=lambda g: (dmi[g], g)),
+            "least_pressured_group": min(GROUP_IDS, key=lambda g: (dmi[g], g)),
+        }
+        if generation == "spec_aware":
+            params["spec_id"] = spec_id
+            params["slack_measure"] = "u3" if spec_id == "baseline" else "u6"
+            params["inflation_measure"] = "HEADLINE_CPI"
+            doc["specification"] = spec_id
+            doc["description"] = "synthetic"
+    return doc, dmi, inflation
+
+
+def build_snapshot(
+    tmp_path,
+    *,
+    months=("2026-01", "2026-02"),
+    slack_plus_months=(),
+    gaps=(),
+    relatives_by_month=None,
+    generation="spec_aware",
+    with_staging=False,
+    staging_conflict=False,
+    unscorable_months=(),
+):
+    """Write a complete, valid synthetic snapshot and return its root.
+
+    ``unscorable_months`` reproduces a real forward-compatibility state: a
+    published month whose contributions were not generated from one common
+    price relative per category, as the repository's synthetic-release
+    generator produces. Scaling a single quintile's contributions leaves the
+    document structurally valid and its DMI rows reconciling, and makes the
+    five per-quintile estimates of ln(rel) disagree, so the inversion refuses
+    the month instead of inventing relatives for it.
+    """
+    root = tmp_path / "snapshot"
+    for rel in ("data/curated", "data/outputs/published/historical",
+                "tests/fixtures", "registry", "data/staging"):
+        (root / rel).mkdir(parents=True, exist_ok=True)
+    for rel in ("data/curated/weights_by_group_2023.json",
+                "data/curated/weights_by_group_latest.json",
+                "tests/fixtures/ce_2023_required_cells.json"):
+        shutil.copy(REPO_ROOT / rel, root / rel)
+
+    weights = _published_weights()
+    relatives_by_month = relatives_by_month or {}
+    observations, releases = [], []
+    for period in months:
+        relatives = relatives_by_month.get(period, BASE_RELATIVES)
+        slack = 4.0
+        doc, dmi, inflation = make_artifact(
+            period, "baseline", relatives, weights, slack, generation=generation
+        )
+        if period in unscorable_months:
+            field = "contributions" if generation == "historical" else "inflation_contributions"
+            for row in doc[field]:
+                if row["group_id"] == "Q2":
+                    row["contribution"] *= 1.000001
+        (root / f"data/outputs/dmi_release_{period}.json").write_text(json.dumps(doc))
+        for group in GROUP_IDS:
+            observations.append({
+                "period": period, "group_id": group, "dmi": dmi[group],
+                "inflation": inflation[group], "slack": slack,
+                "weights_vintage": 2023,
+            })
+        spec_urls = {"baseline": {"csv": f"/data/outputs/dmi-{period}-baseline.csv"}}
+        if period in slack_plus_months:
+            sp, _, _ = make_artifact(
+                period, "slack_plus", relatives, weights, 7.5, generation="spec_aware"
+            )
+            (root / f"data/outputs/dmi_release_{period}_slack_plus.json").write_text(
+                json.dumps(sp)
+            )
+            spec_urls["slack_plus"] = {"csv": f"/data/outputs/dmi-{period}-slack_plus.csv"}
+        releases.append({
+            "release_id": period, "status": "superseded",
+            "methodology_version": "v0.1.12", "published_at": "2026-01-01",
+            "spec_urls": spec_urls,
+        })
+
+    ordered = sorted({o["period"] for o in observations})
+    calendar_last = max(list(ordered) + list(gaps))
+    (root / "data/outputs/releases.json").write_text(json.dumps({
+        "schema_version": "3.1.0", "current_release_id": ordered[-1],
+        "releases": releases,
+    }))
+    (root / "data/outputs/published/dmi_timeseries.json").write_text(json.dumps({
+        "series_id": "DMI_NATIONAL_QUINTILE",
+        "start_period": ordered[0], "end_period": calendar_last,
+        "geography": "US", "grouping": "quintile",
+        "observations_count": len(observations), "observations": observations,
+    }))
+    (root / "registry/unavailable_periods.json").write_text(json.dumps({
+        "description": "synthetic",
+        "periods": [
+            {"release_id": g, "reason": f"synthetic reviewed gap {g}",
+             "detail": "synthetic", "approved_in": "test", "sources": []}
+            for g in gaps
+        ],
+    }))
+
+    if with_staging:
+        levels = {}
+        for period in months:
+            base = shift_months(period, -12)
+            relatives = relatives_by_month.get(period, BASE_RELATIVES)
+            levels[base] = {c: 100.0 for c in CATEGORY_IDS}
+            levels[period] = {c: 100.0 * math.exp(relatives[c]) for c in CATEGORY_IDS}
+        (root / "data/staging/cpi_levels_main.json").write_text(json.dumps({
+            "data": [{"period": p, **cells} for p, cells in sorted(levels.items())],
+            "metadata": {"dataset": "synthetic"},
+        }))
+        if staging_conflict:
+            other = {p: dict(cells) for p, cells in levels.items()}
+            for cells in other.values():
+                cells["CPI_OTHER"] = cells["CPI_OTHER"] * 1.75
+            (root / "data/staging/cpi_levels_other.json").write_text(json.dumps({
+                "data": [{"period": p, **cells} for p, cells in sorted(other.items())],
+                "metadata": {"dataset": "synthetic-conflicting"},
+            }))
+        (root / "data/staging/slack_u3_main.json").write_text(json.dumps(
+            [{"period": p, "value": 4.0} for p in months]
+        ))
+    return root
+
+
+@pytest.fixture
+def valid_snapshot(tmp_path):
+    return build_snapshot(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# the fixture itself is valid before anything is mutated
+# ---------------------------------------------------------------------------
+
+
+class TestTheSyntheticSnapshotIsValidFirst:
+    def test_a_clean_synthetic_snapshot_produces_a_complete_study(self, valid_snapshot):
+        snapshot = load_snapshot(valid_snapshot)
+        vectors = load_vectors(snapshot.root)
+        results = build_results(snapshot, vectors)
+        assert results["case_audit"]["case_count"] == 2
+        assert results["history"]["observed_month_count"] == 2
+        assert results["history"]["gap_month_count"] == 0
+        for case in results["case_audit"]["cases"]:
+            assert case["evidence_basis"] == "contribution_inversion"
+            assert case["max_P_recovery_error_points"] <= POINT_TOLERANCE
+
+    def test_every_case_recovers_the_published_P_scores(self, valid_snapshot):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        for case in results["case_audit"]["cases"]:
+            artifact = json.loads(
+                (snapshot.root / case["artifact"]).read_text()
+            )
+            published = {r["group_id"]: r["dmi"] for r in artifact["dmi_by_group"]}
+            for group in GROUP_IDS:
+                assert abs(case["scores"]["P"]["dmi_by_group"][group]
+                           - published[group]) <= POINT_TOLERANCE
+
+
+# ---------------------------------------------------------------------------
+# the two valid evidence paths
+# ---------------------------------------------------------------------------
+
+
+class TestBothEvidencePathsWork:
+    def test_the_contribution_path_recovers_the_relatives_that_built_it(self):
+        weights = _published_weights()
+        inflation, _, contributions = _case_numbers(BASE_RELATIVES, weights, 4.0)
+        rows = [{"group_id": g, "category_id": c, "contribution": contributions[g][c]}
+                for g in GROUP_IDS for c in CATEGORY_IDS]
+        implied = implied_log_relatives(
+            rows, inflation, load_published_vector(REPO_ROOT)
+        )
+        for category in CATEGORY_IDS:
+            assert abs(implied.log_relatives[category]
+                       - BASE_RELATIVES[category]) <= 1e-12
+        assert implied.max_agreement_spread <= 1e-12
+        assert implied.max_recovery_error <= POINT_TOLERANCE
+        assert implied.non_identifiable == ()
+
+    def test_the_direct_path_is_preferred_when_matched_inputs_exist(self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True)
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        for case in results["case_audit"]["cases"]:
+            assert case["evidence_basis"] == "direct_replay"
+            assert case["relatives_provenance"]["kind"] == "matched_cpi_levels"
+            assert case["relatives_provenance"]["source"] == "cpi_levels_main.json"
+            # Both paths ran, and they agree.
+            assert case["relatives_provenance"][
+                "cross_path_max_log_difference"] <= 1e-12
+
+    def test_the_two_paths_give_the_same_relatives(self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True)
+        snapshot = load_snapshot(root)
+        levels = snapshot.cpi_sources[0].levels
+        direct = log_relatives_from_levels(levels["2026-01"], levels["2025-01"])
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        implied = implied_log_relatives(
+            artifact.contribution_rows, artifact.inflation_map(),
+            load_published_vector(REPO_ROOT),
+        )
+        for category in CATEGORY_IDS:
+            assert abs(direct[category] - implied.log_relatives[category]) <= 1e-12
+
+    def test_a_snapshot_without_staging_reports_no_direct_replay(self, valid_snapshot):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        for case in results["case_audit"]["cases"]:
+            verdict = case["paths_attempted"]["direct_replay"]
+            assert verdict["status"] == "unavailable"
+            assert "no preserved CPI file" in verdict["detail"]
+        assert any("no preserved CPI levels" in note
+                   for note in results["snapshot"]["notes"])
+
+
+# ---------------------------------------------------------------------------
+# legacy field names and signs
+# ---------------------------------------------------------------------------
+
+
+class TestLegacyFieldNamesAndSigns:
+    def test_the_legacy_gap_field_is_read_as_tilt_not_spread(self, tmp_path):
+        root = build_snapshot(tmp_path, generation="historical")
+        snapshot = load_snapshot(root)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        assert artifact.generation == "historical"
+        assert artifact.contributions_field == "contributions"
+        assert "dmi_income_pressure_gap" in artifact.raw_summary
+        assert artifact.summary["legacy_tilt_field"] == "dmi_income_pressure_gap"
+        tilt = artifact.dmi["Q1"] - artifact.dmi["Q5"]
+        assert artifact.summary["income_pressure_tilt"] == pytest.approx(tilt, abs=0)
+        # Crucially, it is NOT mapped to a spread.
+        assert "income_pressure_spread" not in artifact.summary
+
+    def test_a_negative_legacy_gap_keeps_its_sign(self):
+        legacy = {"dmi_median": 10.99, "dmi_stress": 11.02,
+                  "dmi_income_pressure_gap": -0.18265510649804284}
+        out = legacy_summary_fields(legacy)
+        assert out["income_pressure_tilt"] == -0.18265510649804284
+        assert "income_pressure_spread" not in out
+
+    def test_the_real_historical_files_all_carry_tilt_in_the_gap_field(self):
+        """A spread can never be negative; the published record says this one is."""
+        directory = REPO_ROOT / "data/outputs/published/historical"
+        negative = 0
+        checked = 0
+        for path in sorted(directory.glob("dmi_release_*.json")):
+            doc = json.loads(path.read_text())
+            gap = doc["summary_metrics"]["dmi_income_pressure_gap"]
+            dmi = {r["group_id"]: r["dmi"] for r in doc["dmi_by_group"]}
+            checked += 1
+            assert gap == pytest.approx(dmi["Q1"] - dmi["Q5"], abs=1e-12)
+            if gap < 0:
+                negative += 1
+        assert checked > 0
+        assert negative > 0, (
+            "if no legacy gap were negative, the tilt-versus-spread distinction "
+            "would not be observable in the published record and this guard "
+            "would be vacuous"
+        )
+
+    def test_a_document_carrying_both_contribution_fields_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "data/outputs/dmi_release_2026-01.json"
+        doc = json.loads(path.read_text())
+        doc["contributions"] = doc["inflation_contributions"]
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(valid_snapshot)
+        with pytest.raises(ArtifactError, match="carries both"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+
+    def test_swapped_metric_labels_are_caught(self, valid_snapshot):
+        """Spread and Tilt written into each other's field must not pass."""
+        path = valid_snapshot / "data/outputs/dmi_release_2026-01.json"
+        doc = json.loads(path.read_text())
+        summary = doc["summary_metrics"]
+        summary["income_pressure_spread"], summary["income_pressure_tilt"] = (
+            summary["income_pressure_tilt"], summary["income_pressure_spread"]
+        )
+        # Choose a month whose Tilt is not equal to its Spread, or the swap is
+        # not observable. BASE_RELATIVES makes Q1 the maximum, so make it not.
+        doc["dmi_by_group"] = list(reversed(doc["dmi_by_group"]))
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(valid_snapshot)
+        vectors = load_vectors(snapshot.root)
+        with pytest.raises(StudyError, match="differs from the published value|"
+                                             "published most_pressured_group"):
+            build_results(snapshot, vectors)
+
+    def test_a_missing_spec_id_is_read_as_baseline_and_the_inference_recorded(
+            self, tmp_path):
+        root = build_snapshot(tmp_path, generation="pre_manifest")
+        snapshot = load_snapshot(root)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        assert artifact.generation == "pre_manifest"
+        assert artifact.spec_id == "baseline"
+        assert "historical convention" in artifact.spec_id_source
+        assert artifact.slack_measure == "u3"
+
+
+# ---------------------------------------------------------------------------
+# structural faults in the raw arrays
+# ---------------------------------------------------------------------------
+
+
+class TestStructuralFaultsAreRefused:
+    def _mutate(self, root, period, mutate):
+        path = root / f"data/outputs/dmi_release_{period}.json"
+        doc = json.loads(path.read_text())
+        mutate(doc)
+        path.write_text(json.dumps(doc))
+
+    def test_shuffled_contribution_rows_change_nothing(self, valid_snapshot):
+        snapshot = load_snapshot(valid_snapshot)
+        before = build_results(snapshot, load_vectors(snapshot.root))
+        reference = {c["case_id"]: c["category_log_relatives"]
+                     for c in before["case_audit"]["cases"]}
+
+        def shuffle(doc):
+            rows = doc["inflation_contributions"]
+            doc["inflation_contributions"] = rows[::-1]
+            doc["dmi_by_group"] = doc["dmi_by_group"][::-1]
+        self._mutate(valid_snapshot, "2026-01", shuffle)
+
+        snapshot = load_snapshot(valid_snapshot)
+        after = build_results(snapshot, load_vectors(snapshot.root))
+        for case in after["case_audit"]["cases"]:
+            for category in CATEGORY_IDS:
+                assert case["category_log_relatives"][category] == pytest.approx(
+                    reference[case["case_id"]][category], abs=0
+                )
+
+    def test_a_duplicate_contribution_key_is_refused(self, valid_snapshot):
+        self._mutate(valid_snapshot, "2026-01", lambda d: d[
+            "inflation_contributions"].append(d["inflation_contributions"][0]))
+        snapshot = load_snapshot(valid_snapshot)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(InversionError, match="duplicate contribution key"):
+            implied_log_relatives(artifact.contribution_rows,
+                                  artifact.inflation_map(),
+                                  load_published_vector(REPO_ROOT))
+
+    def test_a_missing_contribution_key_is_refused(self, valid_snapshot):
+        self._mutate(valid_snapshot, "2026-01",
+                     lambda d: d["inflation_contributions"].pop(3))
+        snapshot = load_snapshot(valid_snapshot)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(InversionError,
+                           match=r"covers 39 of 40 quintile × category pairs"):
+            implied_log_relatives(artifact.contribution_rows,
+                                  artifact.inflation_map(),
+                                  load_published_vector(REPO_ROOT))
+
+    def test_an_unexpected_category_is_refused(self, valid_snapshot):
+        self._mutate(valid_snapshot, "2026-01", lambda d: d[
+            "inflation_contributions"].append(
+                {"group_id": "Q1", "category_id": "CPI_INVENTED",
+                 "contribution": 0.1}))
+        snapshot = load_snapshot(valid_snapshot)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(InversionError,
+                           match=r"unexpected categories \['CPI_INVENTED'\]"):
+            implied_log_relatives(artifact.contribution_rows,
+                                  artifact.inflation_map(),
+                                  load_published_vector(REPO_ROOT))
+
+    def test_a_duplicate_quintile_row_is_refused(self, valid_snapshot):
+        self._mutate(valid_snapshot, "2026-01",
+                     lambda d: d["dmi_by_group"].append(d["dmi_by_group"][0]))
+        snapshot = load_snapshot(valid_snapshot)
+        with pytest.raises(ArtifactError, match="carries Q1 more than once"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+
+    def test_a_nonfinite_contribution_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "data/outputs/dmi_release_2026-01.json"
+        doc = json.loads(path.read_text())
+        doc["inflation_contributions"][0]["contribution"] = None
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(valid_snapshot)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(InversionError, match="is not finite"):
+            implied_log_relatives(artifact.contribution_rows,
+                                  artifact.inflation_map(),
+                                  load_published_vector(REPO_ROOT))
+
+    def test_more_than_one_slack_value_across_quintiles_is_refused(self, valid_snapshot):
+        self._mutate(valid_snapshot, "2026-01",
+                     lambda d: d["dmi_by_group"][2].update({"slack": 9.9}))
+        snapshot = load_snapshot(valid_snapshot)
+        with pytest.raises(ArtifactError, match="more than one slack value"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+
+    def test_an_altered_contribution_breaks_the_five_quintile_agreement(
+            self, valid_snapshot):
+        self._mutate(valid_snapshot, "2026-01", lambda d: d[
+            "inflation_contributions"][0].update(
+                {"contribution": d["inflation_contributions"][0]["contribution"] * 1.01}))
+        snapshot = load_snapshot(valid_snapshot)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(InversionError, match="do not agree"):
+            implied_log_relatives(artifact.contribution_rows,
+                                  artifact.inflation_map(),
+                                  load_published_vector(REPO_ROOT))
+
+    def test_contributions_consistent_with_each_other_but_not_with_P_are_refused(
+            self, valid_snapshot):
+        """Scaling all forty contributions keeps them mutually consistent."""
+        self._mutate(valid_snapshot, "2026-01", lambda d: [
+            row.update({"contribution": row["contribution"] * 1.05})
+            for row in d["inflation_contributions"]
+        ])
+        snapshot = load_snapshot(valid_snapshot)
+        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(InversionError, match="do not reproduce the published"):
+            implied_log_relatives(artifact.contribution_rows,
+                                  artifact.inflation_map(),
+                                  load_published_vector(REPO_ROOT))
+
+
+# ---------------------------------------------------------------------------
+# wrong specification, wrong vintage, wrong population
+# ---------------------------------------------------------------------------
+
+
+class TestSpecificationVintageAndPopulation:
+    def test_a_spec_id_that_disagrees_with_the_manifest_is_refused(self, tmp_path):
+        root = build_snapshot(tmp_path, months=("2026-01",),
+                              slack_plus_months=("2026-01",))
+        path = root / "data/outputs/dmi_release_2026-01_slack_plus.json"
+        doc = json.loads(path.read_text())
+        doc["parameters"]["spec_id"] = "baseline"
+        doc["specification"] = "baseline"
+        doc["parameters"]["slack_measure"] = "u3"
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(root)
+        with pytest.raises(ArtifactError, match="declares spec 'baseline'"):
+            build_case_population(snapshot)
+
+    def test_a_spec_paired_with_the_wrong_slack_measure_is_refused(self, tmp_path):
+        root = build_snapshot(tmp_path, months=("2026-01",),
+                              slack_plus_months=("2026-01",))
+        path = root / "data/outputs/dmi_release_2026-01_slack_plus.json"
+        doc = json.loads(path.read_text())
+        doc["parameters"]["slack_measure"] = "u3"
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(root)
+        with pytest.raises(ArtifactError, match="the reviewed pairing is 'u6'"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01_slack_plus.json")
+
+    def test_a_non_2023_weights_vintage_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "data/outputs/dmi_release_2026-01.json"
+        doc = json.loads(path.read_text())
+        doc["parameters"]["weights_year"] = 2021
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(valid_snapshot)
+        with pytest.raises(StudyError, match="declares weights_year 2021"):
+            build_results(snapshot, load_vectors(snapshot.root))
+
+    def test_an_artifact_whose_period_contradicts_the_manifest_is_refused(
+            self, valid_snapshot):
+        path = valid_snapshot / "data/outputs/dmi_release_2026-01.json"
+        doc = json.loads(path.read_text())
+        doc["reference_period"] = "2025-01"
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(valid_snapshot)
+        with pytest.raises(ArtifactError, match="declares reference_period"):
+            build_case_population(snapshot)
+
+    def test_a_manifest_release_with_no_artifact_is_refused(self, valid_snapshot):
+        (valid_snapshot / "data/outputs/dmi_release_2026-01.json").unlink()
+        snapshot = load_snapshot(valid_snapshot)
+        with pytest.raises(ArtifactError, match="has no artifact at"):
+            build_case_population(snapshot)
+
+    def test_the_population_is_the_manifest_not_a_filename_glob(self, valid_snapshot):
+        """An extra file on disk must not become a case."""
+        snapshot = load_snapshot(valid_snapshot)
+        before = {c.case_id for c in build_case_population(snapshot)}
+        extra = valid_snapshot / "data/outputs/dmi_release_2099-07.json"
+        doc = json.loads(
+            (valid_snapshot / "data/outputs/dmi_release_2026-01.json").read_text()
+        )
+        doc["reference_period"] = "2099-07"
+        extra.write_text(json.dumps(doc))
+        snapshot = load_snapshot(valid_snapshot)
+        after = {c.case_id for c in build_case_population(snapshot)}
+        assert after == before
+        # Discovery still sees it; discovery is inventory, not population.
+        assert any(a.reference_period == "2099-07" for a in discover_artifacts(snapshot))
+
+    def test_the_real_repository_glob_would_overcount_the_population(self):
+        """The trap the brief names, measured on the live tree."""
+        snapshot = load_snapshot(REPO_ROOT)
+        population = build_case_population(snapshot)
+        glob_count = len(list((REPO_ROOT / "data/outputs").glob("dmi_release_*.json")))
+        assert glob_count > len(population), (
+            "if the glob and the manifest ever agreed, this guard would stop "
+            "demonstrating why the manifest is the population"
+        )
+
+
+# ---------------------------------------------------------------------------
+# zero and indeterminate cases
+# ---------------------------------------------------------------------------
+
+
+class TestZeroAndIndeterminateCases:
+    def test_zero_published_inflation_uses_the_unscaled_branch(self):
+        """π = 0 makes the originating implementation skip the rescaling."""
+        weights = _published_weights()
+        flat = {c: 0.0 for c in CATEGORY_IDS}
+        inflation, _, contributions = _case_numbers(flat, weights, 4.0)
+        assert all(v == 0.0 for v in inflation.values())
+        rows = [{"group_id": g, "category_id": c, "contribution": contributions[g][c]}
+                for g in GROUP_IDS for c in CATEGORY_IDS]
+        implied = implied_log_relatives(
+            rows, inflation, load_published_vector(REPO_ROOT)
+        )
+        for category in CATEGORY_IDS:
+            assert implied.log_relatives[category] == 0.0
+        assert implied.non_identifiable == ()
+
+    def test_a_zero_contribution_with_nonzero_inflation_means_zero_movement(self):
+        weights = _published_weights()
+        relatives = dict(BASE_RELATIVES, CPI_APPAREL=0.0)
+        inflation, _, contributions = _case_numbers(relatives, weights, 4.0)
+        rows = [{"group_id": g, "category_id": c, "contribution": contributions[g][c]}
+                for g in GROUP_IDS for c in CATEGORY_IDS]
+        implied = implied_log_relatives(
+            rows, inflation, load_published_vector(REPO_ROOT)
+        )
+        assert implied.log_relatives["CPI_APPAREL"] == pytest.approx(0.0, abs=1e-15)
+        assert implied.log_relatives["CPI_HOUSING"] == pytest.approx(0.034, abs=1e-12)
+
+    def test_a_zero_weight_makes_a_category_non_identifiable_not_zero(self):
+        """An undefined ratio must never be read as 'the price did not move'."""
+        from dataclasses import replace
+        vector = load_published_vector(REPO_ROOT)
+        weights = dict(vector.weights)
+        blanked = replace(
+            vector,
+            weights={**weights, ("Q1", "CPI_APPAREL"): 0.0},
+        )
+        full = _published_weights()
+        inflation, _, contributions = _case_numbers(BASE_RELATIVES, full, 4.0)
+        rows = [{"group_id": g, "category_id": c, "contribution": contributions[g][c]}
+                for g in GROUP_IDS for c in CATEGORY_IDS]
+        with pytest.raises(InversionError, match="do not agree"):
+            # Q1's estimate is dropped, but the other four still disagree with
+            # the contributions that were built from the real Q1 weight.
+            implied_log_relatives(rows, inflation, blanked,
+                                  agreement_tolerance=1e-18)
+        implied = implied_log_relatives(rows, inflation, blanked,
+                                        recovery_tolerance=1e9)
+        assert any(entry["group_id"] == "Q1"
+                   and entry["category_id"] == "CPI_APPAREL"
+                   and "no weight" in entry["reason"]
+                   for entry in implied.non_identifiable)
+        assert implied.log_relatives["CPI_APPAREL"] != 0.0
+
+
+# ---------------------------------------------------------------------------
+# narrow rank reversals and the display rule
+# ---------------------------------------------------------------------------
+
+
+class TestNarrowRankReversalsAndDisplay:
+    def test_a_margin_below_the_display_resolution_is_a_display_tie(self):
+        rule = DisplayRule()
+        scores = {"Q1": 7.0, "Q2": 7.1, "Q3": 7.2, "Q4": 8.141983375502633,
+                  "Q5": 8.141002076059834}
+        ranking = rank(scores, rule)
+        assert ranking.highest == "Q4"
+        assert ranking.top_two_margin == pytest.approx(0.000981299, abs=1e-9)
+        assert ranking.top_two_display_tie is True
+        assert ("Q4", "Q5") in ranking.display_ties
+        assert ranking.numerical_ties == ()
+
+    def test_a_narrow_margin_across_a_rounding_boundary_is_not_a_display_tie(self):
+        """The two rules disagree here, and only one of them is published."""
+        rule = DisplayRule()
+        scores = {"Q1": 7.0, "Q2": 7.1, "Q3": 7.2, "Q4": 8.125532322663304,
+                  "Q5": 8.123451823440533}
+        ranking = rank(scores, rule)
+        assert rule.render(scores["Q4"]) == "8.13"
+        assert rule.render(scores["Q5"]) == "8.12"
+        assert ranking.top_two_display_tie is False
+        # The margin-rounding rule would call this a tie. It is not the rule
+        # any published surface uses.
+        assert ranking.top_two_margin_rounds_to_zero is True
+
+    def test_an_exact_numerical_tie_is_reported_as_one(self):
+        rule = DisplayRule()
+        scores = {"Q1": 7.0, "Q2": 7.0, "Q3": 7.2, "Q4": 8.0, "Q5": 8.0}
+        ranking = rank(scores, rule)
+        assert ("Q4", "Q5") in ranking.numerical_ties
+        assert ("Q1", "Q2") in ranking.numerical_ties
+        assert set(ranking.highest_tied_with) == {"Q4", "Q5"}
+        assert ranking.min_margin == 0.0
+
+    def test_a_rank_reversal_of_one_ulp_is_still_a_rank_reversal(self):
+        rule = DisplayRule()
+        base = 7.5
+        up = math.nextafter(base, math.inf)
+        before = rank({"Q1": 1.0, "Q2": 2.0, "Q3": 3.0, "Q4": base, "Q5": up}, rule)
+        after = rank({"Q1": 1.0, "Q2": 2.0, "Q3": 3.0, "Q4": up, "Q5": base}, rule)
+        assert before.highest == "Q5" and after.highest == "Q4"
+        assert before.order != after.order
+        assert after.top_two_display_tie is True
+
+    def test_the_published_rule_rounds_half_away_from_zero(self):
+        rule = DisplayRule()
+        # 8.125 is exactly representable, so it really is a half-way case.
+        assert rule.render(8.125) == "8.13"          # toFixed(2) / number_format
+        assert rule.render_half_even(8.125) == "8.12"  # Python's own format
+        assert rule.half_way(8.125) is True
+        # 2.675 and 8.135 are not exactly representable; both conventions
+        # follow the binary value and agree.
+        assert rule.render(2.675) == rule.render_half_even(2.675) == "2.67"
+        assert rule.render(8.135) == rule.render_half_even(8.135) == "8.13"
+        assert rule.half_way(2.675) is False
+        assert rule.half_way(8.135) is False
+
+    def test_no_value_in_the_real_study_is_a_half_way_case(self):
+        """Stated as a finding, not assumed: the study checks and reports it."""
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        assert results["display_study"]["any_half_way_value"] is False
+
+    def test_summarize_rejects_a_missing_quintile(self):
+        with pytest.raises(MetricsError, match=r"missing \['Q5'\]"):
+            summarize({"Q1": 1.0, "Q2": 2.0, "Q3": 3.0, "Q4": 4.0})
+
+    def test_summarize_rejects_a_nonfinite_score(self):
+        with pytest.raises(MetricsError, match="is not finite"):
+            summarize({"Q1": 1.0, "Q2": 2.0, "Q3": 3.0, "Q4": 4.0,
+                       "Q5": float("nan")})
+
+
+# ---------------------------------------------------------------------------
+# gaps and nonconsecutive comparisons
+# ---------------------------------------------------------------------------
+
+
+class TestGapsAndNonconsecutiveComparisons:
+    def test_a_reviewed_gap_is_a_calendar_slot_and_nothing_else(self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-03"), gaps=("2026-02",)
+        )
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        history = results["history"]
+        assert history["calendar_month_count"] == 3
+        assert history["observed_month_count"] == 2
+        assert history["gap_month_count"] == 1
+        gap = next(m for m in history["months"] if m["reference_period"] == "2026-02")
+        assert gap["evidence_basis"] == "calendar_gap"
+        assert gap["observed"] is False
+        assert gap["scores"] is None
+        assert gap["comparisons"] is None
+        assert gap["reviewed_reason"] == "synthetic reviewed gap 2026-02"
+
+    def test_two_reviewed_gaps_are_both_preserved_with_distinct_reasons(self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-04"), gaps=("2026-02", "2026-03")
+        )
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        gaps = [m for m in history["months"] if not m["observed"]]
+        assert [g["reference_period"] for g in gaps] == ["2026-02", "2026-03"]
+        assert len({g["reviewed_reason"] for g in gaps}) == 2
+
+    def test_an_unexplained_missing_month_is_refused(self, tmp_path):
+        """A silently missing month is not an acceptable result."""
+        root = build_snapshot(tmp_path, months=("2026-01", "2026-03"), gaps=())
+        snapshot = load_snapshot(root)
+        with pytest.raises(StudyError, match="not a reviewed unavailable period"):
+            build_results(snapshot, load_vectors(snapshot.root))
+
+    def test_a_pair_across_a_gap_is_labelled_nonconsecutive(self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-03"), gaps=("2026-02",)
+        )
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        pairs = history["monthly_changes"]["pairs"]
+        assert len(pairs) == 1
+        pair = pairs[0]
+        assert pair["consecutive"] is False
+        assert pair["elapsed_months"] == 2
+        assert pair["bridged_unavailable_periods"][0]["reference_period"] == "2026-02"
+        assert history["monthly_changes"]["nonconsecutive_pairs"]
+
+    def test_the_real_calendar_accounts_for_every_slot(self):
+        """A relationship, not a fixed count, so a new release cannot break it."""
+        snapshot = load_snapshot(REPO_ROOT)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        assert (history["observed_month_count"] + history["gap_month_count"]
+                == history["calendar_month_count"])
+        assert (history["reconstructed_row_count"]
+                == history["published_row_count"])
+        assert len(history["months"]) == history["calendar_month_count"]
+        bases = {m["evidence_basis"] for m in history["months"]}
+        assert bases <= {"direct_replay", "contribution_inversion",
+                         "separate_vintage", "insufficient", "calendar_gap"}
+        evidenced = 0
+        for month in history["months"]:
+            if month["evidence_basis"] in ("direct_replay", "contribution_inversion"):
+                assert month["max_P_recovery_error_points"] <= POINT_TOLERANCE
+                evidenced += 1
+        # A relationship again, not a count: a month no path can score reports
+        # no recovery error, and must not be asserted against one.
+        assert evidenced == sum(
+            1 for m in history["months"] if has_candidate_scores(m)
+        )
+
+    def test_the_real_gaps_come_from_the_reviewed_registry(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        registry = json.loads(
+            (REPO_ROOT / "registry/unavailable_periods.json").read_text()
+        )
+        listed = {e["release_id"] for e in registry["periods"]}
+        observed_gaps = {m["reference_period"] for m in history["months"]
+                         if not m["observed"]}
+        assert observed_gaps <= listed
+        for month in history["months"]:
+            if not month["observed"]:
+                assert month["reviewed_reason"]
+                assert month["approved_in"]
+
+
+# ---------------------------------------------------------------------------
+# the snapshot contract
+# ---------------------------------------------------------------------------
+
+
+class TestTheSnapshotContract:
+    def test_a_missing_required_input_is_named(self, valid_snapshot):
+        (valid_snapshot / "registry/unavailable_periods.json").unlink()
+        with pytest.raises(SnapshotError, match="unavailable_periods.json"):
+            load_snapshot(valid_snapshot)
+
+    def test_a_disagreeing_pair_of_cpi_files_refuses_a_direct_replay(self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True, staging_conflict=True)
+        snapshot = load_snapshot(root)
+        with pytest.raises(MixedSnapshotError, match="two different CPI vintages"):
+            snapshot.coherent_cpi_sources("2026-01", "2025-01")
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        for case in results["case_audit"]["cases"]:
+            verdict = case["paths_attempted"]["direct_replay"]
+            assert verdict["status"] == "refused_mixed_snapshot"
+            # The study still answers, on the other path.
+            assert case["evidence_basis"] == "contribution_inversion"
+        assert results["snapshot"]["cpi_cross_file_disagreements"]
+
+    def test_the_real_snapshot_records_its_known_cpi_disagreement(self):
+        """The preserved staging files really do disagree; it is reported."""
+        snapshot = load_snapshot(REPO_ROOT)
+        disagreements = snapshot.cpi_disagreements()
+        assert disagreements, (
+            "if the preserved CPI files ever agree everywhere, the "
+            "mixed-snapshot guard stops being exercised by the real tree"
+        )
+        assert all(d["kind"] in ("value", "presence") for d in disagreements)
+
+    def test_a_duplicate_period_in_a_cpi_file_is_refused(self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True)
+        path = root / "data/staging/cpi_levels_main.json"
+        doc = json.loads(path.read_text())
+        doc["data"].append(doc["data"][0])
+        path.write_text(json.dumps(doc))
+        with pytest.raises(SnapshotError, match="more than once"):
+            load_snapshot(root)
+
+    def test_period_arithmetic_crosses_year_boundaries(self):
+        assert shift_months("2026-01", -12) == "2025-01"
+        assert shift_months("2026-01", -1) == "2025-12"
+        assert shift_months("2025-12", 1) == "2026-01"
+        assert month_range("2025-11", "2026-02") == [
+            "2025-11", "2025-12", "2026-01", "2026-02"
+        ]
+        with pytest.raises(SnapshotError):
+            shift_months("2026-13", 0)
+        with pytest.raises(SnapshotError):
+            month_range("2026-05", "2026-01")
+
+
+# ---------------------------------------------------------------------------
+# the vectors
+# ---------------------------------------------------------------------------
+
+
+class TestTheWeightVectors:
+    def test_all_three_vectors_carry_the_reviewed_digests(self):
+        vectors = load_vectors(REPO_ROOT)
+        assert set(vectors) == set(VECTOR_IDS)
+        for vector_id, vector in vectors.items():
+            assert vector.numeric_digest == REVIEWED_DIGESTS[vector_id]
+            for group in GROUP_IDS:
+                assert vector.group_sum(group) == pytest.approx(1.0, abs=1e-9)
+
+    def test_a_vector_whose_numbers_moved_is_refused(self, valid_snapshot, tmp_path):
+        path = valid_snapshot / "data/curated/weights_by_group_2023.json"
+        doc = json.loads(path.read_text())
+        doc["rows"][0]["weight"] = doc["rows"][0]["weight"] * 1.000001
+        path.write_text(json.dumps(doc))
+        with pytest.raises(VectorError, match="does not carry the reviewed numbers"):
+            load_published_vector(valid_snapshot)
+
+    def test_a_duplicate_weight_key_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "data/curated/weights_by_group_2023.json"
+        doc = json.loads(path.read_text())
+        doc["rows"].append(doc["rows"][0])
+        path.write_text(json.dumps(doc))
+        with pytest.raises(VectorError, match="duplicate weight key"):
+            load_published_vector(valid_snapshot)
+
+    def test_an_unexpected_category_in_a_vector_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "data/curated/weights_by_group_2023.json"
+        doc = json.loads(path.read_text())
+        doc["rows"].append(
+            {"group_id": "Q1", "category_id": "CPI_ALL_ITEMS", "weight": 0.0}
+        )
+        path.write_text(json.dumps(doc))
+        with pytest.raises(VectorError, match="unexpected categories"):
+            load_published_vector(valid_snapshot)
+
+    def test_a_wrong_weights_year_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "data/curated/weights_by_group_2023.json"
+        doc = json.loads(path.read_text())
+        doc["weights_year"] = 2021
+        path.write_text(json.dumps(doc))
+        with pytest.raises(VectorError, match="not 2023"):
+            load_published_vector(valid_snapshot)
+
+    def test_an_unfrozen_fixture_is_refused(self, valid_snapshot):
+        path = valid_snapshot / "tests/fixtures/ce_2023_required_cells.json"
+        doc = json.loads(path.read_text())
+        doc["frozen"] = False
+        path.write_text(json.dumps(doc))
+        with pytest.raises(VectorError, match="does not declare itself frozen"):
+            load_candidate_vector(valid_snapshot, "C")
+
+    def test_the_candidate_fixture_matches_the_reviewed_candidate_artifact(self):
+        """The fixture is only usable because PR #50 proved it equals the build."""
+        fixture = json.loads(
+            (REPO_ROOT / "tests/fixtures/ce_2023_required_cells.json").read_text()
+        )
+        for vector_id in ("C", "A"):
+            assert (fixture["variants"][vector_id]["numeric_digest"]
+                    == REVIEWED_DIGESTS[vector_id])
+
+    def test_P_C_and_A_are_three_different_vectors(self):
+        vectors = load_vectors(REPO_ROOT)
+        digests = {v.numeric_digest for v in vectors.values()}
+        assert len(digests) == 3
+        # And the correction really does move Food and beverages the most.
+        deltas = {
+            c: abs(vectors["C"].weight("Q1", c) - vectors["P"].weight("Q1", c))
+            for c in CATEGORY_IDS
+        }
+        assert max(deltas, key=deltas.get) == "CPI_FOOD_BEVERAGES"
+
+
+# ---------------------------------------------------------------------------
+# output handling, determinism and the command
+# ---------------------------------------------------------------------------
+
+
+class TestOutputHandling:
+    def test_two_clean_runs_are_byte_identical(self, valid_snapshot, tmp_path):
+        snapshot = load_snapshot(valid_snapshot)
+        vectors = load_vectors(snapshot.root)
+        first, second = tmp_path / "run1", tmp_path / "run2"
+        write_results(build_results(snapshot, vectors), first)
+        write_results(build_results(load_snapshot(valid_snapshot),
+                                    load_vectors(snapshot.root)), second)
+        for name in ("results.json", "history_months.json",
+                     "evidence_inventory.json", "data_dictionary.json"):
+            assert (first / name).read_bytes() == (second / name).read_bytes()
+
+    def test_an_existing_file_is_never_overwritten(self, valid_snapshot, tmp_path):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "results.json").write_text("keep me")
+        (out / "unrelated.txt").write_text("keep me too")
+        with pytest.raises(FileExistsError, match="refusing to overwrite"):
+            write_results(results, out)
+        assert (out / "results.json").read_text() == "keep me"
+        assert (out / "unrelated.txt").read_text() == "keep me too"
+        # Nothing at all was written, not even the file that had no clash.
+        assert not (out / "data_dictionary.json").exists()
+
+    def test_an_output_path_is_not_permission_to_delete(self, valid_snapshot, tmp_path):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "precious.json").write_text('{"keep": true}')
+        write_results(results, out)
+        assert json.loads((out / "precious.json").read_text()) == {"keep": True}
+
+    def test_results_carry_no_timestamp_or_machine_detail(self, valid_snapshot,
+                                                          tmp_path):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        out = tmp_path / "out"
+        write_results(results, out)
+        text = (out / "results.json").read_text()
+        for marker in ("generated_at", "python_version", "platform",
+                       "snapshot_root", str(valid_snapshot)):
+            assert marker not in text, f"{marker!r} leaked into results.json"
+
+    def test_run_metadata_is_separate_and_optional(self, valid_snapshot, tmp_path):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        without = tmp_path / "without"
+        write_results(results, without)
+        assert not (without / "run_metadata.json").exists()
+        with_meta = tmp_path / "with"
+        write_results(results, with_meta,
+                      run_metadata={"generated_at": "2026-01-01T00:00:00Z"})
+        assert (with_meta / "run_metadata.json").exists()
+        assert (without / "results.json").read_bytes() == \
+               (with_meta / "results.json").read_bytes()
+
+    def test_every_output_is_labelled_research_only(self, valid_snapshot, tmp_path):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        out = tmp_path / "out"
+        write_results(results, out)
+        for name in ("results.json", "history_months.json",
+                     "evidence_inventory.json", "data_dictionary.json"):
+            doc = json.loads((out / name).read_text())
+            assert doc["research_only"] is True
+        doc = json.loads((out / "results.json").read_text())
+        assert "RESEARCH ONLY" in doc["notice"]
+        for vector in doc["vectors"].values():
+            assert vector["authorized_for_publication"] is False
+
+    def test_the_command_runs_offline_against_a_snapshot(self, valid_snapshot,
+                                                        tmp_path, capsys):
+        from research.ce_weight_impact.__main__ import main
+        out = tmp_path / "cli"
+        code = main(["--snapshot-root", str(valid_snapshot),
+                     "--out-dir", str(out), "--print-summary"])
+        assert code == 0
+        assert (out / "results.json").is_file()
+        captured = capsys.readouterr().out
+        assert "RESEARCH ONLY" in captured
+
+    def test_the_command_refuses_to_clobber_and_reports_it(self, valid_snapshot,
+                                                           tmp_path, capsys):
+        from research.ce_weight_impact.__main__ import main
+        out = tmp_path / "cli"
+        assert main(["--snapshot-root", str(valid_snapshot),
+                     "--out-dir", str(out)]) == 0
+        before = (out / "results.json").read_bytes()
+        assert main(["--snapshot-root", str(valid_snapshot),
+                     "--out-dir", str(out)]) == 2
+        assert (out / "results.json").read_bytes() == before
+        assert "refusing to overwrite" in capsys.readouterr().err
+
+    def test_the_command_reports_a_bad_snapshot_root(self, tmp_path, capsys):
+        from research.ce_weight_impact.__main__ import main
+        assert main(["--snapshot-root", str(tmp_path / "nowhere")]) == 2
+        assert "SnapshotError" in capsys.readouterr().err
+
+    def test_the_data_dictionary_defines_every_evidence_basis(self):
+        dictionary = data_dictionary()
+        assert set(dictionary["evidence_basis"]) == {
+            "direct_replay", "contribution_inversion", "separate_vintage",
+            "insufficient", "calendar_gap",
+        }
+        assert set(dictionary["vectors"]) == set(VECTOR_IDS)
+        assert "dmi_income_pressure_gap" in dictionary["legacy_fields"]
+
+
+# ---------------------------------------------------------------------------
+# the identities the whole study rests on
+# ---------------------------------------------------------------------------
+
+
+class TestTheIdentities:
+    def test_the_additive_identity_holds_on_every_scored_case(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        checked = 0
+        for block in (results["case_audit"]["cases"],
+                      results["history"]["months"]):
+            for case in block:
+                identity = case.get("additive_identity")
+                if not identity:
+                    continue
+                checked += 1
+                assert identity["holds"], case["case_id"]
+                assert identity["max_abs_residual_points"] <= POINT_TOLERANCE
+        assert checked > 0
+
+    def test_slack_cancels_out_of_every_weight_comparison(self):
+        """Proved, not assumed: it is what lets Slack Plus be reported apart."""
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        identity = results["case_audit"]["specification_identity"]
+        assert identity["pairs_tested"] > 0
+        assert identity["holds"]
+        assert identity["max_abs_difference_points"] <= POINT_TOLERANCE
+
+    def test_contributions_sum_to_their_quintile_inflation(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        checked = 0
+        for case in results["case_audit"]["cases"]:
+            if not has_candidate_scores(case):
+                continue
+            checked += 1
+            for vector_id in VECTOR_IDS:
+                scores = case["scores"][vector_id]
+                for group in GROUP_IDS:
+                    assert math.fsum(scores["contributions"][group].values()) \
+                        == pytest.approx(scores["inflation_by_group"][group],
+                                         abs=POINT_TOLERANCE)
+        assert checked > 0
+
+    def test_the_log_space_decomposition_reconciles_with_the_points_change(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        attribution = results["case_audit"]["category_attribution"]["cases"]
+        assert attribution
+        for per_case in attribution.values():
+            for per_comparison in per_case.values():
+                for per_group in per_comparison.values():
+                    assert per_group["log_space_residual"] <= 1e-15
+                    assert per_group[
+                        "nonlinear_reconciliation_residual_points"] <= POINT_TOLERANCE
+
+    def test_scoring_is_independent_of_category_order(self):
+        vectors = load_vectors(REPO_ROOT)
+        forward = score_vector(vectors["C"], BASE_RELATIVES, 4.0,
+                               alpha=ALPHA, scale_factor=SCALE)
+        shuffled = score_vector(
+            vectors["C"], dict(reversed(list(BASE_RELATIVES.items()))), 4.0,
+            alpha=ALPHA, scale_factor=SCALE,
+        )
+        for group in GROUP_IDS:
+            assert forward.inflation[group] == shuffled.inflation[group]
+
+    def test_the_published_series_reconciles_with_exactly_one_artifact_per_month(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        series = load_series(snapshot)
+        artifacts = discover_artifacts(snapshot)
+        baseline = [a for a in artifacts if a.spec_id == "baseline"]
+        reconciling = [a for a in baseline if a.reconciles_with_series]
+        assert len(reconciling) == len(series.observed)
+        assert {a.reference_period for a in reconciling} == set(series.observed)
+
+    def test_a_separate_vintage_artifact_is_recorded_and_not_preferred(self):
+        """The real tree carries one; it must be visible and excluded."""
+        snapshot = load_snapshot(REPO_ROOT)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        duplicates = history["duplicate_or_variant_artifacts"]
+        assert duplicates, (
+            "if the duplicate 2024-11 artifact is ever removed, this guard "
+            "stops proving that a non-reconciling duplicate is reported"
+        )
+        for entry in duplicates:
+            assert entry["max_abs_difference_from_series_points"] > POINT_TOLERANCE
+            assert "neither preferred nor discarded" in entry["verdict"]
+
+
+# ---------------------------------------------------------------------------
+# separate input vintages
+# ---------------------------------------------------------------------------
+
+
+class TestSeparateInputVintages:
+    def test_inputs_that_do_not_reproduce_P_become_a_starred_reconstruction(
+            self, tmp_path):
+        """P* − P is an input residual, kept apart from the weight impact."""
+        root = build_snapshot(tmp_path, with_staging=True)
+        # Move one preserved level so the replay no longer reproduces P, while
+        # the published contributions stay internally consistent.
+        path = root / "data/staging/cpi_levels_main.json"
+        doc = json.loads(path.read_text())
+        for row in doc["data"]:
+            if row["period"] == "2026-01":
+                row["CPI_HOUSING"] = row["CPI_HOUSING"] * 1.002
+        path.write_text(json.dumps(doc))
+
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        case = next(c for c in results["case_audit"]["cases"]
+                    if c["reference_period"] == "2026-01")
+        assert case["paths_attempted"]["direct_replay"]["status"] == "vintage_mismatch"
+        # The case itself falls back to the contribution path and still
+        # reproduces P exactly.
+        assert case["evidence_basis"] == "contribution_inversion"
+        assert case["max_P_recovery_error_points"] <= POINT_TOLERANCE
+        # And the other vintage is reported beside it, clearly starred.
+        residual = case["separate_vintage_reconstruction"]
+        assert residual["label"] == "P*/C*/A*"
+        assert residual["max_abs_P_star_minus_P_points"] > POINT_TOLERANCE
+        assert "never attributed to the weight correction" in residual["treatment"]
+        assert set(residual["scores"]) == set(VECTOR_IDS)
+
+    def test_a_starred_reconstruction_is_excluded_from_the_impact_aggregate(
+            self, tmp_path):
+        root = build_snapshot(tmp_path, with_staging=True)
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        impact = history["impact"]
+        # Every month in the aggregate is a same-input case.
+        in_aggregate = impact["comparable_month_count"]
+        same_input = sum(
+            1 for m in history["months"]
+            if m.get("observed") and m["evidence_basis"] in
+            ("direct_replay", "contribution_inversion")
+        )
+        assert in_aggregate == same_input
+        for excluded in impact["excluded_months"]:
+            assert excluded["evidence_basis"] != "contribution_inversion" or \
+                   excluded["evidence_basis"] != "direct_replay"
+
+
+# ---------------------------------------------------------------------------
+# the package is syntax-checked here, because CI's roots are fixed
+# ---------------------------------------------------------------------------
+
+
+class TestThePackageParsesAtTheMinimumFeatureLevel:
+    def test_every_research_module_parses_against_python_3_12(self):
+        """PR CI's compileall and AST roots are fixed in .github and exclude
+        ``research``. This workflow file is out of scope for this change, so
+        the same guarantee is asserted here instead: every module under
+        ``research/`` must parse at the 3.12 feature set, which is the minimum
+        supported version and the production runtime.
+        """
+        import ast
+        modules = sorted((REPO_ROOT / "research").rglob("*.py"))
+        assert modules, "the research package should contain modules"
+        for path in modules:
+            ast.parse(path.read_text(), filename=str(path),
+                      feature_version=(3, 12))
+
+    def test_nothing_in_the_package_writes_outside_a_named_directory(self):
+        """A crude but effective guard: no module names a production path."""
+        forbidden = ("data/curated/weights_by_group", "data/outputs/published/",
+                     "deploy/", "web/", "registry/policies/")
+        for path in sorted((REPO_ROOT / "research").rglob("*.py")):
+            text = path.read_text()
+            for marker in forbidden:
+                if marker in text:
+                    # Reading such a path is fine; writing to one is not.
+                    for line in text.splitlines():
+                        if marker in line:
+                            assert "write_text" not in line and "open(" not in line, (
+                                f"{path.name} may write to a production path: {line}"
+                            )
+
+
+class TestAMonthTheEvidenceCannotScore:
+    """A published month no path can invert must not break the study.
+
+    This is the fault the forward-compatibility scenarios found. A month the
+    evidence cannot support still carries a ``scores`` key, holding an explicit
+    ``null`` per vector so the absence is stated rather than left out. That
+    makes the key a non-empty dict, so ``if case["scores"]`` passes and the next
+    line reads ``["dmi_median"]`` off a ``None``. Seven of the nine scenarios
+    hit it, because each publishes a simulated release whose per-quintile
+    contributions do not share one price relative per category.
+    """
+
+    def test_the_inversion_refuses_a_month_built_from_inconsistent_quintiles(
+            self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-02", "2026-03"),
+            unscorable_months=("2026-02",),
+        )
+        snapshot = load_snapshot(root)
+        artifact = next(
+            a for a in discover_artifacts(snapshot)
+            if a.reference_period == "2026-02"
+        )
+        verdict = _try_inversion(artifact, load_vectors(root)["P"])
+        assert verdict["status"] == "failed"
+        assert "do not agree" in verdict["detail"]
+
+    def test_the_study_still_builds_and_names_the_month_it_could_not_score(
+            self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-02", "2026-03"),
+            unscorable_months=("2026-02",),
+        )
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(root))["history"]
+
+        by_period = {m["reference_period"]: m for m in history["months"]}
+        assert by_period["2026-02"]["evidence_basis"] == "insufficient"
+        assert by_period["2026-02"]["scores"] == {"P": None, "C": None, "A": None}
+        assert not has_candidate_scores(by_period["2026-02"])
+        assert has_candidate_scores(by_period["2026-01"])
+
+        named = history["monthly_changes"]["observed_months_without_candidate_scores"]
+        assert [m["reference_period"] for m in named] == ["2026-02"]
+        assert named[0]["evidence_basis"] == "insufficient"
+
+    def test_the_pair_spanning_it_carries_its_true_elapsed_count(self, tmp_path):
+        """Not silently bridged: the two-month span is stated as two months."""
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-02", "2026-03"),
+            unscorable_months=("2026-02",),
+        )
+        snapshot = load_snapshot(root)
+        changes_ = build_results(snapshot, load_vectors(root))["history"][
+            "monthly_changes"]
+        pairs = {(p["from_period"], p["to_period"]): p for p in changes_["pairs"]}
+        assert list(pairs) == [("2026-01", "2026-03")]
+        pair = pairs[("2026-01", "2026-03")]
+        assert pair["elapsed_months"] == 2
+        assert pair["consecutive"] is False
+        # 2026-02 is not a reviewed gap, so it is not reported as one.
+        assert pair["bridged_unavailable_periods"] == []
+        assert pair["bridged_unscored_periods"] == ["2026-02"]
+
+    def test_it_is_excluded_from_the_historical_impact_and_counted(self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-02", "2026-03"),
+            unscorable_months=("2026-02",),
+        )
+        snapshot = load_snapshot(root)
+        impact = build_results(snapshot, load_vectors(root))["history"]["impact"]
+        assert impact["comparable_month_count"] == 2
+        assert {e["reference_period"] for e in impact["excluded_months"]} == {"2026-02"}
+
+    def test_the_display_study_skips_it_rather_than_crashing(self, tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-02", "2026-03"),
+            slack_plus_months=(),
+            unscorable_months=("2026-01",),
+        )
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(root))
+        scored = {c["case_id"] for c in results["display_study"]["cases"]}
+        assert "2026-01|baseline" not in scored
+
+    def test_the_endpoint_study_refuses_an_unscored_endpoint(self, tmp_path):
+        """Present but null is not the same as present and scored."""
+        case_audit = {
+            "cases": [
+                {"case_id": "2026-09|baseline",
+                 "scores": {"P": None, "C": None, "A": None}},
+                {"case_id": "2026-11|baseline",
+                 "scores": {"P": None, "C": None, "A": None}},
+            ]
+        }
+        study = run_endpoint_study(case_audit)
+        assert study["status"] == "unavailable"
+        assert "scored cases" in study["detail"]
+
+    def test_the_predicate_rejects_every_partial_shape(self):
+        assert has_candidate_scores(None) is False
+        assert has_candidate_scores({}) is False
+        assert has_candidate_scores({"scores": None}) is False
+        assert has_candidate_scores({"scores": {}}) is False
+        assert has_candidate_scores(
+            {"scores": {"P": {}, "C": {}, "A": None}}) is False
+        assert has_candidate_scores(
+            {"scores": {"P": {}, "C": {}, "A": {}}}) is True

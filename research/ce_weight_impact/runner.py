@@ -1,0 +1,277 @@
+"""Assemble one deterministic study run from one snapshot."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Dict, Mapping
+
+from .dictionary import RESULTS_SCHEMA_VERSION, data_dictionary
+from .metrics import DisplayRule
+from .snapshot import Snapshot, load_snapshot
+from .study import (
+    COMPARISONS,
+    POINT_TOLERANCE,
+    adjudicate_pr50,
+    run_case_audit,
+    run_display_study,
+    run_endpoint_study,
+    run_history,
+)
+from .vectors import (
+    CATEGORY_IDS,
+    GROUP_IDS,
+    REVIEWED_DIGESTS,
+    VECTOR_IDS,
+    VECTOR_ROLES,
+    WeightVector,
+    load_vectors,
+)
+
+#: Fixed banner on every artifact this package writes.
+RESEARCH_ONLY_NOTICE = (
+    "RESEARCH ONLY. Nothing in this document is published, approved, "
+    "activated or deployed. P remains the sole operationally recognized "
+    "weight identity; C is unapproved; A is the selected successor "
+    "methodology and is inactive pending separate authorization; the "
+    "publication hold is in force. These numbers do not restate any "
+    "published DMI observation."
+)
+
+#: Citations the study rests on, carried into the results.
+ATTRIBUTION = {
+    "methodology": {
+        "author": "Thomas C. Williams",
+        "title": "The Distributional Misery Index",
+        "version": "v0.4.6",
+        "url": "https://zenodo.org/records/21881671",
+        "sections_used": ["4", "8.3", "8.4"],
+    },
+    "expenditure_source": {
+        "publisher": "U.S. Bureau of Labor Statistics",
+        "program": "Consumer Expenditure Surveys",
+        "year": 2023,
+        "table": (
+            "Table 1101. Quintiles of income before taxes: Annual expenditure "
+            "means, shares, standard errors, and relative standard errors"
+        ),
+        "url": "https://www.bls.gov/opub/reports/consumer-expenditures/2023/home.htm",
+    },
+    "price_classification": {
+        "publisher": "U.S. Bureau of Labor Statistics",
+        "program": "Consumer Price Index relative importance",
+        "year": 2023,
+        "url": "https://www.bls.gov/cpi/tables/relative-importance/2023.htm",
+    },
+    "price_series_note": (
+        "C and A use the same combined price series as P: the eight weighted "
+        "CPI-U major-group indexes. A changes expenditure coverage only. It "
+        "does not estimate separate quintile-specific alcohol price changes, "
+        "and no alcohol-specific index is introduced anywhere in this study."
+    ),
+}
+
+
+def _vector_payload(vector: WeightVector) -> Dict[str, object]:
+    return {
+        "vector_id": vector.vector_id,
+        "role": vector.role,
+        "numeric_digest": vector.numeric_digest,
+        "numeric_digest_algorithm": "sha256/group|category|float.hex",
+        "mapping_id": vector.mapping_id,
+        "source_path": vector.source_path,
+        "authorized_for_publication": False,
+        "group_sums": {g: vector.group_sum(g) for g in GROUP_IDS},
+        "weights": {
+            g: {c: vector.weight(g, c) for c in CATEGORY_IDS} for g in GROUP_IDS
+        },
+    }
+
+
+def build_results(
+    snapshot: Snapshot,
+    vectors: Mapping[str, WeightVector],
+    *,
+    rule: DisplayRule | None = None,
+) -> Dict[str, object]:
+    """The whole study, as one deterministic document."""
+    rule = rule or DisplayRule()
+    case_audit = run_case_audit(snapshot, vectors, rule)
+    display = run_display_study(case_audit, rule)
+    adjudication = adjudicate_pr50(case_audit, display)
+    endpoints = run_endpoint_study(case_audit)
+    history = run_history(
+        snapshot, vectors, rule, [c["case_id"] for c in case_audit["cases"]]
+    )
+    return {
+        "research_only": True,
+        "notice": RESEARCH_ONLY_NOTICE,
+        "study": "ce_weight_impact",
+        "schema_version": RESULTS_SCHEMA_VERSION,
+        "question_1": (
+            "what did the correction and mapping change do in the 19 cases "
+            "discussed in dmianalysis/dmi#50?"
+        ),
+        "question_2": (
+            "how far back can the same analysis be supported, and which "
+            "economic conclusions change?"
+        ),
+        "attribution": ATTRIBUTION,
+        "comparisons_reported": [name for name, _, _ in COMPARISONS],
+        "point_tolerance": POINT_TOLERANCE,
+        "snapshot": {
+            "required_inputs": {
+                rel: digest for rel, digest in sorted(snapshot.inventory.items())
+            },
+            "cpi_sources": [
+                {"name": s.name, "relative_path": s.relative_path,
+                 "sha256": s.sha256, "period_count": len(s.levels),
+                 "first_period": min(s.levels), "last_period": max(s.levels)}
+                for s in snapshot.cpi_sources
+            ],
+            "slack_sources": [
+                {"name": s.name, "relative_path": s.relative_path,
+                 "sha256": s.sha256, "measure": s.measure,
+                 "period_count": len(s.values),
+                 "first_period": min(s.values), "last_period": max(s.values)}
+                for s in snapshot.slack_sources
+            ],
+            "cpi_cross_file_disagreements": snapshot.cpi_disagreements(),
+            "notes": list(snapshot.notes),
+        },
+        "vectors": {vid: _vector_payload(vectors[vid]) for vid in VECTOR_IDS},
+        "case_audit": case_audit,
+        "display_study": display,
+        "pr50_adjudication": adjudication,
+        "endpoint_study": endpoints,
+        "history": history,
+    }
+
+
+def evidence_inventory(results: Mapping[str, object]) -> Dict[str, object]:
+    """One flat row per calendar month: what supports it, and how well.
+
+    Small enough to read end to end, and complete: every slot the published
+    calendar defines appears exactly once, gap months included.
+    """
+    history = results["history"]
+    rows = []
+    for month in history["months"]:
+        row: Dict[str, object] = {
+            "reference_period": month["reference_period"],
+            "observed": month["observed"],
+            "evidence_basis": month["evidence_basis"],
+        }
+        if month["observed"]:
+            provenance = month.get("relatives_provenance") or {}
+            row.update({
+                "specification": month["specification"],
+                "artifact": month["artifact"],
+                "artifact_sha256": month["artifact_sha256"],
+                "artifact_generation": month["artifact_generation"],
+                "contributions_field": month["contributions_field"],
+                "weights_vintage_declared": month["weights_vintage_declared"],
+                "weights_vintage_verified": month["weights_vintage_verified"],
+                "provenance_kind": provenance.get("kind"),
+                "provenance_source": provenance.get("source")
+                                     or provenance.get("artifact"),
+                "max_P_recovery_error_points": month["max_P_recovery_error_points"],
+                "also_in_case_audit": month["also_in_case_audit"],
+                "duplicate_artifacts": month["duplicate_artifacts"],
+                "separate_vintage_reconstruction": (
+                    "separate_vintage_reconstruction" in month
+                ),
+                "candidate_values_present": month.get("scores") is not None,
+            })
+        else:
+            row.update({
+                "specification": None,
+                "reviewed_reason": month["reviewed_reason"],
+                "approved_in": month["approved_in"],
+                "candidate_values_present": False,
+                "note": month["note"],
+            })
+        rows.append(row)
+    return {
+        "research_only": True,
+        "notice": RESEARCH_ONLY_NOTICE,
+        "schema_version": RESULTS_SCHEMA_VERSION,
+        "calendar_source": history["calendar_source"],
+        "calendar_sha256": history["calendar_sha256"],
+        "calendar_month_count": history["calendar_month_count"],
+        "observed_month_count": history["observed_month_count"],
+        "gap_month_count": history["gap_month_count"],
+        "by_evidence_basis_counts": history["by_evidence_basis_counts"],
+        "slack_plus_case_months": history["slack_plus_coverage"][
+            "published_case_months"],
+        "months": rows,
+    }
+
+
+def write_results(
+    results: Mapping[str, object],
+    out_dir: Path,
+    *,
+    run_metadata: Mapping[str, object] | None = None,
+) -> Dict[str, Path]:
+    """Write the study into a directory, refusing to touch anything present.
+
+    An operator-supplied path is a destination, not permission to delete. The
+    directory is created if it does not exist; an existing file with one of
+    these names stops the run, and nothing at all is written.
+    """
+    out_dir = Path(out_dir)
+    # The per-month history is split out. It is the bulk of the study by
+    # volume and the least of it by argument: one file a reader can open and
+    # one they can query, rather than one they cannot do either with.
+    core = {k: v for k, v in results.items() if k != "history"}
+    core["history"] = {
+        k: v for k, v in results["history"].items() if k != "months"
+    }
+    core["history"]["months_file"] = "history_months.json"
+    payloads: Dict[str, object] = {
+        "results.json": core,
+        "history_months.json": {
+            "research_only": True,
+            "notice": RESEARCH_ONLY_NOTICE,
+            "schema_version": results["schema_version"],
+            "calendar_sha256": results["history"]["calendar_sha256"],
+            "month_count": len(results["history"]["months"]),
+            "months": results["history"]["months"],
+        },
+        "evidence_inventory.json": evidence_inventory(results),
+        "data_dictionary.json": data_dictionary(),
+    }
+    if run_metadata is not None:
+        payloads["run_metadata.json"] = run_metadata
+
+    if out_dir.exists() and not out_dir.is_dir():
+        raise FileExistsError(f"output path exists and is not a directory: {out_dir}")
+    clashes = [name for name in payloads if (out_dir / name).exists()]
+    if clashes:
+        raise FileExistsError(
+            f"refusing to overwrite existing file(s) in {out_dir}: {sorted(clashes)}. "
+            "Name an empty or new directory."
+        )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: Dict[str, Path] = {}
+    for name, payload in payloads.items():
+        path = out_dir / name
+        # sort_keys and a fixed separator make the bytes a function of the
+        # content alone, so two runs on one snapshot are byte-identical.
+        text = json.dumps(payload, indent=1, sort_keys=True,
+                          ensure_ascii=False, allow_nan=False) + "\n"
+        path.write_text(text, encoding="utf-8")
+        written[name] = path
+    return written
+
+
+def run(snapshot_root: Path, out_dir: Path | None = None,
+        run_metadata: Mapping[str, object] | None = None) -> Dict[str, object]:
+    """Load, study and optionally write. Returns the results document."""
+    snapshot = load_snapshot(Path(snapshot_root))
+    vectors = load_vectors(snapshot.root)
+    results = build_results(snapshot, vectors)
+    if out_dir is not None:
+        write_results(results, Path(out_dir), run_metadata=run_metadata)
+    return results
