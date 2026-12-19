@@ -2867,6 +2867,67 @@ def narrative_problems(text, results, months):
             f"from the published figures themselves, which cannot check the "
             f"inputs it works backwards from")
 
+    # --- every disagreement is not a contribution-only month ---
+    # The withdrawn claim said the cross-file disagreements all land on months
+    # the study reaches by inversion, so a direct replay could never be
+    # affected. December 2024 is the counterexample: a direct replay that
+    # carries two of the differences itself. The counterexample is derived by
+    # joining the recorded periods to each month's evidence basis, so it
+    # follows the study rather than a number written here.
+    disagreement_periods = {
+        row["period"] for row in results["snapshot"]["cpi_cross_file_disagreements"]
+    }
+    replayed_and_disagreeing = sorted(
+        m["reference_period"] for m in observed
+        if m["reference_period"] in disagreement_periods
+        and m["evidence_basis"] == "direct_replay")
+    retracted = re.compile(
+        r"was false|were false|no longer|retire|withdraw|not true|"
+        r"earlier phrasing|was wrong|turned out", re.I)
+    for match in re.finditer(
+            r"disagreements?\b[^.]{0,120}?\ball\s+fall\s+on\b|"
+            r"\bevery\s+(?:one\s+of\s+the\s+)?disagreements?\b[^.]{0,80}?"
+            r"\bfalls?\s+on\b|"
+            r"\ball\s+fall\s+on\s+months\b[^.]{0,80}?contribution",
+            text, re.I | re.S):
+        sentence = _enclosing_sentence(text, match.start())
+        if retracted.search(sentence):
+            continue
+        if not re.search(r"contribution|inver|reconstruct", sentence, re.I):
+            continue
+        if replayed_and_disagreeing:
+            problems.append(
+                f"the disagreements are said to fall only on months reached by "
+                f"contribution inversion; "
+                f"{', '.join(replayed_and_disagreeing)} "
+                f"{'is a direct replay' if len(replayed_and_disagreeing) == 1 else 'are direct replays'}"
+                f" and carries recorded differences")
+
+    # --- uniqueness claims must name the population they are true of ---
+    # "Exactly one published month rests on the substituted series" is true of
+    # the twelve months whose category could be assessed, not of the 189
+    # published ones. The qualification has to be in the same sentence.
+    assessed = [m for m in observed
+                if m["input_category"]["status"] != "not_assessed"]
+    unassessed = len(observed) - len(assessed)
+    for match in re.finditer(
+            r"(?:exactly|only|just)\s+one\s+published\s+month\b|"
+            r"\bthe\s+one\s+published\s+month\b|"
+            r"\bonly\s+published\s+month\b",
+            text, re.I):
+        sentence = _enclosing_sentence(text, match.start())
+        if not re.search(r"substitut|All items", sentence, re.I):
+            continue
+        if re.search(rf"assessed|{len(assessed)}\s+(?:of|published)|"
+                     rf"\b{unassessed}\b|could be (?:assessed|checked)|"
+                     rf"we could (?:assess|check)", sentence, re.I):
+            continue
+        problems.append(
+            f"a uniqueness claim is made across the published series; the "
+            f"category could be assessed for only {len(assessed)} of "
+            f"{len(observed)} observed months, and the other {unassessed} "
+            f"carry no verdict either way")
+
     # --- Food does not offset Transportation ---
     if re.search(r"Food[^.]{0,90}(dominates|outweighs|offsets)[^.]{0,60}Transport",
                  text, re.I):
@@ -3208,6 +3269,116 @@ class TestTheProseChecksCatchTheReviewedOverclaims:
         assert all(p[0] == "cpi_levels_2023_2024.json" for p in pairs)
         # every month carries exactly one disagreement per competing file
         assert all(sum(1 for r in rows if r["period"] == m) == 2 for m in periods)
+
+    def test_the_contribution_only_disagreement_claim_is_caught(self, study):
+        """The withdrawn sentence itself, through the checker.
+
+        The earlier wording said the recorded disagreements all land on months
+        the study reaches by inversion, so no direct replay could be touched.
+        December 2024 refutes it: a direct replay carrying two of the
+        differences. Counting the rows, which a neighbouring test does, never
+        exercised this claim.
+        """
+        results, months = study
+        claim = ("this\ntree's 24 real disagreements all fall on months that "
+                 "rest on the contribution\npath anyway, so it passes while "
+                 "still reporting every one of them.")
+        problems = narrative_problems(claim, results, months)
+        assert problems, "the contribution-only claim went undetected"
+        assert any("direct replay" in p and "2024-12" in p for p in problems), (
+            "flagged, but not for the direct-replay counterexample: "
+            + "; ".join(problems))
+
+    def test_the_explicit_withdrawal_of_that_claim_passes(self, study):
+        """Saying the claim was false must not itself trip the check."""
+        results, months = study
+        assert narrative_problems(
+            "The claim that every disagreement falls on a contribution-only "
+            "month was false.", results, months) == []
+
+    def test_a_december_statement_of_fact_passes(self, study):
+        """The true version of the same facts carries no claim to refute."""
+        results, months = study
+        assert narrative_problems(
+            "December 2024 has two cross-file differences and a direct "
+            "replay.", results, months) == []
+
+    def test_the_unqualified_uniqueness_claim_is_caught(self, study):
+        """"Exactly one published month" is true of twelve, not of 189.
+
+        The category could be assessed for 12 of the 189 observed months. A
+        uniqueness claim pitched at the published series reads as a finding
+        about all of them, and the other 177 carry no verdict either way.
+        """
+        results, months = study
+        problems = narrative_problems(
+            "Exactly one published month rests on the substituted series "
+            "itself.", results, months)
+        assert problems, "the unqualified uniqueness claim went undetected"
+        assert any("uniqueness" in p and "177" in p for p in problems), (
+            "flagged, but not for the unassessed remainder: "
+            + "; ".join(problems))
+
+    def test_the_same_claim_scoped_to_the_assessed_months_passes(self, study):
+        """Naming the assessed population makes the identical claim true."""
+        results, months = study
+        assert narrative_problems(
+            "Among the 12 assessed months, only December 2024 reproduces "
+            "under All items. The other 177 months were not assessed.",
+            results, months) == []
+
+    def test_the_report_scopes_its_december_uniqueness_claim(self, study):
+        """The committed report must carry the qualification, not just pass.
+
+        A document can satisfy the checker by never making the claim. This
+        asserts the report makes it *and* scopes it, so deleting the
+        qualification is caught here as well as by the checker.
+        """
+        results, months = study
+        report = RESEARCH_DOC.read_text(encoding="utf-8")
+        assert re.search(
+            r"12 published months whose price\s+category could be assessed",
+            report), "the report no longer scopes the December claim"
+        assert narrative_problems(report, results, months) == []
+
+    def test_the_reports_basis_by_category_table_matches_the_study(self, study):
+        """The report's basis-by-category grid, recomputed from the months.
+
+        The grid states that the category evidence and the price-replay
+        evidence meet only in December 2024. Every cell is derived here, so a
+        change in the study moves the expectation instead of leaving a stale
+        table behind in the prose.
+        """
+        _, months = study
+        observed = [m for m in months if m["observed"]]
+        grid = {}
+        for m in observed:
+            key = (m["evidence_basis"], m["input_category"]["status"])
+            grid[key] = grid.get(key, 0) + 1
+        assert grid.get(("direct_replay", "verified"), 0) == 0
+        assert grid.get(("direct_replay", "substituted_series"), 0) == 1
+        assert grid.get(("contribution_inversion", "substituted_series"), 0) == 0
+        verified = grid.get(("contribution_inversion", "verified"), 0)
+        rows = [
+            ("direct replay", 0,
+             grid.get(("direct_replay", "substituted_series"), 0),
+             grid.get(("direct_replay", "not_assessed"), 0)),
+            ("contribution inversion", verified, 0,
+             grid.get(("contribution_inversion", "not_assessed"), 0)),
+        ]
+        report = RESEARCH_DOC.read_text(encoding="utf-8")
+        for name, a, b, c in rows:
+            total = a + b + c
+            pattern = (rf"\|\s*{name}\s*\|\s*{a}\s*\|\s*{b}\s*\|"
+                       rf"\s*{c}\s*\|\s*{total}\s*\|")
+            assert re.search(pattern, report, re.I), (
+                f"the report's {name!r} row no longer reads "
+                f"{a}/{b}/{c}/{total}")
+        # the only month where both kinds of evidence exist
+        both = [m["reference_period"] for m in observed
+                if m["evidence_basis"] == "direct_replay"
+                and m["input_category"]["status"] != "not_assessed"]
+        assert both == ["2024-12"], both
 
     def test_a_difference_at_one_endpoint_is_not_a_contradicted_window(self):
         """Why the mixed-snapshot check passed while the category check failed.

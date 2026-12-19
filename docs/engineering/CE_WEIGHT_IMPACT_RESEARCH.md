@@ -361,15 +361,24 @@ and cancels out of every comparison between vectors. What it can tell us is
 whether a document was built from the inputs the snapshot preserves, and for
 those four months the answer is: not from all of them.
 
-**The December 2024 exception.** Exactly one published month rests on the
-substituted series itself. The root artifact `dmi_release_2024-12.json`
-reproduces under All items to 1.2 × 10⁻¹⁴ points and reconciles with the
-published series, so the published December figure carries the substitution.
-Its direct replay drew both endpoints from the one file that carries the
-substitution, which is why it reproduced at all; the claim that every
-disagreement falls on a contribution-only month was false in both directions,
-because December is a direct-replay month and shows no disagreement precisely
-because its artifact shares the defect.
+**The December 2024 exception.** Of the 12 published months whose price
+category could be assessed at all, December 2024 is the only one that
+reproduces under All items; January to November 2024 reproduce under Other
+goods and services. The other 177 months are unassessed, so this is uniqueness
+within the assessed twelve and not across the published series. The root
+artifact `dmi_release_2024-12.json` reproduces under All items to 1.2 × 10⁻¹⁴
+points and reconciles with the published series, so the published December
+figure reproduces under the substituted category; which file produced it is not
+established. Its direct replay drew both endpoints from the one file that
+carries the substitution, which is why it reproduced at all.
+
+December is also not a month free of cross-file disagreement. The snapshot
+records two differences for December 2024 — 315.605 against 564.600, once
+against each of the two overlapping files. Neither of those files reaches back
+to the December 2023 base, so neither covers the replay window, and the
+mixed-source check never compares them against the file that does. The claim
+that every disagreement falls on a contribution-only month was false: December
+is a direct-replay month and carries two of the differences itself.
 
 For January to November 2024 the historical backfill files reproduce under
 **Other goods and services**, to a worst residual of 1.1 × 10⁻¹⁴ points across
@@ -770,9 +779,13 @@ that it is one, and emits no dated correction text. An altered root does not
 inherit the original adjudication, and no recomputation on it restores the
 inheritance.
 
-The default mixed-source refusal is unchanged: a snapshot where two preserved
-files disagree about a month the study would otherwise replay directly still
-stops the command.
+The default mixed-source refusal is unchanged, and it is narrower than
+"any disagreement". `coherent_cpi_sources` first keeps only the files that
+cover **both** endpoints of the replay window, then compares those against each
+other; it stops the command when two of them disagree at either endpoint. A
+file that differs at one endpoint but does not span the window is not a
+competing vintage for that replay and does not trigger it. December 2024 is
+exactly that case: two recorded differences, and no refusal.
 
 ## Transition assessment
 
@@ -789,7 +802,10 @@ figure restated.
 
 **Five populations, five different questions.** Most of the overclaiming in
 earlier drafts came from carrying a count from one of these rows into a
-sentence about another. They are not nested and they are not interchangeable:
+sentence about another. Several of them are nested — the 11 with unanimous
+slack sit inside the 15 direct replays, which sit inside the 189 observed
+months — but these counts answer different questions and are not
+interchangeable:
 
 | population | what the records establish |
 | --- | --- |
@@ -798,6 +814,19 @@ sentence about another. They are not nested and they are not interchangeable:
 | **the 11 with unanimous slack** | December 2024 matches the substituted category. The other ten carry no category assessment. |
 | **category, across all 189** | January–November 2024 match the intended series; December 2024 matches All items; the other 177 are unassessed. |
 | **the separate PR #50 audit** | 19 cases — five direct and fourteen contribution-based. This is a valid "fourteen", and so is the count of control mutations in the evidence-handling section; neither has anything to do with replay months. |
+
+One crossing of those rows is worth stating outright, because it is easy to
+read the other way. The eleven months with a verified category are **all
+reached by contribution inversion** — January to November 2024. Of the fifteen
+direct replays, fourteen carry no category verdict at all, and the one that
+does is December 2024, the substituted month. So the category evidence and the
+price-replay evidence do not overlap anywhere except in December:
+
+| basis | intended category | All items | unassessed | total |
+| --- | ---: | ---: | ---: | ---: |
+| direct replay | 0 | 1 | 14 | 15 |
+| contribution inversion | 11 | 0 | 163 | 174 |
+| **total** | **11** | **1** | **177** | **189** |
 
 The reassessment forced by the category finding **lowers** the evidential
 grade of the fifteen replay months, and raises it for eleven others:
@@ -827,7 +856,8 @@ grade of the fifteen replay months, and raises it for eleven others:
 
 Interruptions to flag: the two reviewed calendar gaps (October 2025, October
 2026), which stay empty under any methodology; the December 2024 input
-exception, which is the one published month resting on the substituted series;
+exception, the only one of the 12 assessed months that reproduces under the
+substituted series;
 and the unresolved provenance of the substitution itself, which this pull
 request records rather than repairs.
 
