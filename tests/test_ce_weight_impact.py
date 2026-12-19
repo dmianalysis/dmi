@@ -2883,7 +2883,7 @@ def narrative_problems(text, results, months):
         and m["evidence_basis"] == "direct_replay")
     retracted = re.compile(
         r"was false|were false|no longer|retire|withdraw|not true|"
-        r"earlier phrasing|was wrong|turned out", re.I)
+        r"earlier phrasing|was wrong|turned out|refut", re.I)
     for match in re.finditer(
             r"disagreements?\b[^.]{0,120}?\ball\s+fall\s+on\b|"
             r"\bevery\s+(?:one\s+of\s+the\s+)?disagreements?\b[^.]{0,80}?"
@@ -3302,6 +3302,21 @@ class TestTheProseChecksCatchTheReviewedOverclaims:
         assert narrative_problems(
             "December 2024 has two cross-file differences and a direct "
             "replay.", results, months) == []
+
+    def test_describing_the_check_does_not_trip_it(self, study):
+        """Saying a claim is refuted must not read as making it.
+
+        The pull request body describes what the new check does, and that
+        description names the claim in order to say it is refuted. Found by
+        running the checker over the live body: "refuted" was missing from the
+        withdrawal vocabulary, so the explanation of the fix was flagged by the
+        fix. A document that corrects an overclaim has to be able to name it.
+        """
+        results, months = study
+        assert narrative_problems(
+            "A claim that the disagreements all fall on contribution-path "
+            "months is refuted by joining the recorded periods to each "
+            "month's evidence basis.", results, months) == []
 
     def test_the_unqualified_uniqueness_claim_is_caught(self, study):
         """"Exactly one published month" is true of twelve, not of 189.
