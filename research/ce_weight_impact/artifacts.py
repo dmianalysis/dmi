@@ -133,6 +133,71 @@ def _read_group_block(doc: Mapping, relative: str) -> Tuple[Dict[str, float], Di
     return inflation, dmi, slacks[0]
 
 
+def _check_contribution_rows(
+    rows: Sequence, relative: str, field: str
+) -> None:
+    """Exactly Q1-Q5 times the eight reviewed categories, unique and finite.
+
+    Raised on the way in so that the verdict does not depend on which evidence
+    path the study later takes. The PR #51 probe that appended a duplicate row
+    to a Slack Plus release passed, because the inversion path reported the
+    duplicate while the direct replay succeeded on the document's CPI levels
+    and the case was accepted on that. Structure is not an evidence question.
+    """
+    seen: Dict[Tuple[str, str], float] = {}
+    groups, categories = set(), set()
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise ArtifactError(
+                f"{relative}.{field}[{index}] is not an object: {row!r}"
+            )
+        try:
+            g = str(row["group_id"])
+            c = str(row["category_id"])
+            k = row["contribution"]
+        except KeyError as exc:
+            raise ArtifactError(
+                f"{relative}.{field}[{index}] is missing {exc.args[0]!r}"
+            ) from exc
+        if (g, c) in seen:
+            raise ArtifactError(
+                f"{relative}.{field} carries {(g, c)!r} more than once; a "
+                f"duplicate contribution row makes the array ambiguous "
+                f"whichever evidence path reads it"
+            )
+        if isinstance(k, bool) or not isinstance(k, (int, float)) \
+                or not math.isfinite(k):
+            raise ArtifactError(
+                f"{relative}.{field} contribution for {(g, c)!r} is not a "
+                f"finite number: {k!r}"
+            )
+        seen[(g, c)] = float(k)
+        groups.add(g)
+        categories.add(c)
+
+    missing_g = sorted(set(GROUP_IDS) - groups)
+    extra_g = sorted(groups - set(GROUP_IDS))
+    missing_c = sorted(set(CATEGORY_IDS) - categories)
+    extra_c = sorted(categories - set(CATEGORY_IDS))
+    if missing_g or extra_g or missing_c or extra_c:
+        raise ArtifactError(
+            f"{relative}.{field} does not carry the reviewed identities: "
+            f"missing groups {missing_g}, unexpected groups {extra_g}, "
+            f"missing categories {missing_c}, unexpected categories {extra_c}"
+        )
+    expected = len(GROUP_IDS) * len(CATEGORY_IDS)
+    if len(seen) != expected:
+        raise ArtifactError(
+            f"{relative}.{field} covers {len(seen)} of {expected} "
+            f"quintile x category pairs"
+        )
+    if len(rows) != expected:
+        raise ArtifactError(
+            f"{relative}.{field} has {len(rows)} rows for {expected} "
+            f"quintile x category pairs"
+        )
+
+
 def read_artifact(snapshot: Snapshot, relative: str) -> ReleaseArtifact:
     """Read and classify one release document under the snapshot root."""
     path = snapshot.path(relative)
@@ -162,6 +227,12 @@ def read_artifact(snapshot: Snapshot, relative: str) -> ReleaseArtifact:
     rows = doc[contributions_field]
     if not isinstance(rows, list):
         raise ArtifactError(f"{relative}.{contributions_field} is not an array")
+    # Validate the raw array here, on the way in, not inside one evidence path.
+    # A duplicate, missing or extra key is a defect in the document whichever
+    # path the study later chooses, and a document whose CPI levels happen to
+    # reproduce P must not carry a malformed contribution array through on that
+    # strength. Both artifact generations go through the same check.
+    _check_contribution_rows(rows, relative, contributions_field)
 
     params = doc.get("parameters")
     if not isinstance(params, dict):
@@ -184,15 +255,22 @@ def read_artifact(snapshot: Snapshot, relative: str) -> ReleaseArtifact:
     else:
         generation = "pre_manifest"
 
+    declared = doc.get("specification")
     if "spec_id" in params:
         spec_id = str(params["spec_id"])
         spec_id_source = "parameters.spec_id"
-        declared = doc.get("specification")
         if declared is not None and str(declared) != spec_id:
             raise ArtifactError(
                 f"{relative} declares specification={declared!r} and "
                 f"parameters.spec_id={spec_id!r}"
             )
+    elif declared is not None:
+        # A document with no spec_id but an explicit top-level specification
+        # states which one it is. Read it rather than assuming the historical
+        # convention: assuming would silently overwrite a contradiction with
+        # the answer the convention happens to give.
+        spec_id = str(declared)
+        spec_id_source = "document.specification, with no parameters.spec_id"
     else:
         spec_id = "baseline"
         spec_id_source = (
@@ -203,12 +281,36 @@ def read_artifact(snapshot: Snapshot, relative: str) -> ReleaseArtifact:
     if spec_id not in SPEC_SLACK_MEASURE:
         raise ArtifactError(f"{relative} names an unknown spec_id {spec_id!r}")
 
+    # The filename is a second, independent statement of identity in this
+    # repository: a non-baseline release is published as
+    # dmi_release_<period>_<spec>.json. Where the two disagree the document is
+    # self-contradictory and nothing downstream can resolve it.
+    stem = Path(relative).stem
+    filename_spec = "baseline"
+    for candidate in sorted(SPEC_SLACK_MEASURE, key=len, reverse=True):
+        if candidate != "baseline" and stem.endswith(f"_{candidate}"):
+            filename_spec = candidate
+            break
+    if filename_spec != spec_id:
+        raise ArtifactError(
+            f"{relative} identifies as specification {spec_id!r} (from "
+            f"{spec_id_source}) but its filename identifies it as "
+            f"{filename_spec!r}; a release document cannot be both"
+        )
+
     slack_measure = str(params.get("slack_measure") or SPEC_SLACK_MEASURE[spec_id])
     if slack_measure != SPEC_SLACK_MEASURE[spec_id]:
         raise ArtifactError(
             f"{relative} pairs spec_id {spec_id!r} with slack_measure "
             f"{slack_measure!r}; the reviewed pairing is "
             f"{SPEC_SLACK_MEASURE[spec_id]!r}"
+        )
+
+    weights_year_raw = params["weights_year"]
+    if isinstance(weights_year_raw, bool) or not isinstance(weights_year_raw, int):
+        raise ArtifactError(
+            f"{relative}.parameters.weights_year is {weights_year_raw!r}, "
+            f"which is not a year. It is never coerced to a default."
         )
 
     inflation, dmi, slack = _read_group_block(doc, relative)
