@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Dict, List, Mapping
@@ -122,6 +123,72 @@ def mixed_snapshot_months(*blocks: Mapping) -> List[dict]:
     return [out[k] for k in sorted(out)]
 
 
+#: The sha256 of the canonical JSON of the inventory this study was verified
+#: on. One digest over all 211 required inputs, so any changed, added or
+#: removed byte of them moves it. It gates the dated claims and nothing else:
+#: a run on a different inventory is legitimate research, it is simply not the
+#: verified study, and must not present itself as one.
+VERIFIED_SNAPSHOT_INVENTORY_SHA256 = (
+    "3e24619b1b87ce2e3e40c72bfc5034c02e7c18ac414a9cb08989fbd0a0555ea3"
+)
+
+
+def inventory_digest(snapshot: Snapshot) -> str:
+    """One digest over the whole hashed inventory, order-independent."""
+    canonical = json.dumps(
+        {rel: digest for rel, digest in sorted(snapshot.inventory.items())},
+        sort_keys=True, separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def snapshot_mode(snapshot: Snapshot, *, allow_mixed_snapshot: bool) -> Dict[str, object]:
+    """Verified study, or diagnostic run. Never silently the first.
+
+    The default is a strict comparison against the inventory the study was
+    verified on. Anything else -- a mutated input, an added file, a removed
+    one, or a declared override such as --allow-mixed-snapshot -- makes the run
+    diagnostic. A diagnostic run computes everything it can and is clearly
+    labelled; what it does not do is emit a dated certification, because it is
+    not the population and inputs that certification was established on.
+    """
+    digest = inventory_digest(snapshot)
+    matches = digest == VERIFIED_SNAPSHOT_INVENTORY_SHA256
+    reasons = []
+    if not matches:
+        reasons.append(
+            f"the hashed inventory digest is {digest}, and the verified study "
+            f"ran on {VERIFIED_SNAPSHOT_INVENTORY_SHA256}"
+        )
+    if allow_mixed_snapshot:
+        reasons.append(
+            "--allow-mixed-snapshot was given, which is a declared diagnostic "
+            "override of the default refusal"
+        )
+    verified = matches and not allow_mixed_snapshot
+    return {
+        "mode": "verified" if verified else "diagnostic",
+        "is_the_verified_study": verified,
+        "inventory_digest": digest,
+        "verified_inventory_digest": VERIFIED_SNAPSHOT_INVENTORY_SHA256,
+        "inventory_file_count": len(snapshot.inventory),
+        "declared_overrides": (
+            ["allow_mixed_snapshot"] if allow_mixed_snapshot else []
+        ),
+        "why_diagnostic": reasons,
+        "consequence": (
+            "this run is the verified study: dated claims about it are in "
+            "scope"
+            if verified else
+            "this is a diagnostic run. Every number below is computed from "
+            "the inputs actually present and is reported in full; no dated "
+            "correction text and no external evidence claim is emitted, "
+            "because those belong to the verified study and a changed root "
+            "does not inherit its adjudication."
+        ),
+    }
+
+
 def build_results(
     snapshot: Snapshot,
     vectors: Mapping[str, WeightVector],
@@ -140,11 +207,16 @@ def build_results(
     rule = rule or DisplayRule()
     case_audit = run_case_audit(snapshot, vectors, rule)
     display = run_display_study(case_audit, rule)
-    adjudication = adjudicate_pr50(case_audit, display)
     endpoints = run_endpoint_study(case_audit)
     history = run_history(
         snapshot, vectors, rule, [c["case_id"] for c in case_audit["cases"]]
     )
+    # After the study, not before: the inventory is only complete once every
+    # artifact has been read and hashed. A digest taken at load time would
+    # cover the thirteen files load_snapshot itself opens and would miss a
+    # mutated release document entirely.
+    mode = snapshot_mode(snapshot, allow_mixed_snapshot=allow_mixed_snapshot)
+    adjudication = adjudicate_pr50(case_audit, display, snapshot_mode=mode)
     mixed = mixed_snapshot_months(case_audit, history)
     if mixed and not allow_mixed_snapshot:
         periods = ", ".join(m["reference_period"] for m in mixed[:8])
@@ -174,6 +246,7 @@ def build_results(
         "comparisons_reported": [name for name, _, _ in COMPARISONS],
         "point_tolerance": POINT_TOLERANCE,
         "snapshot": {
+            "mode": mode,
             "mixed_snapshot_months": mixed,
             "mixed_snapshot_allowed": bool(mixed) and allow_mixed_snapshot,
             "required_inputs": {

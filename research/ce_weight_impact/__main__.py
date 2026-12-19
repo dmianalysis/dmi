@@ -131,8 +131,17 @@ def main(argv=None) -> int:
     if args.print_summary or args.out_dir is None:
         audit = results["case_audit"]
         history = results["history"]
+        mode = results["snapshot"]["mode"]
         print()
         print(RESEARCH_ONLY_NOTICE)
+        print()
+        if mode["is_the_verified_study"]:
+            print("snapshot mode    : verified study")
+        else:
+            print("snapshot mode    : DIAGNOSTIC RUN -- not the verified study")
+            for reason in mode["why_diagnostic"]:
+                print(f"  reason         : {reason}")
+            print(f"  {mode['consequence']}")
         print()
         print(f"cases            : {audit['case_count']} "
               f"({len(audit['distinct_months'])} months, "
@@ -146,6 +155,20 @@ def main(argv=None) -> int:
         for basis, count in sorted(history["by_evidence_basis_counts"].items()):
             print(f"  {basis:24s} {count}")
         print(f"slack plus cases : {history['slack_plus_coverage']['published_case_count']}")
+        summary = history["input_category_summary"]
+        print(f"input category   : "
+              + ", ".join(f"{k} {v}" for k, v in sorted(
+                  summary["judgment_2_input_category_verified"]
+                  ["by_status_counts"].items())))
+        print(f"matched replays  : "
+              f"{summary['direct_replays']['fully_matched_input_replay_count']}"
+              f" of {summary['direct_replays']['count']} direct replays have "
+              f"both prices and slack matched")
+        adjudication = results["pr50_adjudication"]
+        if not adjudication["applicable"]:
+            print()
+            print("pr50 adjudication: WITHHELD")
+            print(f"  {adjudication['withheld']}")
         for name in results["comparisons_reported"]:
             metric = audit["extrema"][name]
             cells = " ".join(
@@ -153,7 +176,7 @@ def main(argv=None) -> int:
                 for k in ("dmi_median", "dmi_stress", "income_pressure_spread",
                           "income_pressure_tilt")
             )
-            print(f"  19-case max |Δ| {name:12s} {cells}")
+            print(f"  {audit['case_count']}-case max |Δ| {name:12s} {cells}")
     return 0
 
 
