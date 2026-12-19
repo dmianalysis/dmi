@@ -83,19 +83,19 @@ index where the category called "Other goods and services" should be. Both
 series are published by the U.S. Bureau of Labor Statistics; they are simply
 different series, and the file has one where the registry specifies the other.
 
-This affects a single published month, **December 2024**, whose figure was
-computed from that file. Using the intended series would raise the median
-quintile's December 2024 reading by about **0.017 points**; the largest change
-to any one quintile is about 0.018 points. The published January to November
-2024 figures were computed from other files that carry the intended series, so
-those months are unaffected. (A second, superseded November 2024 working file
-does carry the substituted series; it was not the one the published figure came
-from, and it is retained on record as contrary evidence rather than discarded.)
+We could check the price category for **12 of the index's 189 published
+months** — the months the attributed price reference covers at both ends. The
+January to November 2024 figures reproduce using Other goods and services, the
+intended series. December 2024 reproduces using All items. With the published
+weights held fixed, using the intended series for December would raise the
+median quintile's reading by about **0.017 points**; the largest increase for
+any one quintile would be about 0.018 points, for the second quintile.
 
-We have checked the category for 12 of the index's 189 published months — the
-months the attributed price reference covers at both ends. Eleven match the
-intended series and one does not. For the other 177 we make no claim either
-way.
+A separate November 2024 working file matches All items and disagrees with the
+published figures. We retained it as contrary evidence rather than discarding
+it. These comparisons tell us which series reproduce the published figures.
+**They cannot identify the original files used to produce them.** The other 177
+months remain unassessed for this category.
 
 This is a smaller issue than the first, and it is a different kind of issue: a
 wrong input in one file rather than a wrong method. We have not yet determined
@@ -108,11 +108,16 @@ how the substitution came about, and we are not speculating about it here.
 - The repaired weights, and the version that also changes the alcohol
   coverage, exist as research only. Neither is active in the production
   pipeline. The price-series problem has not been corrected anywhere.
-- The corrected weight vectors have been independently recomputed against the
-  published series for every month of the index's history, and in every case
-  the published figures reproduce from their own recorded inputs first. The
-  arithmetic behind the published numbers is sound; the question is which
-  inputs it was given.
+- The corrected weight vectors have been recomputed against the published
+  series for every month of the index's history, and in every case the
+  published figure is reproduced before any corrected figure is reported. For
+  15 of those 189 months the reproduction starts from preserved price files.
+  For the other 174 it is arithmetic: the price movements are recovered from
+  the published figures themselves and then re-used, which confirms the
+  published arithmetic but cannot check the prices it was given, because those
+  prices are what was worked backwards from. The arithmetic behind the
+  published numbers is sound; which inputs it was given is the open question,
+  and for 177 months we have not been able to check.
 
 ### What has not been decided
 
@@ -180,6 +185,17 @@ Index*, v0.4.6, <https://zenodo.org/records/21881671>, in particular sections
   slack evidence (December 2024 among them), and only 12 months in the whole
   history have both category endpoints covered by the attributed reference at
   all. A missing category verdict is an evidence gap, not a failed check.
+- **Resolved.** The notice no longer says which files the published figures
+  "were computed from". A reproduction tells us which series reproduces a
+  figure; it cannot tell us which file was originally read, because more than
+  one file can carry the same levels and the production lineage is not
+  established for any month. The January–November 2024 sentence now says the
+  figures *reproduce using* the intended series, which is what was tested.
+- **Resolved.** The notice no longer calls the whole-history recomputation
+  "independent". For 15 of 189 months it starts from preserved price files;
+  for the other 174 the price movements are recovered from the published
+  figures and then re-used, so that check confirms the arithmetic and cannot
+  check the inputs. The two are now described separately, with the counts.
 - This notice does not name any individual or process as responsible for
   either defect, and should not be amended to do so without evidence that does
   not currently exist.

@@ -2689,16 +2689,46 @@ def narrative_problems(text, results, months):
         )
     selected = f"{peaks['AP']:.2f}"          # the selected methodology, A − P
     repair_only = f"{peaks['CP']:.2f}"       # the repair alone, C − P
-    # Only a document that actually quotes a transition magnitude is asked to
-    # quote the right one. A document about the 19-case audit carries no
-    # historical maximum at all, and is not failed for its absence.
-    if repair_only in text and selected not in text:
-        problems.append(
-            f"{repair_only} (the C − P maximum) is quoted without "
-            f"{selected} (A − P), the selected methodology's figure"
-        )
+    # The figure has to be right *where it is used*, not merely present
+    # somewhere in the file. Checking the document as a whole lets a false
+    # claim in the body be excused by a correct one in the reviewer notes,
+    # which is exactly how the wrong maximum survived review. So each
+    # occurrence is judged in its own sentence.
+    #
+    # A sentence is "about a changeover" when it discusses comparing across,
+    # or moving to, the selected methodology — that is where a reader needs
+    # A − P. A sentence describing the repair itself may quote C − P.
+    # "about the selected methodology" is the trigger, whether the sentence
+    # reaches it by discussing a changeover or by naming the selection
+    # outright: either way the reader is being given A - P's number.
+    changeover = re.compile(
+        r"compar|cross|transition|changeover|switch|activat|"
+        r"methodology change|select|\bA\s*[-−]\s*P\b", re.I)
+    repairing = re.compile(r"correct|repair|double.?count|two faults|fix", re.I)
+    for match in re.finditer(re.escape(repair_only), text):
+        sentence = _enclosing_sentence(text, match.start())
+        # Markdown emphasis and line wraps sit between the number and its
+        # unit, so the unit is matched across whitespace and asterisks.
+        if not re.search(re.escape(repair_only) + r"[*\s]*(?:points?|pp\b)",
+                         sentence, re.I):
+            continue                      # not a magnitude in points
+        if re.search(r"\b(?:C\s*[-−]\s*P|repair[- ]only)\b", sentence):
+            continue                      # explicitly labelled as C − P
+        if changeover.search(sentence) and not repairing.search(sentence):
+            problems.append(
+                f"{repair_only} (the C − P maximum) is quoted in a sentence "
+                f"about comparing across the methodology change, where the "
+                f"selected methodology's figure {selected} (A − P) belongs: "
+                f"{' '.join(sentence.split())[:160]!r}")
+    # And a document that quotes neither, while discussing the changeover
+    # magnitude, is not failed: a draft about the 19-case audit carries no
+    # historical maximum at all.
 
     # --- the display ties, per month, from the rendered strings themselves ---
+    #
+    # A tie is two equal rendered strings. Q4 and Q5 are rendered separately
+    # for each specification and compared as strings; a rounded margin cannot
+    # decide a tie, so no margin is consulted here at all.
     for period in sorted({c["reference_period"] for c in cases.values()}):
         specs = [cid for cid in cases if cid.startswith(period + "|")]
         tie_vectors = sorted(
@@ -2709,18 +2739,38 @@ def narrative_problems(text, results, months):
         if not tie_vectors:
             continue
         claim = f"{month_name(period)} {period[:4]}"
-        if claim.lower() in text.lower():
-            for vector in tie_vectors:
-                if f"under {vector} only" in text or f"under C and {vector}" in text \
-                        or f"under {vector} and " in text or f"and under {vector}" in text \
-                        or f"under **C and {vector}**" in text:
-                    continue
-            # a document that names the month must not deny its tie
-            if re.search(rf"{claim}[^.]{{0,200}}?not? (?:a )?tie", text, re.I):
-                problems.append(f"{claim} ties under {tie_vectors} but the text denies it")
-            if re.search(rf"{claim}[^.]{{0,120}}under any vector", text, re.I):
-                problems.append(
-                    f"{claim} ties under {tie_vectors}; 'under any vector' is false")
+        if claim.lower() not in text.lower():
+            continue
+        # a document that names the month must not deny its tie
+        if re.search(rf"{claim}[^.]{{0,200}}?not? (?:a )?tie", text, re.I):
+            problems.append(f"{claim} ties under {tie_vectors} but the text denies it")
+        if re.search(rf"{claim}[^.]{{0,120}}under any vector", text, re.I):
+            problems.append(
+                f"{claim} ties under {tie_vectors}; 'under any vector' is false")
+        # ...and must not attribute the tie to the wrong vector. "under C
+        # only", "under C alone", "under **A only**": the emphasis markers and
+        # any line wrap sit between the words, so both are skipped over.
+        # The span between the month and its attribution must not run past
+        # another month, or August's claim is read onto September's wording.
+        # Both orders appear: "September 2026 ... under C alone" in the
+        # explanation, and "under C alone ... September 2026" in the proposed
+        # replacement.
+        others = "|".join(
+            month_name(q) + " " + q[:4]
+            for q in sorted({c["reference_period"] for c in cases.values()})
+            if q != period)
+        gap = rf"(?:(?!{others})[^.])" if others else r"[^.]"
+        for pattern in (
+            rf"{claim}{gap}{{0,200}}?under[*\s]+([A-Z])[*\s]+(?:only|alone)\b",
+            rf"under[*\s]+([A-Z])[*\s]+(?:only|alone){gap}{{0,200}}?{claim}",
+        ):
+            for exclusive in re.finditer(pattern, text, re.I | re.S):
+                named = exclusive.group(1).upper()
+                if [named] != tie_vectors:
+                    problems.append(
+                        f"{claim} is said to tie under {named} alone, but the "
+                        f"rendered Q4/Q5 strings tie under {tie_vectors} "
+                        f"({', '.join(sorted(specs))})")
 
     # --- A - C is not consistently signed ---
     up = sum(1 for m in observed
@@ -2736,20 +2786,86 @@ def narrative_problems(text, results, months):
     direct = [m for m in observed if m["evidence_basis"] == "direct_replay"]
     corroborated = results["history"]["input_category_summary"][
         "direct_replays"]["slack_corroboration"]["corroborated"]
+    # A sentence that retires the claim necessarily quotes it. Reading the
+    # surrounding text is what tells the two apart; without this the check
+    # fails the very correction it exists to require.
+    withdrawn = re.compile(
+        r"retire|withdraw|no longer|earlier phrasing|was wrong|does not leave|"
+        r"invited the stronger reading|should be labelled|conflates|"
+        r"\bnor does\b|does not identify|is not a category verdict", re.I)
+    # Both spellings, and the label as well as the count: "Fourteen clean
+    # replays" is the same claim as "14 clean end-to-end replays". The number
+    # on its own is not the problem — the PR #50 audit legitimately has
+    # fourteen contribution-based cases — so a replay or validation word has
+    # to be nearby.
     revived = [
-        m for m in re.finditer(r"\b14\b[^.]{0,60}(clean|end[- ]to[- ]end)",
-                               text, re.I)
-        # A sentence that retires the claim necessarily quotes it. Reading the
-        # surrounding text is what tells the two apart; without this the check
-        # fails the very correction it exists to require.
-        if not re.search(r"retire|withdraw|no longer|earlier phrasing|was wrong",
-                         _enclosing_sentence(text, m.start()), re.I)
+        m for m in re.finditer(
+            r"\b(?:14|fourteen)\b[^.]{0,80}?"
+            r"(?:clean|end[- ]to[- ]end|validated|verified|full[a-z]* "
+            r"(?:match|valid))[^.]{0,40}?(?:replay|month|series)?",
+            text, re.I)
+        if not withdrawn.search(_enclosing_sentence(text, m.start()))
     ]
+    # The same claim reached by subtraction rather than stated outright.
+    for m in re.finditer(r"(?:15|fifteen)\s+replays?\s+less|"
+                         r"less\s+(?:the\s+)?December\s+2024", text, re.I):
+        sentence = _enclosing_sentence(text, m.start())
+        if not withdrawn.search(sentence):
+            revived.append(m)
     if revived:
         problems.append(
-            f"the retired '14 end-to-end' claim is back; there are "
-            f"{len(direct)} direct replays and {len(corroborated)} fully "
-            "matched input replays")
+            f"a 'fourteen validated replays' claim is present; there are "
+            f"{len(direct)} direct replays, {len(corroborated)} with unanimous "
+            f"slack, and of those {len(corroborated)} only December 2024 has "
+            f"any category verdict at all — subtracting it leaves no validated "
+            f"set")
+
+    # --- what a reproduction can and cannot establish about the inputs ---
+    #
+    # A replay shows which series reproduces a published figure. It cannot
+    # identify the file originally read, because more than one file can carry
+    # the same levels, and no month's production lineage is established. So a
+    # sentence that says a published figure "was computed from" a named file,
+    # without disclaiming the lineage, is making a claim the study does not
+    # support.
+    lineage_disclaimed = re.compile(
+        r"cannot identify|does not identify|not establish|unresolved|"
+        r"this replay|reproduce using|which series reproduce|"
+        r"no longer says|no longer|does not record", re.I)
+    for match in re.finditer(
+            r"(?:figures?|readings?|numbers?)\b[^.]{0,80}?\b"
+            r"(?:were|was)\s+computed\s+from\b|"
+            r"\bcame\s+from\s+(?:the\s+)?(?:file|other files)",
+            text, re.I | re.S):
+        sentence = _enclosing_sentence(text, match.start())
+        if lineage_disclaimed.search(sentence):
+            continue
+        problems.append(
+            "a published figure is attributed to a particular input file; a "
+            "reproduction shows which series reproduces a figure, not which "
+            "file was originally read, and no month's lineage is established: "
+            f"{' '.join(sentence.split())[:160]!r}")
+    # The contribution-inversion months are not independent input checks: the
+    # relatives are recovered from the published figures and fed back in. A
+    # document claiming the whole history was independently verified against
+    # its inputs is claiming 174 checks that were never possible.
+    inverted = [m for m in observed if m["evidence_basis"] != "direct_replay"]
+    for match in re.finditer(
+            r"independently\s+(?:recomputed|verified|reproduced|checked)"
+            r"[^.]{0,120}?(?:every month|whole history|all \d+|entire history)|"
+            r"(?:every month|whole history|entire history)[^.]{0,120}?"
+            r"independently\s+(?:recomputed|verified|reproduced|checked)",
+            text, re.I | re.S):
+        sentence = _enclosing_sentence(text, match.start())
+        if re.search(r"arithmetic|worked backwards|recovered from|inversion|"
+                     r"cannot check|reconstruct", sentence, re.I):
+            continue
+        problems.append(
+            f"the whole history is called independently verified; "
+            f"{len(direct)} of {len(observed)} months replay from preserved "
+            f"price inputs and the other {len(inverted)} are reconstructed "
+            f"from the published figures themselves, which cannot check the "
+            f"inputs it works backwards from")
 
     # --- Food does not offset Transportation ---
     if re.search(r"Food[^.]{0,90}(dominates|outweighs|offsets)[^.]{0,60}Transport",
@@ -2820,7 +2936,9 @@ class TestTheProseAgreesWithTheFigures:
         results, months = study
         seeded = "Of 189 published months, 14 reproduce end to end.\n"
         problems = narrative_problems(seeded, results, months)
-        assert any("end-to-end" in p for p in problems), problems
+        # The diagnostic now names the claim rather than the phrasing, because
+        # the check covers "Fourteen" and the subtraction as well as "14".
+        assert any("fourteen validated replays" in p for p in problems), problems
 
     def test_a_revived_consistent_sign_claim_is_detected(self, study):
         results, months = study
@@ -2849,3 +2967,265 @@ class TestTheProseAgreesWithTheFigures:
             text = path.read_text(encoding="utf-8")
             for placeholder in ("Decide which", "TODO", "TBD", "XXX", "FIXME"):
                 assert placeholder not in text, f"{path.name} still says {placeholder}"
+
+
+class TestTheProseChecksCatchTheReviewedOverclaims:
+    """Mutation tests for the four overclaims the final review reproduced.
+
+    Each test starts from the corrected document, which passes, reinserts one
+    withdrawn claim, and asserts both that the reinsertion changed exactly its
+    intended target and that the checker fails for the stated reason. The
+    corrected documents themselves are covered by
+    ``TestTheProseAgreesWithTheFigures``; these prove the checks can fail.
+
+    An earlier version of these checks read whole documents, which let a
+    correct figure in the reviewer notes excuse a false one in the body. Every
+    assertion below is therefore judged in its own sentence.
+    """
+
+    @pytest.fixture(scope="class")
+    def study(self):
+        return _committed("results.json"), _committed("history_months.json")["months"]
+
+    @staticmethod
+    def _mutate(path, old, new):
+        """Replace ``old`` once in ``path``, proving the target was there."""
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, (
+            f"{path.name}: expected exactly one {old!r}, found {text.count(old)}")
+        mutated = text.replace(old, new, 1)
+        assert mutated != text
+        return text, mutated
+
+    @staticmethod
+    def _only_change_is(before, after, expected_removed, expected_added):
+        """The mutation touched its target and nothing else."""
+        assert before.count(expected_removed) - after.count(expected_removed) == 1
+        assert after.count(expected_added) - before.count(expected_added) == 1
+        assert len(before.splitlines()) == len(after.splitlines())
+
+    # --- 1. the replay claims, separately, in both spellings ---------------
+
+    @pytest.mark.parametrize("spelling", ["Fourteen", "14"])
+    def test_a_revived_clean_replay_count_is_caught_in_either_spelling(
+            self, spelling, study):
+        """'Fourteen clean replays' is the same claim as '14 clean replays'."""
+        results, months = study
+        before, after = self._mutate(
+            RESEARCH_DOC,
+            "Subtracting it from 15 does not leave fourteen validated months.",
+            f"{spelling} clean replays, not fifteen.")
+        assert narrative_problems(before, results, months) == []
+        problems = narrative_problems(after, results, months)
+        assert any("fourteen validated replays" in p for p in problems), problems
+        assert any("15 direct replays" in p and "11 with unanimous slack" in p
+                   for p in problems), problems
+
+    def test_the_raw_vintage_inference_is_caught_on_its_own(self, study):
+        """Possession of raw vintages is a separate claim from the count.
+
+        It is reinserted alone, with the replay-count correction left intact,
+        so the failure cannot be credited to the other mutation.
+        """
+        results, months = study
+        before, after = self._mutate(
+            RESEARCH_DOC,
+            'Nor does\n"fifteen replays less December 2024" identify a set of '
+            'validated months — see\nthe replay table above, where ten of the '
+            'eleven slack-corroborated months carry\nno category verdict.',
+            'This study has those for fourteen months out of 189 — fifteen '
+            'replays\nless the December 2024 exception.')
+        assert narrative_problems(before, results, months) == []
+        problems = narrative_problems(after, results, months)
+        assert any("subtracting it leaves no validated set" in p
+                   for p in problems), problems
+        # the replay-count sentence is untouched, so this is the vintage claim
+        assert "does not leave fourteen validated months" in after
+
+    def test_a_withdrawn_quotation_still_passes(self, study):
+        """A sentence retiring the claim necessarily quotes it."""
+        results, months = study
+        text = NOTICE.read_text(encoding="utf-8")
+        assert 'The earlier phrasing, "14 clean end-to-end replays", has been' in text
+        assert narrative_problems(text, results, months) == []
+
+    def test_a_claim_revived_in_the_next_sentence_still_fails(self, study):
+        """Proximity to a retirement must not launder a revival."""
+        results, months = study
+        revived = (NOTICE.read_text(encoding="utf-8")
+                   + "\n\nThat leaves 14 clean end-to-end replays after all.\n")
+        problems = narrative_problems(revived, results, months)
+        assert any("fourteen validated replays" in p for p in problems), problems
+
+    # --- 2. the transition magnitude, in each document separately ----------
+
+    def test_the_wrong_transition_maximum_is_caught_in_the_report(self, study):
+        """0.75 is C - P; a changeover sentence needs 0.71."""
+        results, months = study
+        before, after = self._mutate(
+            RESEARCH_DOC,
+            "gives the size of that artefact for the selected methodology — up to 0.71",
+            "gives the size of that artefact for the selected methodology — up to 0.75")
+        assert narrative_problems(before, results, months) == []
+        problems = narrative_problems(after, results, months)
+        assert any("0.75" in p and "0.71" in p and "comparing across" in p
+                   for p in problems), problems
+
+    def test_the_wrong_transition_maximum_is_caught_in_the_whole_notice(
+            self, study):
+        """The reviewer notes still carry 0.71; that must not excuse the body.
+
+        This is the case the document-global check missed: the figure is wrong
+        where a reader meets it and right where only a reviewer does.
+        """
+        results, months = study
+        before, after = self._mutate(
+            NOTICE, "is about **0.71\npoints**", "is about **0.75\npoints**")
+        assert narrative_problems(before, results, months) == []
+        assert "quoted as 0.71 in the guidance" in after, "notes must keep 0.71"
+        problems = narrative_problems(after, results, months)
+        assert any("comparing across the methodology change" in p
+                   for p in problems), problems
+
+    def test_legitimate_repair_only_wording_passes(self, study):
+        """C - P may quote 0.75 where the repair itself is described."""
+        results, months = study
+        assert narrative_problems(
+            "Correcting these two faults moves the median quintile's DMI by up "
+            "to 0.75 points in a single month.", results, months) == []
+        assert narrative_problems(
+            "The repair on its own, C \u2212 P, has a Median maximum of 0.75 "
+            "points when compared with the published series.",
+            results, months) == []
+
+    # --- 3. the display ties, rendered per specification ------------------
+
+    @pytest.mark.parametrize("old,new", [
+        ("under **C only**", "under **A only**"),
+        ("September 2026 under C alone", "September 2026 under A alone"),
+    ])
+    def test_a_wrong_september_attribution_is_caught(self, old, new, study):
+        """Both the explanation and the proposed replacement are checked."""
+        results, months = study
+        before, after = self._mutate(PR50_DRAFT, old, new)
+        assert narrative_problems(before, results, months) == []
+        problems = narrative_problems(after, results, months)
+        assert any("September 2026 is said to tie under A alone" in p
+                   and "['C']" in p for p in problems), problems
+
+    def test_the_ties_come_from_rendered_strings_not_margins(self, study):
+        """Q4 and Q5 are rendered separately, per specification.
+
+        August ties under C and A, September under C alone, neither under P.
+        The September margins are far below half a cent, so a rounded margin
+        would call both months a tie under both vectors.
+        """
+        results, _ = study
+        cases = {c["case_id"]: c for c in results["case_audit"]["cases"]}
+        expected = {"2026-08": ["A", "C"], "2026-09": ["C"]}
+        for period, want in expected.items():
+            specs = sorted(c for c in cases if c.startswith(period + "|"))
+            assert len(specs) == 2, specs
+            for spec in specs:
+                tied = sorted(
+                    v for v in VECTOR_IDS
+                    if (cases[spec]["scores"][v]["rendered_dmi_by_group"]["Q4"]
+                        == cases[spec]["scores"][v]["rendered_dmi_by_group"]["Q5"]))
+                assert tied == want, f"{spec}: {tied} != {want}"
+                assert "P" not in tied
+                # the margin alone cannot decide it
+                for vector in VECTOR_IDS:
+                    scores = cases[spec]["scores"][vector]
+                    margin = abs(scores["dmi_by_group"]["Q4"]
+                                 - scores["dmi_by_group"]["Q5"])
+                    if period == "2026-09" and vector in ("A", "C"):
+                        assert margin < 0.005, (spec, vector, margin)
+
+    # --- 4. input lineage and the contribution-only claim -----------------
+
+    def test_attributing_a_published_figure_to_a_file_is_caught(self, study):
+        """A reproduction does not identify the file originally read."""
+        results, months = study
+        problems = narrative_problems(
+            "The published January to November 2024 figures were computed from "
+            "other files that carry the intended series, so those months are "
+            "unaffected.", results, months)
+        assert any("not which file was originally read" in p
+                   for p in problems), problems
+
+    def test_the_corrected_lineage_wording_passes(self, study):
+        """Saying which series reproduces a figure is supported."""
+        results, months = study
+        assert narrative_problems(
+            "The January to November 2024 figures reproduce using Other goods "
+            "and services, the intended series. These comparisons cannot "
+            "identify the original files used to produce them.",
+            results, months) == []
+
+    def test_calling_the_whole_history_independently_verified_is_caught(
+            self, study):
+        """174 of 189 months are reconstructed from the published figures."""
+        results, months = study
+        problems = narrative_problems(
+            "The corrected weight vectors have been independently recomputed "
+            "against the published series for every month of the index's "
+            "history, and in every case the published figures reproduce from "
+            "their own recorded inputs first.", results, months)
+        assert any("independently verified" in p and "174" in p
+                   for p in problems), problems
+        observed = [m for m in months if m["observed"]]
+        direct = [m for m in observed if m["evidence_basis"] == "direct_replay"]
+        assert len(direct) == 15 and len(observed) - len(direct) == 174
+
+    def test_the_corrected_independence_wording_passes(self, study):
+        """Naming the arithmetic for what it is, is supported."""
+        results, months = study
+        assert narrative_problems(
+            "For 15 of those 189 months the reproduction starts from preserved "
+            "price files. For the other 174 it is arithmetic: the price "
+            "movements are recovered from the published figures themselves, "
+            "which cannot check the prices it was given.",
+            results, months) == []
+
+    # --- PR-body wording, as snippets: the body itself is not in the repo ---
+
+    def test_the_pr_body_disagreement_wording_is_checkable(self, study):
+        """The 24 disagreements are 12 months against two files, not 24 months.
+
+        The pull request body is not a repository file, so its wording is
+        checked here as a snippet and against the live body separately, by
+        hand, before the description is updated. What this pins is the
+        arithmetic the sentence rests on.
+        """
+        results, _ = study
+        rows = results["snapshot"]["cpi_cross_file_disagreements"]
+        periods = {r["period"] for r in rows}
+        pairs = {(r["left_source"], r["right_source"]) for r in rows}
+        assert len(rows) == 24
+        assert len(periods) == 12
+        assert len(pairs) == 2
+        assert all(r["category_id"] == "CPI_OTHER" for r in rows)
+        assert all(p[0] == "cpi_levels_2023_2024.json" for p in pairs)
+        # every month carries exactly one disagreement per competing file
+        assert all(sum(1 for r in rows if r["period"] == m) == 2 for m in periods)
+
+    def test_a_difference_at_one_endpoint_is_not_a_contradicted_window(self):
+        """Why the mixed-snapshot check passed while the category check failed.
+
+        December 2024's replay reads both endpoints from the 2023-2024 file.
+        The two files that disagree at 2024-12 do not reach back to the
+        2023-12 base, so neither covers the replay window and neither can
+        contradict it. A disagreement at one endpoint is not a contradiction
+        of the whole window.
+        """
+        covers = {}
+        for name in ("cpi_levels_2023_2024.json", "cpi_levels_2024_2025.json",
+                     "cpi_levels_2025_2026.json"):
+            rows = json.loads(
+                (REPO_ROOT / "data/staging" / name).read_text())["data"]
+            covers[name] = {r["period"] for r in rows if "CPI_OTHER" in r}
+        both = {n for n, p in covers.items() if {"2023-12", "2024-12"} <= p}
+        assert both == {"cpi_levels_2023_2024.json"}
+        for name in ("cpi_levels_2024_2025.json", "cpi_levels_2025_2026.json"):
+            assert "2024-12" in covers[name]
+            assert "2023-12" not in covers[name]

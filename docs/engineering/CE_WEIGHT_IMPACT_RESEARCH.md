@@ -409,14 +409,23 @@ duplicate is recorded as a separate-vintage artifact, neither preferred nor
 discarded. Neither is a manifest release — a backfill file is not proof that a
 monthly release was published.
 
-**Which replay used which file.** Only one direct replay draws both endpoints
-from the substituted file:
+**Which file *this* replay read.** The table below records which snapshot file
+each replay in this study drew its endpoints from. It does **not** record which
+file produced the published figure in the first place: that lineage is not
+established for any month, and a replay reproducing a figure does not identify
+the file originally used, since more than one file can carry the same levels.
 
-| replay | base | source | window |
+| replay | base | source | this replay's window |
 | --- | --- | --- | --- |
 | 2024-12 | 2023-12 | `cpi_levels_2023_2024.json` | **substituted at both endpoints** |
-| 2025-01 … 2025-09 | 2024-01 … 2024-09 | `cpi_levels_2024_2025.json` | clean |
-| 2025-11 … 2026-03 | 2024-11 … 2025-03 | `cpi_levels_2025_2026.json` | clean |
+| 2025-01 … 2025-09 | 2024-01 … 2024-09 | `cpi_levels_2024_2025.json` | not substituted; category not assessed |
+| 2025-11 … 2026-03 | 2024-11 … 2025-03 | `cpi_levels_2025_2026.json` | not substituted; category not assessed |
+
+"Not substituted" in that last column means only that the file this replay read
+is not the one carrying All items where `CPI_OTHER` belongs. It is not a
+category verdict: the attributed reference covers 2023 and 2024 only, so for
+every row but the first the category is simply unassessed. Earlier drafts
+labelled these windows "clean", which invited the stronger reading.
 
 The eleven inverted months 2024-01 to 2024-11 disagree with the one staging
 file that covers them, in `CPI_OTHER` and no other category. No additional
@@ -778,6 +787,18 @@ measure a weight change — the relatives are exactly determined and
 over-identified five ways — and it is **not** strong enough to call a published
 figure restated.
 
+**Five populations, five different questions.** Most of the overclaiming in
+earlier drafts came from carrying a count from one of these rows into a
+sentence about another. They are not nested and they are not interchangeable:
+
+| population | what the records establish |
+| --- | --- |
+| **189 observed months** | 15 direct price replays and 174 reconstructions from published contributions. The two October gaps stay empty. |
+| **the 15 direct replays** | All 15 reproduce the prices. In 11 of them every preserved slack reading agrees. Readings conflict in February, May, July and November 2025. |
+| **the 11 with unanimous slack** | December 2024 matches the substituted category. The other ten carry no category assessment. |
+| **category, across all 189** | January–November 2024 match the intended series; December 2024 matches All items; the other 177 are unassessed. |
+| **the separate PR #50 audit** | 19 cases — five direct and fourteen contribution-based. This is the one valid use of "fourteen" in this report. |
+
 The reassessment forced by the category finding **lowers** the evidential
 grade of the fifteen replay months, and raises it for eleven others:
 
@@ -787,7 +808,14 @@ grade of the fifteen replay months, and raises it for eleven others:
 - Of those 15, **one — December 2024 — was computed from the substituted CPI
   series**. Its arithmetic reproduces exactly and its input is not the category
   the registry intends, so it is a reproduction, not a verified input.
-  Fourteen clean replays, not fifteen.
+  Subtracting it from 15 does not leave fourteen validated months. The
+  subtraction removes the one month known to carry the wrong category; it says
+  nothing about the ten whose category was never assessed at all, and a
+  category verdict is only one of the three things a replay would have to
+  settle. Of the 15, all 15 reproduce the prices, 11 have preserved slack
+  readings that agree, and the category is known for just one of those 11.
+  **No month in this study is validated end to end**, and none of these counts
+  should be labelled "clean".
 - For **January to November 2024** the position improves: those eleven months
   reproduce under the registry's own series to 1.1 × 10⁻¹⁴ points, so their
   implied relatives are now corroborated by an attributed external source,
@@ -804,9 +832,14 @@ request records rather than repairs.
 because A is wrong — on the contrary, A is close to C throughout and both are
 defensible corrections of a real double-count — but because restating sixteen
 years of published figures would require re-running the chain from raw CPI
-vintages for every month, and this study has those for fourteen months out of
-189 — fifteen replays less the December 2024 exception. A restatement built on implied relatives would be a derived series
-presented as a recomputed one.
+vintages for every month, and **this study holds a raw CPI vintage for no month
+at all**. What it holds is the snapshot's own preserved inputs, which is a
+different thing: a replay from those inputs shows that the published arithmetic
+reproduces, not that the prices it was given were the right ones. Nor does
+"fifteen replays less December 2024" identify a set of validated months — see
+the replay table above, where ten of the eleven slack-corroborated months carry
+no category verdict. A restatement built on implied relatives would be a
+derived series presented as a recomputed one.
 
 **Why A rather than C, on the evidence here.** A is the only one of the three
 whose Food and beverages weight covers what its price relative prices. The
@@ -830,7 +863,11 @@ disclosed methodological break is the supportable option:
 3. Require same-method comparators: a month-over-month or year-over-year change
    must compare A to A, never A to P. Mixing them inside one comparison would
    show a methodology change as an economic one, and the historical table above
-   gives the size of that artefact — up to 0.75 points on Median.
+   gives the size of that artefact for the selected methodology — up to 0.71
+   points on Median (0.712013, May 2020). The 0.75 figure (0.746497, also May
+   2020) is C − P, the repair on its own, and belongs only where the repair is
+   what is being described. Neither maximum predicts the effect of an actual
+   changeover, which depends on when it happens.
 4. Retain C as a reconciliation reference. It is the pure correction, with no
    coverage change, and it is what separates "the double-count was fixed" from
    "alcohol was added".
