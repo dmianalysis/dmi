@@ -38,6 +38,9 @@ REQUIRED_INPUTS: Tuple[str, ...] = (
     "data/outputs/releases.json",
     "data/outputs/published/dmi_timeseries.json",
     "registry/unavailable_periods.json",
+    "registry/series_catalog_v0_1.json",
+    "research/inputs/bls_cpi_u_other_vs_all_items_2023_2024.csv",
+    "research/inputs/SHA256SUMS.txt",
 )
 
 #: Preserved price and labour inputs. Optional: without them the study still

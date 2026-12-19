@@ -1,0 +1,49 @@
+series_id,category_id,series_label,period,index_level,reported_in_release_for,release_table,independently_verified,release_url
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-01,299.170,2024-01,Table 1,yes,https://www.bls.gov/news.release/archives/cpi_02132024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-02,300.840,2024-02,Table 1,no,https://www.bls.gov/news.release/archives/cpi_03122024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-03,301.836,2024-03,Table 1,no,https://www.bls.gov/news.release/archives/cpi_04102024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-04,303.363,2024-04,Table 1,no,https://www.bls.gov/news.release/archives/cpi_05152024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-05,304.127,2024-05,Table 1,no,https://www.bls.gov/news.release/archives/cpi_06122024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-06,305.109,2024-06,Table 1,yes,https://www.bls.gov/news.release/archives/cpi_07112024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-07,305.691,2024-07,Table 1,no,https://www.bls.gov/news.release/archives/cpi_08142024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-08,307.026,2024-08,Table 1,no,https://www.bls.gov/news.release/archives/cpi_09112024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-09,307.789,2024-09,Table 1,no,https://www.bls.gov/news.release/archives/cpi_10102024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-10,307.671,2024-10,Table 1,no,https://www.bls.gov/news.release/archives/cpi_11132024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-11,307.051,2024-11,Table 1,no,https://www.bls.gov/news.release/archives/cpi_12112024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2023-12,306.746,2024-12,Table 1,yes,https://www.bls.gov/news.release/archives/cpi_01152025.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-01,308.417,2024-01,Table 1,yes,https://www.bls.gov/news.release/archives/cpi_02132024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-02,310.326,2024-02,Table 1,no,https://www.bls.gov/news.release/archives/cpi_03122024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-03,312.332,2024-03,Table 1,no,https://www.bls.gov/news.release/archives/cpi_04102024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-04,313.548,2024-04,Table 1,no,https://www.bls.gov/news.release/archives/cpi_05152024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-05,314.069,2024-05,Table 1,no,https://www.bls.gov/news.release/archives/cpi_06122024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-06,314.175,2024-06,Table 1,yes,https://www.bls.gov/news.release/archives/cpi_07112024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-07,314.540,2024-07,Table 1,no,https://www.bls.gov/news.release/archives/cpi_08142024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-08,314.796,2024-08,Table 1,no,https://www.bls.gov/news.release/archives/cpi_09112024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-09,315.301,2024-09,Table 1,no,https://www.bls.gov/news.release/archives/cpi_10102024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-10,315.664,2024-10,Table 1,no,https://www.bls.gov/news.release/archives/cpi_11132024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-11,315.493,2024-11,Table 1,no,https://www.bls.gov/news.release/archives/cpi_12112024.htm
+CUUR0000SA0,CPI_ALL_ITEMS,All items,2024-12,315.605,2024-12,Table 1,yes,https://www.bls.gov/news.release/archives/cpi_01152025.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-01,521.433,2024-01,Table 3,yes,https://www.bls.gov/news.release/archives/cpi_02132024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-02,526.196,2024-02,Table 3,no,https://www.bls.gov/news.release/archives/cpi_03122024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-03,528.811,2024-03,Table 3,no,https://www.bls.gov/news.release/archives/cpi_04102024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-04,533.706,2024-04,Table 3,no,https://www.bls.gov/news.release/archives/cpi_05152024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-05,536.518,2024-05,Table 3,no,https://www.bls.gov/news.release/archives/cpi_06122024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-06,537.386,2024-06,Table 3,no,https://www.bls.gov/news.release/archives/cpi_07112024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-07,537.926,2024-07,Table 3,no,https://www.bls.gov/news.release/archives/cpi_08142024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-08,540.270,2024-08,Table 3,no,https://www.bls.gov/news.release/archives/cpi_09112024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-09,543.350,2024-09,Table 3,no,https://www.bls.gov/news.release/archives/cpi_10102024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-10,546.825,2024-10,Table 3,no,https://www.bls.gov/news.release/archives/cpi_11132024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-11,547.960,2024-11,Table 3,no,https://www.bls.gov/news.release/archives/cpi_12112024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2023-12,546.784,2024-12,Table 3,yes,https://www.bls.gov/news.release/archives/cpi_01152025.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-01,551.140,2024-01,Table 3,yes,https://www.bls.gov/news.release/archives/cpi_02132024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-02,551.150,2024-02,Table 3,no,https://www.bls.gov/news.release/archives/cpi_03122024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-03,553.666,2024-03,Table 3,no,https://www.bls.gov/news.release/archives/cpi_04102024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-04,556.486,2024-04,Table 3,no,https://www.bls.gov/news.release/archives/cpi_05152024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-05,556.772,2024-05,Table 3,no,https://www.bls.gov/news.release/archives/cpi_06122024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-06,559.708,2024-06,Table 3,no,https://www.bls.gov/news.release/archives/cpi_07112024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-07,560.655,2024-07,Table 3,no,https://www.bls.gov/news.release/archives/cpi_08142024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-08,561.561,2024-08,Table 3,no,https://www.bls.gov/news.release/archives/cpi_09112024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-09,562.638,2024-09,Table 3,no,https://www.bls.gov/news.release/archives/cpi_10102024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-10,564.839,2024-10,Table 3,no,https://www.bls.gov/news.release/archives/cpi_11132024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-11,566.688,2024-11,Table 3,no,https://www.bls.gov/news.release/archives/cpi_12112024.htm
+CUUR0000SAG,CPI_OTHER,Other goods and services,2024-12,564.600,2024-12,Table 3,no,https://www.bls.gov/news.release/archives/cpi_01152025.htm
