@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
@@ -66,11 +67,23 @@ from research.ce_weight_impact.snapshot import (
     shift_months,
 )
 from research.ce_weight_impact.study import (
+    CATEGORY_EXCEPTION_PERIOD,
+    COMPARISONS,
     POINT_TOLERANCE,
     StudyError,
     _try_inversion,
+    VERIFIED_ADJUDICATION_POPULATION,
+    assess_input_category,
+    check_adjudication_population,
     has_candidate_scores,
     run_endpoint_study,
+)
+from research.ce_weight_impact.series_identity import (
+    SeriesIdentityError,
+    category_effect,
+    classify_levels,
+    load_reference_series,
+    load_series_catalog,
 )
 from research.ce_weight_impact.vectors import (
     REVIEWED_DIGESTS,
@@ -190,11 +203,16 @@ def build_snapshot(
     """
     root = tmp_path / "snapshot"
     for rel in ("data/curated", "data/outputs/published/historical",
-                "tests/fixtures", "registry", "data/staging"):
+                "tests/fixtures", "registry", "data/staging", "research/inputs"):
         (root / rel).mkdir(parents=True, exist_ok=True)
     for rel in ("data/curated/weights_by_group_2023.json",
                 "data/curated/weights_by_group_latest.json",
-                "tests/fixtures/ce_2023_required_cells.json"):
+                "tests/fixtures/ce_2023_required_cells.json",
+                # the registry's own category mapping and the attributed
+                # reference rows that settle the CPI_OTHER question offline
+                "registry/series_catalog_v0_1.json",
+                "research/inputs/bls_cpi_u_other_vs_all_items_2023_2024.csv",
+                "research/inputs/SHA256SUMS.txt"):
         shutil.copy(REPO_ROOT / rel, root / rel)
 
     weights = _published_weights()
@@ -487,57 +505,84 @@ class TestStructuralFaultsAreRefused:
                     reference[case["case_id"]][category], abs=0
                 )
 
+    # The structural checks moved into read_artifact, so a malformed document
+    # is refused on the way in rather than inside whichever evidence path
+    # happens to read it. PR #51 validated the array only in the inversion
+    # path, so a Slack Plus release with a duplicated row passed: the
+    # inversion reported the duplicate, the direct replay succeeded on the
+    # document's own CPI levels, and the case was accepted on that strength.
+    #
+    # Each case below therefore asserts twice. First that the reader refuses,
+    # which is the behaviour that matters. Then, on rows handed straight to
+    # the inversion, that the deeper field-level guard is still there and
+    # still specific: it must not go untested merely because an earlier check
+    # now fires first.
+
+    def _rows(self, root, period="2026-01"):
+        path = root / f"data/outputs/dmi_release_{period}.json"
+        return json.loads(path.read_text())["inflation_contributions"]
+
+    def _inflation(self, root, period="2026-01"):
+        doc = json.loads(
+            (root / f"data/outputs/dmi_release_{period}.json").read_text()
+        )
+        return {row["group_id"]: row["inflation"] for row in doc["dmi_by_group"]}
+
     def test_a_duplicate_contribution_key_is_refused(self, valid_snapshot):
+        rows = self._rows(valid_snapshot)
+        inflation = self._inflation(valid_snapshot)
         self._mutate(valid_snapshot, "2026-01", lambda d: d[
             "inflation_contributions"].append(d["inflation_contributions"][0]))
         snapshot = load_snapshot(valid_snapshot)
-        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(ArtifactError, match="more than once"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
         with pytest.raises(InversionError, match="duplicate contribution key"):
-            implied_log_relatives(artifact.contribution_rows,
-                                  artifact.inflation_map(),
+            implied_log_relatives(rows + [dict(rows[0])], inflation,
                                   load_published_vector(REPO_ROOT))
 
     def test_a_missing_contribution_key_is_refused(self, valid_snapshot):
+        rows = self._rows(valid_snapshot)
+        inflation = self._inflation(valid_snapshot)
         self._mutate(valid_snapshot, "2026-01",
                      lambda d: d["inflation_contributions"].pop(3))
         snapshot = load_snapshot(valid_snapshot)
-        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(ArtifactError,
+                           match="covers 39 of 40 quintile x category pairs"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
         with pytest.raises(InversionError,
                            match=r"covers 39 of 40 quintile × category pairs"):
-            implied_log_relatives(artifact.contribution_rows,
-                                  artifact.inflation_map(),
+            implied_log_relatives(rows[:3] + rows[4:], inflation,
                                   load_published_vector(REPO_ROOT))
 
     def test_an_unexpected_category_is_refused(self, valid_snapshot):
+        rows = self._rows(valid_snapshot)
+        inflation = self._inflation(valid_snapshot)
+        invented = {"group_id": "Q1", "category_id": "CPI_INVENTED",
+                    "contribution": 0.1}
         self._mutate(valid_snapshot, "2026-01", lambda d: d[
-            "inflation_contributions"].append(
-                {"group_id": "Q1", "category_id": "CPI_INVENTED",
-                 "contribution": 0.1}))
+            "inflation_contributions"].append(dict(invented)))
         snapshot = load_snapshot(valid_snapshot)
-        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(ArtifactError,
+                           match=r"unexpected categories \['CPI_INVENTED'\]"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
         with pytest.raises(InversionError,
                            match=r"unexpected categories \['CPI_INVENTED'\]"):
-            implied_log_relatives(artifact.contribution_rows,
-                                  artifact.inflation_map(),
+            implied_log_relatives(rows + [invented], inflation,
                                   load_published_vector(REPO_ROOT))
 
-    def test_a_duplicate_quintile_row_is_refused(self, valid_snapshot):
-        self._mutate(valid_snapshot, "2026-01",
-                     lambda d: d["dmi_by_group"].append(d["dmi_by_group"][0]))
-        snapshot = load_snapshot(valid_snapshot)
-        with pytest.raises(ArtifactError, match="carries Q1 more than once"):
-            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
-
     def test_a_nonfinite_contribution_is_refused(self, valid_snapshot):
+        rows = self._rows(valid_snapshot)
+        inflation = self._inflation(valid_snapshot)
         path = valid_snapshot / "data/outputs/dmi_release_2026-01.json"
         doc = json.loads(path.read_text())
         doc["inflation_contributions"][0]["contribution"] = None
         path.write_text(json.dumps(doc))
         snapshot = load_snapshot(valid_snapshot)
-        artifact = read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        with pytest.raises(ArtifactError, match="is not a finite number"):
+            read_artifact(snapshot, "data/outputs/dmi_release_2026-01.json")
+        broken = [dict(rows[0], contribution=float("nan"))] + rows[1:]
         with pytest.raises(InversionError, match="is not finite"):
-            implied_log_relatives(artifact.contribution_rows,
-                                  artifact.inflation_map(),
+            implied_log_relatives(broken, inflation,
                                   load_published_vector(REPO_ROOT))
 
     def test_more_than_one_slack_value_across_quintiles_is_refused(self, valid_snapshot):
@@ -590,8 +635,41 @@ class TestSpecificationVintageAndPopulation:
         doc["parameters"]["slack_measure"] = "u3"
         path.write_text(json.dumps(doc))
         snapshot = load_snapshot(root)
-        with pytest.raises(ArtifactError, match="declares spec 'baseline'"):
+        # The filename is an independent statement of identity, so the reader
+        # now catches this before the manifest join does. Both refusals are
+        # asserted: the reader's, and then the population's on a document whose
+        # filename agrees with the mislabelled spec, which is the only way to
+        # reach the manifest check at all.
+        with pytest.raises(ArtifactError, match="cannot be both"):
             build_case_population(snapshot)
+
+    def test_the_manifest_spec_check_is_retained_behind_the_filename_check(
+        self, tmp_path
+    ):
+        """Both checks are kept; the reader's now fires first, by design.
+
+        ``build_case_population`` derives each artifact's path from the
+        manifest's own spec key using the same naming convention the reader
+        enforces, so its ``declares spec`` assertion can no longer be reached
+        from a mutated snapshot: the reader refuses any document whose
+        identity disagrees with its filename before the join compares them.
+        The assertion is kept as defence in depth against a future population
+        builder that resolves paths some other way, and this test records that
+        the earlier check is the one in force rather than leaving the reader
+        unasserted.
+        """
+        root = build_snapshot(tmp_path, months=("2026-01",),
+                              slack_plus_months=("2026-01",))
+        path = root / "data/outputs/dmi_release_2026-01_slack_plus.json"
+        doc = json.loads(path.read_text())
+        doc["parameters"]["spec_id"] = "baseline"
+        doc["specification"] = "baseline"
+        doc["parameters"]["slack_measure"] = "u3"
+        path.write_text(json.dumps(doc))
+        with pytest.raises(ArtifactError, match="cannot be both"):
+            build_case_population(load_snapshot(root))
+        source = (REPO_ROOT / "research/ce_weight_impact/artifacts.py").read_text()
+        assert "the manifest declares" in source
 
     def test_a_spec_paired_with_the_wrong_slack_measure_is_refused(self, tmp_path):
         root = build_snapshot(tmp_path, months=("2026-01",),
@@ -1174,10 +1252,19 @@ class TestOutputHandling:
         dictionary = data_dictionary()
         assert set(dictionary["evidence_basis"]) == {
             "direct_replay", "contribution_inversion", "separate_vintage",
-            "insufficient", "calendar_gap",
+            "insufficient", "calendar_gap", "artifact_unavailable",
+        }
+        assert set(dictionary["input_category"]) >= {
+            "verified", "substituted_series", "ambiguous", "unrecognised",
+            "not_assessed",
+        }
+        assert set(dictionary["slack_corroboration"]) >= {
+            "corroborated", "mixed", "contradicted", "uncorroborated",
         }
         assert set(dictionary["vectors"]) == set(VECTOR_IDS)
         assert "dmi_income_pressure_gap" in dictionary["legacy_fields"]
+        assert "mode" in dictionary["snapshot"]
+        assert "population_check" in dictionary["pr50_adjudication"]
 
 
 # ---------------------------------------------------------------------------
@@ -1307,23 +1394,185 @@ class TestSeparateInputVintages:
         assert "never attributed to the weight correction" in residual["treatment"]
         assert set(residual["scores"]) == set(VECTOR_IDS)
 
+    @staticmethod
+    def _divergent_snapshot(tmp_path):
+        """A snapshot that genuinely produces every ineligible evidence basis.
+
+        PR #51's version of this test built a clean fixture, so
+        ``excluded_months`` was empty and its loop body never executed. Nothing
+        was proved, and the assertion inside it could not have failed in any
+        case: it compared one string against two different values with ``or``,
+        and a string that is not ``"contribution_inversion"`` is still not
+        ``"direct_replay"``, so one side always held. Replacing the operator
+        alone would have left the loop running over nothing.
+
+        This fixture instead produces all four ineligible bases at once:
+
+        ``insufficient``
+            2026-02, whose contributions were not generated from one common
+            relative per category and whose staging levels do not reproduce it
+            either, so neither evidence path can score it.
+        ``calendar_gap``
+            2026-03, a reviewed unavailable period.
+        ``artifact_unavailable``
+            2026-06, published in the series with no release document.
+        a starred alternative
+            2026-02 and 2026-04, whose staging levels cover both endpoints and
+            do not reproduce the published P, so ``P*/C*/A*`` is generated on
+            that other vintage.
+        """
+        root = build_snapshot(
+            tmp_path,
+            months=("2026-01", "2026-02", "2026-04", "2026-05", "2026-06"),
+            gaps=("2026-03",),
+            unscorable_months=("2026-02",),
+            with_staging=True,
+        )
+        levels = root / "data/staging/cpi_levels_main.json"
+        doc = json.loads(levels.read_text())
+        for row in doc["data"]:
+            if row["period"] in ("2026-02", "2026-04"):
+                row["CPI_OTHER"] *= 1.02
+        levels.write_text(json.dumps(doc))
+
+        (root / "data/outputs/dmi_release_2026-06.json").unlink()
+        manifest = root / "data/outputs/releases.json"
+        entries = json.loads(manifest.read_text())
+        entries["releases"] = [r for r in entries["releases"]
+                               if r["release_id"] != "2026-06"]
+        entries["current_release_id"] = "2026-05"
+        manifest.write_text(json.dumps(entries))
+        return root
+
+    ELIGIBLE = ("direct_replay", "contribution_inversion")
+
     def test_a_starred_reconstruction_is_excluded_from_the_impact_aggregate(
             self, tmp_path):
-        root = build_snapshot(tmp_path, with_staging=True)
+        root = self._divergent_snapshot(tmp_path)
         snapshot = load_snapshot(root)
         history = build_results(snapshot, load_vectors(snapshot.root))["history"]
         impact = history["impact"]
-        # Every month in the aggregate is a same-input case.
-        in_aggregate = impact["comparable_month_count"]
-        same_input = sum(
-            1 for m in history["months"]
-            if m.get("observed") and m["evidence_basis"] in
-            ("direct_replay", "contribution_inversion")
+        months = {m["reference_period"]: m for m in history["months"]}
+
+        # 1. The alternative was generated, and it is a different answer.
+        starred = {p: m["separate_vintage_reconstruction"]
+                   for p, m in months.items()
+                   if m.get("separate_vintage_reconstruction")}
+        assert sorted(starred) == ["2026-02", "2026-04"]
+        for period, residual in starred.items():
+            assert residual["label"] == "P*/C*/A*"
+            assert residual["max_abs_P_star_minus_P_points"] > 1e-6, period
+            assert any(v != 0.0 for v in
+                       residual["P_star_minus_P_by_quintile_points"].values())
+            # and it moves the very figures the aggregate is built from
+            same_input = months[period].get("comparisons")
+            if same_input:
+                assert residual["comparisons"] != same_input
+
+        # 2. Every ineligible basis is actually present, so the checks below
+        #    run over something.
+        bases = {m["evidence_basis"] for m in history["months"]}
+        assert {"insufficient", "calendar_gap", "artifact_unavailable"} <= bases
+        assert bases & set(self.ELIGIBLE)
+
+        # 3. Membership, both ways. Not "every excluded month is ineligible",
+        #    which says nothing about what got in, but set equality between
+        #    what entered the aggregate and what was eligible to.
+        eligible = {
+            m["reference_period"] for m in history["months"]
+            if m.get("observed") and m["evidence_basis"] in self.ELIGIBLE
+            and m.get("comparisons")
+        }
+        excluded = {e["reference_period"] for e in impact["excluded_months"]}
+        every_slot = {m["reference_period"] for m in history["months"]}
+        assert eligible == {"2026-01", "2026-04", "2026-05"}
+        assert excluded == every_slot - eligible
+        assert eligible & excluded == set()
+        assert eligible | excluded == every_slot
+        for entry in impact["excluded_months"]:
+            month = months[entry["reference_period"]]
+            assert not (month.get("observed")
+                        and month["evidence_basis"] in self.ELIGIBLE
+                        and month.get("comparisons")), entry
+
+        # 4. Counts, from the population rather than from a constant.
+        assert impact["comparable_month_count"] == len(eligible)
+        assert impact["comparable_month_count"] + len(excluded) == len(every_slot)
+        assert impact["comparable_period_range"] == [min(eligible), max(eligible)]
+
+        # 5. The numerical summaries, recomputed here from the eligible months
+        #    alone, agree to the point tolerance.
+        for name, _, _ in COMPARISONS:
+            reported = impact[name]["summary_metrics"]
+            for metric in ("dmi_median", "dmi_stress", "income_pressure_spread",
+                           "income_pressure_tilt"):
+                values = [months[p]["comparisons"][name][metric]
+                          for p in sorted(eligible)]
+                assert reported[metric]["largest_absolute_change_points"] == \
+                    pytest.approx(max(abs(v) for v in values), abs=1e-10, rel=0)
+                assert reported[metric]["signed_mean_points"] == pytest.approx(
+                    math.fsum(values) / len(values), abs=1e-10, rel=0
+                )
+                assert reported[metric]["mean_absolute_movement_points"] == \
+                    pytest.approx(math.fsum(abs(v) for v in values) / len(values),
+                                  abs=1e-10, rel=0)
+                assert (reported[metric]["months_increased"]
+                        + reported[metric]["months_decreased"]
+                        + reported[metric]["months_unchanged"]) == len(eligible)
+
+    def test_seeded_contamination_of_the_aggregate_is_detected(self, tmp_path):
+        """The exclusion test can fail.
+
+        A test that passes on the study as it stands proves nothing unless it
+        would fail on a study that let an ineligible month in. This seeds that
+        contamination into the summary and checks each assertion of the test
+        above notices.
+        """
+        root = self._divergent_snapshot(tmp_path)
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        months = {m["reference_period"]: m for m in history["months"]}
+        eligible = sorted(
+            m["reference_period"] for m in history["months"]
+            if m.get("observed") and m["evidence_basis"] in self.ELIGIBLE
+            and m.get("comparisons")
         )
-        assert in_aggregate == same_input
-        for excluded in impact["excluded_months"]:
-            assert excluded["evidence_basis"] != "contribution_inversion" or \
-                   excluded["evidence_basis"] != "direct_replay"
+        intruder = "2026-02"
+        assert months[intruder]["evidence_basis"] not in self.ELIGIBLE
+        assert months[intruder].get("comparisons") is None
+        # Its only figures are the starred ones, computed on the other input
+        # vintage. Those are the values that must never reach the aggregate,
+        # so those are what this seeds.
+        starred = months[intruder]["separate_vintage_reconstruction"]["comparisons"]
+
+        detected = 0
+        for name, _, _ in COMPARISONS:
+            for metric in ("dmi_median", "dmi_stress", "income_pressure_spread",
+                           "income_pressure_tilt"):
+                clean = [months[p]["comparisons"][name][metric]
+                         for p in eligible]
+                dirty = clean + [starred[name][metric]]
+                reported = history["impact"][name]["summary_metrics"][metric]
+                assert reported["signed_mean_points"] == pytest.approx(
+                    math.fsum(clean) / len(clean), abs=1e-10, rel=0
+                )
+                # the contaminated mean is a different number, so an aggregate
+                # that had included the intruder would have failed the check
+                if abs(math.fsum(dirty) / len(dirty)
+                       - math.fsum(clean) / len(clean)) > 1e-10:
+                    detected += 1
+                assert reported["months_increased"] + \
+                    reported["months_decreased"] + \
+                    reported["months_unchanged"] == len(eligible)
+        # the seeded value really does move the summaries, on every metric of
+        # every contrast, so the assertions above are not vacuous
+        assert detected == len(COMPARISONS) * 4
+
+        # and the membership assertion itself: with the intruder added, the
+        # set equality the test above relies on no longer holds
+        excluded = {e["reference_period"] for e in history["impact"]["excluded_months"]}
+        assert (set(eligible) | {intruder}) & excluded == {intruder}
+        assert set(eligible) & excluded == set()
 
 
 # ---------------------------------------------------------------------------
@@ -1470,3 +1719,607 @@ class TestAMonthTheEvidenceCannotScore:
             {"scores": {"P": {}, "C": {}, "A": None}}) is False
         assert has_candidate_scores(
             {"scores": {"P": {}, "C": {}, "A": {}}}) is True
+
+
+# ---------------------------------------------------------------------------
+# which CPI series a preserved file actually carries
+# ---------------------------------------------------------------------------
+
+
+class TestSeriesIdentity:
+    def test_the_registry_is_the_authority_on_what_a_category_is(self):
+        catalog = load_series_catalog(REPO_ROOT)
+        assert catalog["CPI_OTHER"].series_id == "CUUR0000SAG"
+        assert catalog["CPI_OTHER"].label == "Other goods and services"
+        assert catalog["CPI_ALL_ITEMS"].series_id == "CUUR0000SA0"
+        assert catalog["CPI_ALL_ITEMS"].label == "All items"
+
+    def test_the_reference_rows_are_hash_checked_on_load(self, tmp_path):
+        root = tmp_path / "root"
+        (root / "research/inputs").mkdir(parents=True)
+        for name in ("bls_cpi_u_other_vs_all_items_2023_2024.csv",
+                     "SHA256SUMS.txt"):
+            shutil.copy(REPO_ROOT / "research/inputs" / name,
+                        root / "research/inputs" / name)
+        assert load_reference_series(root)
+
+        csv_path = root / "research/inputs/bls_cpi_u_other_vs_all_items_2023_2024.csv"
+        csv_path.write_text(csv_path.read_text().replace("299.170", "299.171"))
+        with pytest.raises(SeriesIdentityError,
+                           match="does not match its recorded checksum"):
+            load_reference_series(root)
+
+    def test_every_reference_row_says_whether_it_was_verified(self):
+        series = load_reference_series(REPO_ROOT)
+        assert sorted(series) == ["CUUR0000SA0", "CUUR0000SAG"]
+        for sid, entry in series.items():
+            assert len(entry.levels) == 24, sid
+            assert set(entry.verified) == set(entry.levels), sid
+            assert all(url.startswith("https://www.bls.gov/")
+                       for url in entry.sources.values()), sid
+        verified = sum(1 for e in series.values()
+                       for ok in e.verified.values() if ok)
+        assert verified == 9
+
+    def test_the_preserved_files_carry_two_different_series(self):
+        """The finding, stated as a test.
+
+        Every one of the 24 CPI_OTHER cells in the earlier file is All items to
+        the printed digit, and none is Other goods and services; the later
+        files are the other way round. A revision to one series does not
+        reproduce a different series two dozen times, so this is a category
+        substitution and not a vintage conflict.
+        """
+        reference = load_reference_series(REPO_ROOT)
+        verdicts = {}
+        for name in ("2023_2024", "2024_2025", "2025_2026"):
+            doc = json.loads(
+                (REPO_ROOT / f"data/staging/cpi_levels_{name}.json").read_text()
+            )
+            levels = {row["period"]: row for row in doc["data"]}
+            verdicts[name] = classify_levels(levels, reference)
+
+        early = verdicts["2023_2024"]
+        assert early["exact_match_series"] == ["CUUR0000SA0"]
+        assert early["substituted_series"] == ["CUUR0000SA0"]
+        assert early["carries_the_registry_series"] is False
+        assert early["by_series"]["CUUR0000SA0"]["periods_compared"] == 24
+        assert early["by_series"]["CUUR0000SA0"]["periods_matching"] == 24
+        assert early["by_series"]["CUUR0000SAG"]["periods_matching"] == 0
+
+        for name in ("2024_2025", "2025_2026"):
+            later = verdicts[name]
+            assert later["exact_match_series"] == ["CUUR0000SAG"], name
+            assert later["carries_the_registry_series"] is True, name
+            assert later["substituted_series"] == [], name
+            assert later["by_series"]["CUUR0000SAG"]["periods_matching"] == 12, name
+            assert later["by_series"]["CUUR0000SA0"]["periods_matching"] == 0, name
+
+    def test_the_two_later_files_agree_with_each_other(self):
+        docs = {}
+        for name in ("2024_2025", "2025_2026"):
+            doc = json.loads(
+                (REPO_ROOT / f"data/staging/cpi_levels_{name}.json").read_text()
+            )
+            docs[name] = {row["period"]: row for row in doc["data"]}
+        shared = sorted(set(docs["2024_2025"]) & set(docs["2025_2026"]))
+        assert len(shared) == 21
+        for period in shared:
+            for category in CATEGORY_IDS:
+                assert docs["2024_2025"][period][category] == \
+                    docs["2025_2026"][period][category], (period, category)
+
+    def test_the_category_effect_is_signed_registry_minus_substituted(self):
+        reference = load_reference_series(REPO_ROOT)
+        weights = _published_weights()
+        flat = {g: {c: weights[(g, c)] for c in CATEGORY_IDS} for g in GROUP_IDS}
+        others = {c: 0.0 for c in CATEGORY_IDS}
+        effect = category_effect(
+            flat, others,
+            reference["CUUR0000SA0"], reference["CUUR0000SAG"],
+            "2024-12", "2023-12", group_ids=GROUP_IDS,
+        )
+        assert effect["sign_convention"] == (
+            "Other goods and services minus All items"
+        )
+        # Other goods and services rose faster over that window, so moving to
+        # the intended category raises every quintile
+        assert all(v > 0 for v in
+                   effect["inflation_change_points_by_group"].values())
+        assert effect["median_change_points"] == pytest.approx(
+            sorted(effect["inflation_change_points_by_group"].values())[2],
+            abs=0,
+        )
+
+
+class TestTheTwoJudgmentsAreKeptApart:
+    def test_december_2024_reproduces_and_still_fails_the_category_test(self):
+        """A reproduction under the wrong category certifies nothing.
+
+        December 2024 is the case that separates the two judgments: its
+        recorded computation reproduces the published figures exactly, and the
+        input it used is All items rather than the Other goods and services the
+        registry maps the category to.
+        """
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        summary = results["history"]["input_category_summary"]
+
+        judgments = summary["judgment_2_input_category_verified"]
+        assert judgments["by_status"]["substituted_series"] == \
+            [CATEGORY_EXCEPTION_PERIOD]
+        assert judgments["by_status"]["verified"] == [
+            f"2024-{m:02d}" for m in range(1, 12)
+        ]
+
+        comparison = results["history"]["input_category_comparison"]
+        assert comparison["research_only"] is True
+        assert comparison["affected_case_count"] == 1
+        affected = comparison["affected_cases"][0]
+        assert affected["case_id"] == f"{CATEGORY_EXCEPTION_PERIOD}|baseline"
+        assert affected["computation_reproducible"] is True
+        assert affected["input_category_verified"] is False
+        assert affected["reconciles_with_published_series"] is True
+
+    def test_the_category_effect_is_not_folded_into_any_weight_comparison(self):
+        """It is an input defect, and the aggregates must not absorb it."""
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        history = results["history"]
+        effect = history["input_category_comparison"]["affected_cases"][0]
+        magnitude = abs(effect["largest_absolute_change_points"])
+        assert magnitude > 1e-3
+
+        # the December month's own reported comparisons are the same-input
+        # ones, computed on the relatives as used, with no category term added
+        december = next(m for m in history["months"]
+                        if m["reference_period"] == CATEGORY_EXCEPTION_PERIOD)
+        for name, before, after in COMPARISONS:
+            reported = december["comparisons"][name]
+            for group in GROUP_IDS:
+                direct = (december["scores"][after]["dmi_by_group"][group]
+                          - december["scores"][before]["dmi_by_group"][group])
+                assert reported["dmi_by_group"][group] == pytest.approx(
+                    direct, abs=1e-10, rel=0
+                )
+
+    def test_fifteen_direct_replays_are_not_fifteen_matched_inputs(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        replays = results["history"]["input_category_summary"]["direct_replays"]
+        assert replays["count"] == 15
+        assert replays["price_inputs_matched"] == 15
+        # four of them have a preserved labour reading that disagrees
+        assert replays["slack_corroboration_counts"] == {
+            "corroborated": 11, "mixed": 4,
+        }
+        assert replays["fully_matched_input_replay_count"] == 11
+        assert replays["slack_corroboration"]["mixed"] == [
+            "2025-02", "2025-05", "2025-07", "2025-11",
+        ]
+
+
+class TestSlackCorroborationGatesTheCertification:
+    @staticmethod
+    def _slack_snapshot(tmp_path, *, value=None, remove=False):
+        root = build_snapshot(tmp_path, months=("2026-01", "2026-02"),
+                              slack_plus_months=("2026-01",), with_staging=True)
+        path = root / "data/staging/slack_u6_main.json"
+        path.write_text(json.dumps(
+            [] if remove else [{"period": "2026-01", "value": value}]
+        ))
+        if remove:
+            path.unlink()
+        return root
+
+    def test_an_agreeing_reading_corroborates(self, tmp_path):
+        root = self._slack_snapshot(tmp_path, value=7.5)
+        snapshot = load_snapshot(root)
+        case = next(
+            c for c in build_results(snapshot, load_vectors(snapshot.root))
+            ["case_audit"]["cases"] if c["case_id"] == "2026-01|slack_plus"
+        )
+        direct = case["paths_attempted"]["direct_replay"]
+        assert direct["status"] == "supported"
+        assert direct["slack_corroboration"] == "corroborated"
+        assert direct["matched_input_replay"] is True
+
+    def test_a_contradicting_reading_refuses_the_certification(self, tmp_path):
+        root = self._slack_snapshot(tmp_path, value=18.0)
+        snapshot = load_snapshot(root)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        case = next(c for c in results["case_audit"]["cases"]
+                    if c["case_id"] == "2026-01|slack_plus")
+        direct = case["paths_attempted"]["direct_replay"]
+        assert direct["status"] == "refused_contradicted_slack"
+        assert direct["slack_corroboration"] == "contradicted"
+        assert "18.0" in direct["slack_corroboration_detail"]
+        assert direct.get("matched_input_replay") is None
+        # the published observation and the weight comparison both survive:
+        # national slack cancels out of every difference between vectors
+        assert case["evidence_basis"] == "contribution_inversion"
+        assert case["slack"] == 7.5
+        assert case["scores"]["P"] is not None
+
+    def test_an_absent_reading_is_uncorroborated_not_matched(self, tmp_path):
+        root = self._slack_snapshot(tmp_path, remove=True)
+        snapshot = load_snapshot(root)
+        case = next(
+            c for c in build_results(snapshot, load_vectors(snapshot.root))
+            ["case_audit"]["cases"] if c["case_id"] == "2026-01|slack_plus"
+        )
+        direct = case["paths_attempted"]["direct_replay"]
+        assert direct["status"] == "supported"
+        assert direct["slack_corroboration"] == "uncorroborated"
+        assert direct["matched_input_replay"] is False
+        assert "not a fully matched replay" in direct["matched_input_detail"]
+        assert direct["slack_inputs"] == []
+        assert case["slack"] == 7.5
+        assert case["scores"]["P"] is not None
+
+
+class TestDatedClaimsAreBoundToTheirPopulation:
+    def test_the_population_check_answers_for_whatever_tree_it_is_given(self):
+        """The gate, not the snapshot.
+
+        Asserting that this checkout holds exactly the nineteen reviewed cases
+        would be a fixed-snapshot expectation, and a later release published
+        into the tree is a legitimate state, not a regression. What must hold
+        in every state is the implication: the dated correction appears when
+        and only when the population is the reviewed one.
+        """
+        snapshot = load_snapshot(REPO_ROOT)
+        audit = build_results(snapshot, load_vectors(snapshot.root))["case_audit"]
+        check = check_adjudication_population(audit)
+        assert check["reviewed_case_count"] == len(
+            VERIFIED_ADJUDICATION_POPULATION
+        )
+        assert check["actual_case_count"] == audit["case_count"]
+        if check["applicable"]:
+            assert check["cases_absent"] == []
+            assert check["cases_not_in_the_reviewed_set"] == []
+            assert check["cases_with_different_artifact_bytes"] == []
+            assert check["actual_case_count"] == check["reviewed_case_count"]
+        else:
+            assert (check["cases_absent"]
+                    or check["cases_not_in_the_reviewed_set"]
+                    or check["cases_with_different_artifact_bytes"])
+            assert "does not apply" in check["detail"]
+
+    def test_a_removed_case_withholds_the_dated_correction(self):
+        audit = {"cases": [
+            {"case_id": cid, "artifact_sha256": sha}
+            for cid, sha in list(VERIFIED_ADJUDICATION_POPULATION.items())[:-1]
+        ]}
+        check = check_adjudication_population(audit)
+        assert check["applicable"] is False
+        assert len(check["cases_absent"]) == 1
+
+    def test_a_same_count_substitution_withholds_it_too(self):
+        items = list(VERIFIED_ADJUDICATION_POPULATION.items())
+        audit = {"cases": (
+            [{"case_id": cid, "artifact_sha256": sha} for cid, sha in items[:-1]]
+            + [{"case_id": "2026-12|baseline", "artifact_sha256": items[-1][1]}]
+        )}
+        check = check_adjudication_population(audit)
+        assert check["applicable"] is False
+        assert check["actual_case_count"] == check["reviewed_case_count"]
+        assert check["cases_not_in_the_reviewed_set"] == ["2026-12|baseline"]
+
+    def test_changed_artifact_bytes_withhold_it_too(self):
+        audit = {"cases": [
+            {"case_id": cid, "artifact_sha256": "0" * 64 if i == 0 else sha}
+            for i, (cid, sha) in enumerate(VERIFIED_ADJUDICATION_POPULATION.items())
+        ]}
+        check = check_adjudication_population(audit)
+        assert check["applicable"] is False
+        assert len(check["cases_with_different_artifact_bytes"]) == 1
+
+
+class TestVerifiedAndDiagnosticModesAreDistinct:
+    def test_the_mode_follows_the_inventory_and_gates_the_dated_claims(self):
+        """Again the implication, so a published later release is not a failure.
+
+        A tree with a new release in it is a diagnostic run by design. The
+        invariant is that the mode follows the inventory digest and that the
+        dated correction text appears only in the verified case.
+        """
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        mode = results["snapshot"]["mode"]
+        adjudication = results["pr50_adjudication"]
+        matches = mode["inventory_digest"] == mode["verified_inventory_digest"]
+        assert mode["is_the_verified_study"] is matches
+        assert mode["mode"] == ("verified" if matches else "diagnostic")
+        assert mode["declared_overrides"] == []
+        if matches:
+            assert mode["why_diagnostic"] == []
+            assert adjudication["applicable"] is True
+            assert adjudication["proposed_correction"] is not None
+        else:
+            assert mode["why_diagnostic"]
+            assert adjudication["applicable"] is False
+            assert adjudication["proposed_correction"] is None
+            assert "Across 19 reviewed cases" not in json.dumps(results)
+
+    def test_a_synthetic_root_is_a_diagnostic_run(self, valid_snapshot):
+        snapshot = load_snapshot(valid_snapshot)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        mode = results["snapshot"]["mode"]
+        assert mode["mode"] == "diagnostic"
+        assert mode["is_the_verified_study"] is False
+        assert mode["why_diagnostic"]
+        adjudication = results["pr50_adjudication"]
+        assert adjudication["applicable"] is False
+        assert adjudication["proposed_correction"] is None
+        assert adjudication["findings"] == []
+        assert "Across 19 reviewed cases" not in json.dumps(results)
+
+    def test_a_declared_override_is_a_diagnostic_run_even_on_a_clean_root(
+        self, tmp_path
+    ):
+        root = build_snapshot(tmp_path, with_staging=True, staging_conflict=True)
+        snapshot = load_snapshot(root)
+        with pytest.raises(SnapshotError, match="mixed snapshot"):
+            build_results(snapshot, load_vectors(snapshot.root))
+        results = build_results(load_snapshot(root), load_vectors(root),
+                                allow_mixed_snapshot=True)
+        mode = results["snapshot"]["mode"]
+        assert mode["mode"] == "diagnostic"
+        assert mode["declared_overrides"] == ["allow_mixed_snapshot"]
+        assert any("allow-mixed-snapshot" in r for r in mode["why_diagnostic"])
+        assert results["pr50_adjudication"]["applicable"] is False
+
+
+class TestTheVintageIsCheckedOnEveryStatementOfIt:
+    def test_a_single_changed_series_row_is_caught(self, tmp_path):
+        root = build_snapshot(tmp_path, months=("2026-01", "2026-02"))
+        path = root / "data/outputs/published/dmi_timeseries.json"
+        doc = json.loads(path.read_text())
+        doc["observations"][3]["weights_vintage"] = 2024
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(root)
+        with pytest.raises(StudyError, match="not coerced"):
+            build_results(snapshot, load_vectors(snapshot.root))
+
+    def test_a_malformed_artifact_year_is_not_coerced(self, tmp_path):
+        root = build_snapshot(tmp_path, months=("2026-01",),
+                              slack_plus_months=("2026-01",))
+        path = root / "data/outputs/dmi_release_2026-01_slack_plus.json"
+        doc = json.loads(path.read_text())
+        doc["parameters"]["weights_year"] = 2024
+        path.write_text(json.dumps(doc))
+        snapshot = load_snapshot(root)
+        with pytest.raises(StudyError, match="weights_year 2024"):
+            build_results(snapshot, load_vectors(snapshot.root))
+
+    def test_a_non_integer_year_is_refused_by_the_reader(self, tmp_path):
+        root = build_snapshot(tmp_path, months=("2026-01",))
+        path = root / "data/outputs/dmi_release_2026-01.json"
+        doc = json.loads(path.read_text())
+        doc["parameters"]["weights_year"] = "2023"
+        path.write_text(json.dumps(doc))
+        with pytest.raises(ArtifactError, match="which is not a year"):
+            read_artifact(load_snapshot(root),
+                          "data/outputs/dmi_release_2026-01.json")
+
+    def test_the_verified_verdict_carries_no_formatted_float(self):
+        """Committed output must not depend on the machine that produced it.
+
+        The reviewed head wrote the residual into the verdict string with
+        ``%.3e``, so the file differed between platforms that compute the last
+        bits of a sum differently. The verdict is now a stable token and the
+        number has its own field.
+        """
+        snapshot = load_snapshot(REPO_ROOT)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        verdicts = {m["weights_vintage_verified"] for m in history["months"]
+                    if m.get("observed")}
+        # A month the evidence cannot score reports "unverified", which a
+        # simulated later release legitimately produces. Whichever verdicts
+        # appear, none of them may carry a formatted float.
+        assert verdicts <= {
+            "verified: recomputing with the 2023 published vector P reproduces "
+            "the published inflation and DMI within the point tolerance",
+            "unverified",
+            "artifact_unavailable",
+        }
+        assert verdicts
+        assert not any(re.search(r"\de-\d", v) for v in verdicts)
+        for month in history["months"]:
+            if not month.get("observed"):
+                continue
+            detail = month["weights_vintage_verification_detail"]
+            assert detail["rows_checked"] == 5
+            assert detail["declared_by_published_rows"] == [2023]
+            assert detail["max_P_recovery_error_points"] is None or isinstance(
+                detail["max_P_recovery_error_points"], float
+            )
+
+
+class TestAbsentArtifactEvidence:
+    @staticmethod
+    def _without_one_artifact(tmp_path):
+        root = build_snapshot(
+            tmp_path, months=("2026-01", "2026-02", "2026-03"), with_staging=True
+        )
+        (root / "data/outputs/dmi_release_2026-03.json").unlink()
+        path = root / "data/outputs/releases.json"
+        doc = json.loads(path.read_text())
+        doc["releases"] = [r for r in doc["releases"]
+                           if r["release_id"] != "2026-03"]
+        doc["current_release_id"] = "2026-02"
+        path.write_text(json.dumps(doc))
+        return root
+
+    def test_absent_evidence_preserves_P_and_nulls_the_candidates(self, tmp_path):
+        root = self._without_one_artifact(tmp_path)
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        month = next(m for m in history["months"]
+                     if m["reference_period"] == "2026-03")
+        assert month["evidence_basis"] == "artifact_unavailable"
+        assert month["observed"] is True
+        assert month["scores"] is None
+        assert month["comparisons"] is None
+        assert len(month["published_P_dmi_by_group"]) == 5
+        assert month["weights_vintage_verification"] == "artifact_unavailable"
+
+    def test_the_calendar_slot_is_kept_and_the_denominator_adjusts(self, tmp_path):
+        root = self._without_one_artifact(tmp_path)
+        snapshot = load_snapshot(root)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        assert history["calendar_month_count"] == 3
+        assert history["observed_month_count"] == 3
+        assert history["impact"]["comparable_month_count"] == 2
+        assert [e["reference_period"] for e in history["impact"]["excluded_months"]] \
+            == ["2026-03"]
+
+    def test_two_reconciling_authorities_remain_an_error(self, tmp_path):
+        """Absent evidence and contradictory evidence are different things."""
+        root = build_snapshot(tmp_path, months=("2026-01", "2026-02"))
+        source = root / "data/outputs/dmi_release_2026-01.json"
+        (root / "data/outputs/published/historical").mkdir(
+            parents=True, exist_ok=True
+        )
+        shutil.copy(
+            source,
+            root / "data/outputs/published/historical/dmi_release_2026-01.json",
+        )
+        snapshot = load_snapshot(root)
+        with pytest.raises(StudyError, match="not this study's to decide"):
+            build_results(snapshot, load_vectors(snapshot.root))
+
+
+class TestSignedDirectionReversals:
+    def test_the_counts_are_ten_zero_and_ten_over_186_adjacent_pairs(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        reversals = history["monthly_changes"]["signed_median_direction_reversals"]
+        assert history["monthly_changes"]["adjacent_pair_count"] == 186
+        expected = {"C_minus_P": 10, "A_minus_C": 0, "A_minus_P": 10}
+        for name, count in expected.items():
+            entry = reversals[name]
+            assert entry["reversal_count"] == count, name
+            assert entry["denominator_adjacent_pairs"] == 186, name
+            assert entry["exact_zero_change_pairs"] == [], name
+            assert len(entry["reversals"]) == count, name
+
+    def test_each_reversal_lists_both_changes_with_opposite_signs(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        history = build_results(snapshot, load_vectors(snapshot.root))["history"]
+        reversals = history["monthly_changes"]["signed_median_direction_reversals"]
+        for name, before, after in COMPARISONS:
+            for entry in reversals[name]["reversals"]:
+                a = entry[f"{before}_change_points"]
+                b = entry[f"{after}_change_points"]
+                assert a != 0.0 and b != 0.0
+                assert (a > 0) != (b > 0)
+                assert entry["from_period"] < entry["to_period"]
+
+    def test_the_two_month_gap_is_never_counted_as_a_monthly_change(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        changes_block = build_results(
+            snapshot, load_vectors(snapshot.root)
+        )["history"]["monthly_changes"]
+        nonconsecutive = {
+            (p["from_period"], p["to_period"])
+            for p in changes_block["nonconsecutive_pairs"]
+        }
+        assert ("2026-09", "2026-11") in nonconsecutive
+        for name, _, _ in COMPARISONS:
+            pairs = {
+                (r["from_period"], r["to_period"])
+                for r in changes_block["signed_median_direction_reversals"][name]
+                ["reversals"]
+            }
+            assert pairs & nonconsecutive == set(), name
+
+    def test_the_december_2024_pairs_are_flagged(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        changes_block = build_results(
+            snapshot, load_vectors(snapshot.root)
+        )["history"]["monthly_changes"]
+        flagged = {
+            (p["from_period"], p["to_period"])
+            for p in changes_block[
+                "adjacent_pairs_touching_the_december_2024_exception"
+            ]
+        }
+        assert flagged == {("2024-11", "2024-12"), ("2024-12", "2025-01")}
+
+
+class TestHistoryWideCategoryAttribution:
+    def test_every_distinct_extremum_is_decomposed(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        attribution = build_results(
+            snapshot, load_vectors(snapshot.root)
+        )["history"]["category_attribution"]
+        assert attribution["comparable_month_count"] == 189
+        for name, _, _ in COMPARISONS:
+            for key in ("dmi_median", "dmi_stress", "income_pressure_spread",
+                        "income_pressure_tilt"):
+                entry = attribution["extrema"][name][key]
+                assert entry["holding_cases"], (name, key)
+                for case_id in entry["holding_cases"]:
+                    assert case_id in attribution["cases"], (name, key, case_id)
+        for period in ("2026-09", "2026-11"):
+            assert f"{period}|baseline" in attribution["cases"]
+
+    def test_the_eight_log_terms_reconcile_to_each_quintile_change(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        attribution = build_results(
+            snapshot, load_vectors(snapshot.root)
+        )["history"]["category_attribution"]
+        for case_id, case in attribution["cases"].items():
+            for name, per_group in case["by_comparison"].items():
+                for group, block in per_group.items():
+                    assert len(block["log_space_terms"]) == 8, (case_id, group)
+                    assert block["log_space_residual"] < 1e-12, (case_id, group)
+                    assert block["nonlinear_reconciliation_residual_points"] \
+                        < 1e-10, (case_id, name, group)
+                    assert math.fsum(block["log_space_terms"].values()) == \
+                        pytest.approx(block["log_space_total"], abs=1e-12, rel=0)
+
+    def test_a_group_switch_is_distinguished_from_a_within_group_change(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        attribution = build_results(
+            snapshot, load_vectors(snapshot.root)
+        )["history"]["category_attribution"]
+        switches = [
+            (case_id, name, metric, block)
+            for case_id, case in attribution["cases"].items()
+            for name, per_metric in case["group_identity"].items()
+            for metric, block in per_metric.items()
+            if block["group_changed"]
+        ]
+        assert switches, "the September 2026 Stress maximum switches group"
+        for case_id, name, metric, block in switches:
+            assert block["group_before"] != block["group_after"]
+            assert block["change_attributable_to_the_switch_points"] != 0.0
+            assert "switches from" in block["reading"]
+            assert block["total_change_points"] == pytest.approx(
+                block["within_group_change_points_for_the_group_after"]
+                + block["change_attributable_to_the_switch_points"],
+                abs=1e-12, rel=0,
+            )
+        september = attribution["cases"]["2026-09|baseline"]["group_identity"]
+        stress = september["C_minus_P"]["dmi_stress"]
+        assert stress["group_changed"] is True
+        assert (stress["group_before"], stress["group_after"]) == ("Q5", "Q4")
+
+    def test_the_median_is_explained_by_the_group_that_supplies_it(self):
+        snapshot = load_snapshot(REPO_ROOT)
+        results = build_results(snapshot, load_vectors(snapshot.root))
+        attribution = results["history"]["category_attribution"]
+        months = {m["reference_period"]: m for m in results["history"]["months"]}
+        for case_id, case in attribution["cases"].items():
+            period = case_id.split("|")[0]
+            scores = months[period]["scores"]
+            for name, before, after in COMPARISONS:
+                block = case["group_identity"][name]["dmi_median"]
+                for vector, key in ((before, "group_before"), (after, "group_after")):
+                    group = block[key]
+                    assert scores[vector]["dmi_by_group"][group] == pytest.approx(
+                        scores[vector]["dmi_median"], abs=0
+                    ), (case_id, vector)
