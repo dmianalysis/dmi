@@ -37,6 +37,17 @@ major-group indexes. A changes expenditure *coverage*. It does not estimate
 separate quintile-specific alcohol price changes, and no alcohol-specific index
 appears anywhere in this study.
 
+That is what makes the coverage question more than bookkeeping. The price
+relative applied to Food and beverages is the CPI's combined index, which
+**includes** alcoholic beverages; no alcohol-free variant of it exists in this
+pipeline. P and C both leave CE `Alcoholic beverages` out of the numerator, so
+each pairs an alcohol-free weight with an alcohol-inclusive price relative —
+the registry artifact states this of C in its own `price_index_note`. A puts
+the expenditure back in once, which is the only one of the three that matches
+the weight's coverage to the index's. The correction and the coverage change
+are therefore separable but not independent: C fixes the double-count and
+leaves the mismatch, A fixes both.
+
 ## The three vectors
 
 | vector | role | numeric digest |
@@ -420,6 +431,16 @@ vintages for every month, and this study has those for fifteen months out of
 189. A restatement built on implied relatives would be a derived series
 presented as a recomputed one.
 
+**Why A rather than C, on the evidence here.** A is the only one of the three
+whose Food and beverages weight covers what its price relative prices. The
+difference it makes is small and consistently signed — the largest A − C Median
+movement in sixteen years is 0.0345 points, it changes no ranking in the 19
+cases and only 6 in 189 months, and it narrows the Spread in 148 of those
+months — so adopting it is a coherence repair, not a change of answer. That is
+also the argument against stopping at C: C's numbers are closer to A's than to
+P's, and it retains a mismatch that is simple to state and awkward to defend in
+public.
+
 **Recommendation for the next decision.** A shorter consistent series with a
 disclosed methodological break is the supportable option:
 
@@ -455,9 +476,13 @@ published.
 - A month the evidence cannot score is reported, excluded from every
   aggregate and named in the pairing; it is never bridged silently. No such
   month exists on this snapshot.
-- A's expenditure coverage change is measured. Whether including alcoholic
-  beverages once alongside Food is the *right* methodology is a judgment this
-  study does not make; the owner has made it.
+- A's expenditure coverage change is measured, and the coverage mismatch it
+  removes is documented in the registry rather than inferred here. Whether that
+  makes A the right methodology overall is still a judgment this study does not
+  make; the owner has made it.
+- No alcohol-free CPI Food and beverages index exists in this pipeline, so the
+  alternative repair — keeping C's weight and finding a matching price series —
+  was not evaluated. It would need an input this snapshot does not contain.
 
 ## Reproducing this
 
