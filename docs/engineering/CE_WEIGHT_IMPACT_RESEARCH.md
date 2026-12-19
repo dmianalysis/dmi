@@ -805,9 +805,12 @@ grade of the fifteen replay months, and raises it for eleven others:
 - Of the 15 direct replays, **11** match both prices and slack against
   preserved inputs. Four (2025-02, 2025-05, 2025-07, 2025-11) have a preserved
   labour reading in one file that disagrees with the published slack.
-- Of those 15, **one — December 2024 — was computed from the substituted CPI
-  series**. Its arithmetic reproduces exactly and its input is not the category
-  the registry intends, so it is a reproduction, not a verified input.
+- Of those 15, **one — December 2024 — reproduces only under the substituted
+  CPI series**, and this study's replay of it read that series at both
+  endpoints. Its arithmetic reproduces exactly and the series it reproduces
+  under is not the category the registry intends, so it is a reproduction, not
+  a verified input. Which file produced the published figure in the first place
+  is not established, here or anywhere in this report.
   Subtracting it from 15 does not leave fourteen validated months. The
   subtraction removes the one month known to carry the wrong category; it says
   nothing about the ten whose category was never assessed at all, and a
