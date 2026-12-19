@@ -1772,6 +1772,47 @@ class TestTheOfflineMatrixRunner(unittest.TestCase):
         self.assertEqual(result["counts"]["passed"], 2,
                          "a class selection must not absorb another class")
 
+    def test_single_interpreter_excludes_exactly_one_named_case(self):
+        """The flag is a named exclusion, not a mode that tolerates skips."""
+        excluded = self.runner.SINGLE_INTERPRETER_EXCLUSIONS
+        self.assertEqual(
+            set(excluded),
+            {"tests/test_private_capture.py::TestC07Replay::"
+             "test_the_other_interpreter_reproduces_the_same_numbers"})
+        for nodeid, why in excluded.items():
+            self.assertTrue(why.strip(), nodeid)
+            self.assertIn("interpreter", why)
+        # The excluded node must be a real test, not a stale string.
+        self.assertEqual(
+            set(excluded), set(self.runner.CONDITIONAL),
+            "the only case excludable in a single-interpreter job must be the "
+            "one already declared conditional")
+
+    def test_an_excluded_case_is_not_counted_as_absent(self):
+        nodeid = next(iter(self.runner.SINGLE_INTERPRETER_EXCLUSIONS))
+        result = self.runner.evaluate("C07", [nodeid], {}, excluded={nodeid})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["counts"]["absent"], 0)
+        self.assertEqual(result["counts"]["excluded"], 1)
+
+    def test_excluding_one_case_does_not_tolerate_another_skip(self):
+        excluded = next(iter(self.runner.SINGLE_INTERPRETER_EXCLUSIONS))
+        other = "tests/test_private_capture.py::TestC07Replay::test_other"
+        result = self.runner.evaluate(
+            "C07", [excluded, other], {other: "SKIPPED"}, excluded={excluded})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["counts"]["skipped"], 1)
+
+    def test_the_flag_contradicts_naming_a_second_interpreter(self):
+        import io
+        from contextlib import redirect_stderr
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = self.runner.main(
+                ["--single-interpreter", "--other-python", "/usr/bin/python3"])
+        self.assertEqual(code, 2)
+        self.assertIn("contradict", err.getvalue())
+
     def test_the_runner_reaches_no_network_and_no_credential(self):
         source = (ROOT / "scripts" / "verify_hold_and_capture.py").read_text()
         for forbidden in ("requests", "urlopen", "BLS_API_KEY", "gh ",

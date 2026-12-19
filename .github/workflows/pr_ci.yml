@@ -222,7 +222,15 @@ jobs:
           #
           # Everything here is synthetic. The transport is a function the
           # tests supply, no credential is read, and nothing is uploaded.
-          python -m scripts.verify_hold_and_capture --json "$RUNNER_TEMP/hold_capture_matrix.json"
+          #
+          # --single-interpreter excludes ONE case by name: the replay
+          # comparison across two interpreters. This job installs one
+          # interpreter against one lock, and the runner image's other Python
+          # has none of the repository's dependencies, so that case cannot run
+          # here. The property is covered by `verify (3.12)` and
+          # `verify (3.13)` together and by the local matrix, which runs it.
+          # Every other skip still fails the step.
+          python -m scripts.verify_hold_and_capture --single-interpreter             --json "$RUNNER_TEMP/hold_capture_matrix.json"
 
       - name: The gate answers before any dependency is installed
         run: |

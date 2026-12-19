@@ -160,6 +160,27 @@ CONDITIONAL = {
         "DMI_OTHER_PYTHON must point at the second interpreter",
 }
 
+#: The one case that cannot run inside a single-interpreter job, and is
+#: excluded there by --single-interpreter rather than skipped.
+#:
+#: A `verify` job installs one interpreter against one lock file. The other
+#: interpreter on the runner image has none of the repository's dependencies,
+#: so a replay under it would fail on `import pandas` — which would say nothing
+#: about whether the two produce the same numbers. The cross-interpreter
+#: property is a property of the MATRIX, not of one job: `verify (3.12)` and
+#: `verify (3.13)` each reproduce the published values, and the comparison
+#: itself runs locally, where both interpreters exist with their own locks.
+#:
+#: This is a named exclusion of one node, not a mode that tolerates skips.
+#: Every other skip still fails, and TestTheOfflineMatrixRunner holds the flag
+#: to excluding exactly this one.
+SINGLE_INTERPRETER_EXCLUSIONS = {
+    "tests/test_private_capture.py::TestC07Replay::"
+    "test_the_other_interpreter_reproduces_the_same_numbers":
+        "needs two interpreters, each with the repository's dependencies "
+        "installed against its own lock file. A CI verify job has one.",
+}
+
 
 def _report_path(directory: Path) -> Path:
     return directory / "report.json"
@@ -213,16 +234,24 @@ def collect_outcomes(node_ids) -> tuple:
     }
 
 
-def evaluate(row: str, node_ids, outcomes) -> dict:
+def evaluate(row: str, node_ids, outcomes, *, excluded=()) -> dict:
     """Which of a row's cases ran, and how. Absent is a failure."""
+    excluded = set(excluded)
     matched = {}
     for wanted in node_ids:
         found = {nodeid: outcome for nodeid, outcome in outcomes.items()
-                 if nodeid == wanted or nodeid.startswith(wanted + "::")}
+                 if (nodeid == wanted or nodeid.startswith(wanted + "::"))
+                 and nodeid not in excluded}
         matched[wanted] = found
     problems = []
-    counts = {"passed": 0, "failed": 0, "skipped": 0, "absent": 0}
+    counts = {"passed": 0, "failed": 0, "skipped": 0, "absent": 0,
+              "excluded": sum(1 for n in excluded
+                              if any(n == w or n.startswith(w + "::")
+                                     for w in node_ids))}
     for wanted, found in matched.items():
+        if not found and wanted in excluded:
+            # The whole selection was excluded by name. Not absent: named.
+            continue
         if not found:
             counts["absent"] += 1
             problems.append(
@@ -268,6 +297,11 @@ def main(argv=None) -> int:
     parser.add_argument("--other-python", metavar="PATH",
                         help="a second interpreter, enabling the "
                              "cross-interpreter replay case")
+    parser.add_argument("--single-interpreter", action="store_true",
+                        help="exclude by name the one case that needs two "
+                             "interpreters with dependencies installed. For a "
+                             "CI job, which has one. Every other skip still "
+                             "fails.")
     args = parser.parse_args(argv)
 
     if args.list:
@@ -279,6 +313,19 @@ def main(argv=None) -> int:
 
     if args.other_python:
         os.environ["DMI_OTHER_PYTHON"] = args.other_python
+
+    excluded = set()
+    if args.single_interpreter:
+        if args.other_python:
+            print("--single-interpreter and --other-python contradict each "
+                  "other", file=sys.stderr)
+            return 2
+        excluded = set(SINGLE_INTERPRETER_EXCLUSIONS)
+        print("EXCLUDED BY NAME (--single-interpreter):")
+        for nodeid, why in sorted(SINGLE_INTERPRETER_EXCLUSIONS.items()):
+            print(f"  {nodeid}\n      {why}")
+        print("  The cross-interpreter comparison is covered by the two "
+              "verify jobs together and by the local matrix, which runs it.\n")
 
     rows = args.rows or list(MATRIX)
     unknown = [r for r in rows if r not in MATRIX]
@@ -292,14 +339,17 @@ def main(argv=None) -> int:
           f"on {sys.version.split()[0]}\n")
     outcomes, raw = collect_outcomes(wanted)
 
-    results = [evaluate(row, MATRIX[row][1], outcomes) for row in rows]
+    results = [evaluate(row, MATRIX[row][1], outcomes, excluded=excluded)
+               for row in rows]
     width = max(len(r) for r in rows)
-    print(f"{'row':{width}}  {'pass':>5} {'fail':>5} {'skip':>5} {'absent':>7}  status")
+    print(f"{'row':{width}}  {'pass':>5} {'fail':>5} {'skip':>5} "
+          f"{'absent':>7} {'excl':>5}  status")
     for result in results:
         counts = result["counts"]
         print(f"{result['row']:{width}}  {counts['passed']:5} "
               f"{counts['failed']:5} {counts['skipped']:5} "
-              f"{counts['absent']:7}  {'ok' if result['ok'] else 'FAILED'}")
+              f"{counts['absent']:7} {counts['excluded']:5}  "
+              f"{'ok' if result['ok'] else 'FAILED'}")
 
     problems = [p for result in results for p in result["problems"]]
     if problems:
@@ -313,6 +363,7 @@ def main(argv=None) -> int:
         "interpreter": sys.version.split()[0],
         "platform": sys.platform,
         "rows": results,
+        "excluded_by_name": sorted(excluded),
         "total_cases_collected": raw["collected"],
         "pytest_returncode": raw["returncode"],
         "seconds": raw["seconds"],
