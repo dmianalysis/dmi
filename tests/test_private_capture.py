@@ -2795,6 +2795,30 @@ class TestR2OverdueReportingNeedsUsableEvidence(R2Case):
         self.assertIn("is not in the archive",
                       row["dispositions"][affected[0]]["detail"])
 
+    def test_a_receipt_the_ledger_never_recorded_is_untrusted(self):
+        """The per-receipt case, distinct from losing the whole ledger.
+
+        A mutation found this gap: removing the ledger entirely trips the
+        custody branch, so the branch that checks an individual receipt
+        against the log was never exercised. Here the ledger is intact and
+        one receipt's line is removed from it, which is what an interrupted
+        write leaves behind.
+        """
+        self.capture_both()
+        ledger = self.base / "custody" / "log"
+        lines = ledger.read_text().splitlines(keepends=True)
+        dropped = next(i for i, line in enumerate(lines)
+                       if json.loads(line).get("kind") == "receipt")
+        receipt_id = json.loads(lines[dropped])["id"]
+        ledger.write_text("".join(l for i, l in enumerate(lines) if i != dropped))
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertFalse(row["complete"])
+        self.assertIn("not_in_trusted_log", row["unusable"].values())
+        detail = " ".join(d["detail"] for d in row["dispositions"].values())
+        self.assertIn(receipt_id, detail)
+        self.assertIn("trusted log carries no record of it", detail)
+
     def test_changed_bytes_are_named_as_changed_not_merely_absent(self):
         """A payload that is present and wrong is its own disposition."""
         self.capture_both()
