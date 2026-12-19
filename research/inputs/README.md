@@ -30,9 +30,19 @@ all this file contains.
 Nine of the 48 cells were read verbatim from the cited BLS release pages during
 the PR #51 revision. The other 39 rest on the independent reviewer's
 transcription, and every row says which it is in its
-`independently_verified` column. **This is external review evidence.** It does
-not reconstruct how the project originally retrieved its inputs, and it does
-not recover a missing original raw file.
+`independently_verified` column.
+
+A **second** independent review has since checked all 48 cells against the
+twelve linked releases, Tables 1 and 3, and confirmed the transcription. That
+is a separate confirmation and is recorded as one: the
+`independently_verified` column still says which nine *this* project read
+directly, because relabelling the other 39 would claim a provenance this
+project does not have. Two independent readings agreeing is stronger evidence
+than either alone, and neither is a project retrieval.
+
+**This is external review evidence.** It does not reconstruct how the project
+originally retrieved its inputs, and it does not recover a missing original raw
+file.
 
 Levels are recorded exactly as printed, with no transformation. The study forms
 the 12-month log relative where it is used.

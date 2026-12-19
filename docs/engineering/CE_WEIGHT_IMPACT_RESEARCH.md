@@ -259,14 +259,19 @@ published quintile scores: **6.8 × 10⁻¹⁴ points**.
 | **total** | **191** | |
 
 `artifact_unavailable` is zero here too, and is likewise not decorative: it is
-what a published month with no release document in the snapshot classifies as.
+what a published month with **no release document at all** classifies as.
 Removing the January 2011 artifact used to raise an uncaught `StudyError`.
 It now preserves the five published P values exactly as published, leaves C, A
 and every difference null rather than estimated, keeps the calendar slot and
-drops out of every aggregate so the denominators adjust by themselves. Two
-artifacts that *both* reconcile with the published series is a different
-matter — contradictory evidence rather than absent evidence — and remains an
-error, because choosing between them is not this study's to decide.
+drops out of every aggregate so the denominators adjust by themselves.
+
+It is not what a *present* document classifies as. An artifact that exists and
+does not reconcile, and two artifacts that both reconcile, are both
+contradictory evidence rather than absent evidence, and each is refused with
+its own diagnostic — see [why 14 of 14 was not
+enough](#why-14-of-14-was-not-enough). Choosing between two authorities is not
+this study's to decide, and calling a file that is present missing is not a
+finding it is entitled to make.
 
 `insufficient` is zero on this snapshot, but the classification is not
 decorative. The inversion requires the five per-quintile estimates of each
@@ -311,7 +316,11 @@ The attributed source rows are committed under
 is settled from bytes in the repository and no test or normal run makes a
 network request. Nine of the 48 cells were re-read verbatim from the cited BLS
 releases during the revision; the other 39 rest on the independent reviewer's
-transcription, and every row says which it is.
+transcription, and every row says which it is. A second independent review has
+since checked **all 48** against the twelve linked releases and confirmed the
+transcription — recorded here as a second confirmation, not as a relabelling:
+the column still marks the nine this project read directly, because the other
+39 remain someone else's reading however many times it is corroborated.
 
 **Two judgments, kept apart.** The distinction this forces is the central
 correction to the first version of this study:
@@ -672,6 +681,55 @@ because the population is no longer the reviewed one.
 
 The driver's own exit code proves nothing: each control carries its own verdict
 and the harness counts them. At the reviewed head 1 of 14 passes; here 14 of 14.
+
+#### Why 14 of 14 was not enough
+
+A second independent review found that verdict too weak, and reproducing it
+confirmed the complaint. The refusal checks above were written as "nonzero exit
+**and** no results **and** this phrase in stderr" — which an *uncaught
+exception* satisfies, because the traceback carries the message. Six of the
+eleven refusals were passing on tracebacks. A stricter driver, supplied with
+that review, re-runs the same fourteen mutations with the refusal verdict
+tightened — no traceback, no argument-parser error, no file written, inputs
+unchanged, and every required fragment of the diagnostic present — and adds
+three cases the fourteen never covered. On the reviewed head it scores **9 of
+17** with **seven tracebacks and one wrong success**; here it scores **17 of
+17 with none**, on both interpreters.
+
+| the three added cases | at `54ca867` | here |
+| --- | --- | --- |
+| January 2011 artifact present but its Q1 score changed to 99 | **exit 0, four files written, and a note saying no artifact "is present in the snapshot"** | exit 2, naming the period, the path, the digest, `Q1.dmi`, both values and the tolerance; nothing written |
+| the November 2024 alternate copied over the root artifact, so two authorities reconcile | exit 1, uncaught `StudyError` | exit 2, the same refusal delivered as a diagnostic |
+| January 2026 swapped for November 2025 in the manifest, whose artifact exists | 19 cases, correction withheld — already right | preserved, and now a permanent regression |
+
+The first of those is the substantive finding, not a reporting detail. A record
+that is present and disagrees with the published series is **contradictory
+evidence**, and saying it is absent is a false statement about a file that is
+right there. The study now distinguishes four states where it distinguished
+two:
+
+| candidates for an observed month | what happens |
+| --- | --- |
+| none at all | `artifact_unavailable`: P preserved from the published rows, C, A and every difference null, calendar slot kept, comparable months reduced by one |
+| one or more, none reconciling | refused, naming period, path, digest, the worst-disagreeing field and both values |
+| exactly one reconciling | used; any alternate is retained as contrary evidence with its digest and its distance from the series |
+| more than one reconciling | refused as ambiguous authority, naming the period and both paths — identical bytes do not resolve it |
+
+The third case is not hypothetical: November 2024 is exactly it, and the
+alternate that is kept is the artifact carrying the substituted CPI series.
+
+The sixth failure mode was the same in every instance and had one cause: the
+command let `StudyError`, `ArtifactError` and `SeriesIdentityError` propagate,
+while `SnapshotError` and `VectorError` were already handled. All five are
+statements about the *inputs*, so all five now take the same concise-stderr,
+exit-2 path. `VALIDATION_ERRORS` names exactly those five; anything outside it
+is a fault in this code and still raises with its traceback intact, which a
+regression asserts.
+
+Twelve further regressions drive the real command against a disposable copy of
+the repository's own inventory, covering the four states above and the six
+refusals. Nine of the twelve fail at `54ca867`; the three that pass are the
+behaviours this revision had to preserve rather than change.
 
 ### Verified study, or diagnostic run
 
