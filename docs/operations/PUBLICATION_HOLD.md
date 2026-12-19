@@ -78,6 +78,23 @@ checkout and compares both with the same paths on the default branch. A
 mismatch is `HOLD_SOURCE_NOT_REVIEWED`; a comparison that cannot be made at all
 is `HOLD_SOURCE_UNVERIFIED`. Both refuse. An unverified gate has proved nothing.
 
+### Whose decision it was
+
+The gate decision belongs to exactly one job, named exactly
+`Publication hold`, and the receipt's workflow identity is compared component
+by component: repository, path, ref.
+
+Both were looser. The step was found by name across every job in the run, so
+renaming the emitting job to anything at all left the watchdog reporting
+`PUBLICATION_HELD` with no alert. And the workflow identity was checked with a
+substring test, so `monthly_dmi.yml.backup` contains `monthly_dmi.yml` and
+passed — as would `.old`, `-copy.yml` or any other suffix, which is why the
+answer is equality rather than a longer list of suffixes to exclude. Two jobs
+of the right name are ambiguous and refused rather than resolved.
+
+Neither hole demonstrated a deployment. Both suppressed the monitoring that
+would have reported one, which is the same thing one step removed.
+
 ### What a receipt has to say to count
 
 A held month is classified from the run's own evidence, and the receipt must

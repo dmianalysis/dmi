@@ -1563,3 +1563,98 @@ class TestR52AReceiptMustBeAboutThisCycle(unittest.TestCase):
                        "monthly_dmi.yml", "names the branch the run is "
                        "recorded against"):
             self.assertIn(phrase, doc)
+
+
+class TestR2TheHoldDecisionMustBeTheRightOnesDecision(unittest.TestCase):
+    """H05/E01. A receipt from the wrong job or a lookalike workflow suppressed an alert.
+
+    SUPERSEDED CONTRACT. The watchdog found the hold decision by looking for
+    a step named ``HOLD_STEP`` in any job of the run, and accepted the
+    receipt's workflow identity with ``WORKFLOW_PATH not in workflow_ref`` — a
+    substring test. The second independent review renamed the emitting job to
+    "Different job", and separately pointed the receipt at
+    ``monthly_dmi.yml.backup``, and the watchdog reported ``PUBLICATION_HELD``
+    with no alert both times. Neither demonstrated a deployment; both
+    suppressed the monitoring that would have reported one.
+
+    The stronger contract: the decision belongs to exactly one job named
+    exactly ``HOLD_JOB``, and the receipt's workflow identity is compared
+    component by component for equality.
+    """
+
+    def test_the_healthy_schedule_is_still_held_and_still_silent(self):
+        """The control. Everything below is worthless without it."""
+        fake = FakeGitHub()
+        held_december(fake)
+        _, verdict = check(fake)
+        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
+        self.assertFalse(verdict.alert)
+
+    def test_a_step_of_that_name_in_another_job_decides_nothing(self):
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        fake.jobs[run_id][0]["name"] = "Different job"
+        _, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertEqual(verdict.classification, "RUN_SUCCEEDED_NO_RELEASE_PR")
+
+    def test_a_lookalike_workflow_path_is_not_this_workflow(self):
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        job = fake.jobs[run_id][0]
+        before = fake.logs[job["id"]]
+        fake.logs[job["id"]] = before.replace("monthly_dmi.yml@",
+                                              "monthly_dmi.yml.backup@")
+        self.assertNotEqual(fake.logs[job["id"]], before)
+        _, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+
+    def test_two_jobs_of_the_right_name_are_ambiguous_not_resolved(self):
+        """Which one decided cannot be guessed, so it is not guessed."""
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        fake.jobs[run_id].append(dict(fake.jobs[run_id][0], id=99991))
+        _, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+
+    def test_the_workflow_ref_parser_compares_every_component(self):
+        parsed = wd.parse_workflow_ref(
+            "dmianalysis/dmi/.github/workflows/monthly_dmi.yml@refs/heads/main")
+        self.assertEqual(parsed, ("dmianalysis/dmi",
+                                  ".github/workflows/monthly_dmi.yml",
+                                  "refs/heads/main"))
+
+    def test_the_parser_refuses_shapes_it_cannot_compare(self):
+        for value in ("", "no-at-sign", "a/b/.github/workflows/x.yml",
+                      "a/b/.github/workflows/x.yml@",
+                      "too/many/parts/.github/workflows/x.yml@main",
+                      "a/b/.github/workflows/sub/x.yml@main",
+                      "a/b/workflows/x.yml@main"):
+            with self.subTest(value=value):
+                self.assertIsNone(wd.parse_workflow_ref(value))
+
+    def test_a_receipt_from_another_repository_decides_nothing_here(self):
+        fake = FakeGitHub()
+        run_id = held_december(fake)
+        job = fake.jobs[run_id][0]
+        fake.logs[job["id"]] = fake.logs[job["id"]].replace(
+            "dmianalysis/dmi/.github", "someone-else/dmi/.github")
+        _, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+
+    def test_the_lookalike_is_caught_by_equality_not_by_a_longer_denylist(self):
+        """Any suffix, not just '.backup'. A denylist would need every one.
+
+        The previous check could be defeated by any filename containing the
+        real one. Equality is defeated by none of them, which is the reason to
+        prefer it over patching the substring test.
+        """
+        for suffix in (".backup", ".old", ".yml", "-copy.yml", ".disabled"):
+            with self.subTest(suffix=suffix):
+                fake = FakeGitHub()
+                run_id = held_december(fake)
+                job = fake.jobs[run_id][0]
+                fake.logs[job["id"]] = fake.logs[job["id"]].replace(
+                    "monthly_dmi.yml@", f"monthly_dmi.yml{suffix}@")
+                _, verdict = check(fake)
+                self.assertTrue(verdict.alert, suffix)

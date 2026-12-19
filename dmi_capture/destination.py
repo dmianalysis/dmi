@@ -42,6 +42,34 @@ FORBIDDEN_SEGMENTS = frozenset({
 FORBIDDEN_ROOTS = ("/", "/tmp", "/var/tmp", "/usr", "/etc", "/bin", "/sbin")
 
 
+def _resolve_for_checking(path: Path) -> Path:
+    """Resolve aliases so a symlink or ``..`` cannot smuggle a path through.
+
+    The file itself may not exist yet, so the nearest existing ancestor is
+    resolved and the remaining components appended.
+    """
+    path = path.absolute()
+    existing = path
+    tail = []
+    while not existing.exists():
+        if existing.parent == existing:
+            return path
+        tail.append(existing.name)
+        existing = existing.parent
+    resolved = existing.resolve()
+    for name in reversed(tail):
+        resolved = resolved / name
+    return resolved
+
+
+def _within(child: Path, parent: Path) -> bool:
+    try:
+        child.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
 def _repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
@@ -292,3 +320,65 @@ def write_private_output(path: Path, text: str, *, what: str,
         target.unlink(missing_ok=True)
         raise
     return target
+
+
+def validate_receipt_log(path: os.PathLike | str, *,
+                         archive_root: Optional[os.PathLike | str] = None) -> Path:
+    """Hold the custody ledger to the same privacy rules as everything else.
+
+    The ledger names every captured object and its digest, so it is at least
+    as private as the archive it describes. It had no destination check at
+    all: the independent review passed a path under a directory called
+    ``public``, capture exited 0 and the ledger was created there, while every
+    other private output refused the same destination.
+
+    Called from :class:`ReceiptLog` construction, so it runs before the first
+    creation and before every append — not once at setup, which a later
+    reopen would skip.
+
+    Aliases are resolved first, so a symlink or a ``..`` traversal into a
+    served directory is refused by the same rule as naming it directly.
+    """
+    target = Path(str(path)).expanduser()
+    resolved = _resolve_for_checking(target)
+
+    if not target.is_absolute() and not str(target).startswith("~"):
+        raise DestinationError(
+            f"the receipt log path {target} is relative. Give an absolute "
+            "path: a relative one is read against whatever directory the "
+            "command happens to run in.",
+            "CAPTURE_LOG_RELATIVE")
+
+    repo = _repo_root()
+    if _within(resolved, repo):
+        raise DestinationError(
+            f"the receipt log {resolved} is inside the repository ({repo}). "
+            "It names every captured object and belongs outside the checkout, "
+            "out of reach of `git add`, a deployment build and CI.",
+            "CAPTURE_LOG_IN_REPOSITORY")
+
+    offending = sorted({seg.lower() for seg in resolved.parts} & FORBIDDEN_SEGMENTS)
+    if offending:
+        raise DestinationError(
+            f"the receipt log {resolved} lies under the path segment(s) "
+            f"{offending}, which mark a served, deployed or synchronized "
+            "directory. The ledger lists every captured object and its "
+            "digest; it is as private as the capture it describes.",
+            "CAPTURE_LOG_PUBLIC_OR_SYNCED",
+            segments=offending)
+
+    if resolved.exists() and not resolved.is_file():
+        raise DestinationError(
+            f"the receipt log {resolved} exists and is not a regular file.",
+            "CAPTURE_LOG_NOT_A_FILE")
+
+    if archive_root is not None:
+        root = _resolve_for_checking(Path(str(archive_root)).expanduser())
+        if _within(resolved, root):
+            raise DestinationError(
+                f"the receipt log {resolved} is inside the archive it is "
+                f"meant to verify ({root}). A digest stored beside its own "
+                "payload proves nothing: rewrite both and they agree.",
+                "CAPTURE_LOG_NOT_INDEPENDENT")
+
+    return resolved

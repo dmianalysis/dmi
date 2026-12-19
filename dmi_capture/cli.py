@@ -43,7 +43,8 @@ from dmi_capture.destination import (describe_permissions,
                                      write_private_output)
 from dmi_capture.errors import CaptureError, SelectionError
 from dmi_capture.acquire import SOURCE_MODE_FIXTURE, SOURCE_MODE_LIVE
-from dmi_capture.select import LABOR_SERIES, base_period, select, weighted_categories
+from dmi_capture.select import (LABOR_SERIES, ROLE_ABSENT, base_period,
+                                role_dispositions, select, weighted_categories)
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -264,6 +265,7 @@ def cmd_assemble(args) -> int:
     archive = _archive(args)
     log = _log(args, archive)
     chosen = {"u3": args.use_u3, "u6": args.use_u6, "cpi": args.use_cpi}
+    predecessor = _check_supersedes(archive, args.period, args.supersedes)
     labor = {role: _choose_receipt(archive, args.period, role, chosen)
              for role in ("u3", "u6")}
     cpi = _choose_receipt(archive, args.period, "cpi", chosen)
@@ -342,13 +344,70 @@ def cmd_assemble(args) -> int:
     return EXIT_OK
 
 
+def _check_supersedes(archive, period: str, assembly_id: Optional[str]) -> Optional[dict]:
+    """``--supersedes`` must name a real, readable, compatible predecessor.
+
+    It was recorded verbatim with nothing checked, so the independent review
+    passed ``asm-2025-04-0000000000000000`` — an assembly that does not exist,
+    for a period this one is not about — and the manifest was sealed naming it
+    as its predecessor. A succession record that can name anything records
+    nothing, and the audit trail it is supposed to carry becomes a sentence
+    somebody typed.
+    """
+    if not assembly_id:
+        return None
+    from dmi_capture.errors import ArchiveError, IntegrityError
+    from dmi_capture.select import SelectionError
+
+    try:
+        predecessor = archive.assembly(assembly_id)
+    except (ArchiveError, IntegrityError, FileNotFoundError, KeyError):
+        raise SelectionError(
+            f"--supersedes names {assembly_id!r}, which is not an assembly in "
+            "this archive. Succession is a claim about a specific earlier "
+            "object; it cannot point at nothing.",
+            "CAPTURE_SUPERSEDES_UNKNOWN") from None
+
+    earlier = predecessor.get("reference_period")
+    if earlier != period:
+        raise SelectionError(
+            f"--supersedes names {assembly_id!r}, which is for {earlier!r}, "
+            f"not {period!r}. One month's capture does not supersede "
+            "another's.",
+            "CAPTURE_SUPERSEDES_WRONG_PERIOD")
+    return predecessor
+
+
 def _reference(args) -> Optional[dict]:
     """The attributed reference document, if the operator supplied one."""
     path = getattr(args, "reference", None)
     if not path:
         return None
-    from dmi_capture.select import load_reference
-    return load_reference(Path(path).read_bytes())
+    from dmi_capture.select import SelectionError, load_reference
+
+    target = Path(path).expanduser()
+    # read_bytes() on an absent or unreadable path raised OSError straight
+    # through argparse and out of the process as a traceback. A mistyped
+    # --reference is an ordinary operator error and deserves the same
+    # treatment as every other one: a named diagnostic and exit 2.
+    try:
+        payload = target.read_bytes()
+    except FileNotFoundError:
+        raise SelectionError(
+            f"the reference document {target} does not exist. "
+            "--reference names a file you transcribed from the published "
+            "release; check the path.",
+            "CAPTURE_REFERENCE_ABSENT") from None
+    except IsADirectoryError:
+        raise SelectionError(
+            f"the reference path {target} is a directory, not a document.",
+            "CAPTURE_REFERENCE_NOT_A_FILE") from None
+    except OSError as exc:
+        raise SelectionError(
+            f"the reference document {target} cannot be read "
+            f"({type(exc).__name__}).",
+            "CAPTURE_REFERENCE_UNREADABLE") from None
+    return load_reference(payload)
 
 
 def cmd_verify(args) -> int:
@@ -401,6 +460,7 @@ def cmd_verify(args) -> int:
 def cmd_due(args) -> int:
     """What is outstanding. Private by construction: Actions cannot see this."""
     archive = _archive(args)
+    log = _log(args, archive)
     today = args.today or __import__("datetime").date.today().isoformat()
     rows = []
     for period in sorted(args.period or RELEASE_CALENDAR):
@@ -409,21 +469,15 @@ def cmd_due(args) -> int:
             rows.append({"period": period, "status": "no calendar entry",
                          "labor_due": None, "prices_due": None})
             continue
-        # A receipt satisfies the REAL collection calendar only if it came
-        # from the live API. The review pointed a fixture-only archive at
-        # `due` and it reported the period complete: a demonstration looked
-        # exactly like a month's work, which is the one thing it must never do.
-        found = {role: _find_receipt(archive, period, role)
-                 for role in ("u3", "u6", "cpi")}
-        live = {role: [r for r in receipts
-                       if r.get("source_mode") == SOURCE_MODE_LIVE]
-                for role, receipts in found.items()}
-        synthetic = {role: [r for r in receipts
-                            if r.get("source_mode") != SOURCE_MODE_LIVE]
-                     for role, receipts in found.items()}
-        have = {role: bool(live[role]) for role in live}
-        demo_only = {role: bool(synthetic[role]) and not live[role]
-                     for role in live}
+        # "Captured" has to mean usable, and the shared check is what makes
+        # due, assemble and the capture summary agree about it. Counting
+        # receipt files let the review delete the custody ledger, and
+        # separately a raw payload, and still be told the period was
+        # complete — while `verify` exited 3 on the same archive.
+        dispositions = role_dispositions(archive, log, period)
+        have = {role: dispositions[role]["usable"] for role in dispositions}
+        blocked = {role: d for role, d in dispositions.items()
+                   if not d["usable"] and d["disposition"] != ROLE_ABSENT}
         rows.append({
             "period": period,
             "labor_due": schedule["labor"],
@@ -431,19 +485,26 @@ def cmd_due(args) -> int:
             "u3_captured": have["u3"],
             "u6_captured": have["u6"],
             "cpi_captured": have["cpi"],
+            # Labor is due on its own day, independently of prices, because
+            # its first vintage is the one that cannot be recovered.
             "labor_overdue": today >= schedule["labor"] and not (
                 have["u3"] and have["u6"]),
             "prices_overdue": today >= schedule["prices"] and not have["cpi"],
             "complete": all(have.values()),
-            "synthetic_only": {role: flag
-                               for role, flag in demo_only.items() if flag},
+            "dispositions": {role: {"usable": d["usable"],
+                                    "disposition": d["disposition"],
+                                    "detail": d["detail"]}
+                             for role, d in dispositions.items()},
+            # Evidence that exists and cannot be used is the actionable case:
+            # something was captured and something is now wrong with it.
+            "unusable": {role: d["disposition"] for role, d in blocked.items()},
             "source_modes": {
-                role: sorted({r.get("source_mode") or "unrecorded"
-                              for r in receipts})
-                for role, receipts in found.items() if receipts},
+                role: d.get("source_mode") for role, d in dispositions.items()
+                if d.get("source_mode")},
         })
     outstanding = [r for r in rows
-                   if r.get("labor_overdue") or r.get("prices_overdue")]
+                   if r.get("labor_overdue") or r.get("prices_overdue")
+                   or r.get("unusable")]
     if args.json:
         print(json.dumps({"as_of": today, "rows": rows,
                           "outstanding": len(outstanding)}, indent=2))
@@ -458,10 +519,10 @@ def cmd_due(args) -> int:
                      else "complete" if row.get("complete") else "not yet due")
             print(f"{row['period']:9} {str(row.get('labor_due')):11} "
                   f"{str(row.get('prices_due')):11}{flags} {state}")
-            if row.get("synthetic_only"):
-                print(f"{'':9} {'':11} {'':11}     synthetic fixtures only "
-                      f"for {sorted(row['synthetic_only'])}: a demonstration "
-                      "does not satisfy the real calendar")
+            for role, disposition in sorted(row.get("unusable", {}).items()):
+                print(f"{'':9} {'':11} {'':11}     {role.upper()}: "
+                      f"{disposition} — "
+                      f"{row['dispositions'][role]['detail']}")
         print("\nThis check runs against the private archive. GitHub Actions "
               "cannot see it, so a held month's acquisition status is unknown "
               "from a workflow run alone.")
@@ -667,6 +728,11 @@ def build_parser() -> argparse.ArgumentParser:
     joined = sub.add_parser("assemble", help="join sealed captures")
     period_args(joined)
     joined.add_argument("--supersedes")
+    joined.add_argument(
+        "--allow-mixed-origins", action="store_true",
+        help=("Seal an assembly whose members came from different origins. "
+              "Diagnostic output only: the replay reports source_mode "
+              "'mixed' and is marked ineligible."))
     for role in ("u3", "u6", "cpi"):
         joined.add_argument(f"--use-{role}", metavar="RECEIPT_ID",
                             help=f"use this {role} receipt by id. Required "

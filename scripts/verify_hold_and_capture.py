@@ -84,6 +84,7 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestAHoldNeverHidesARelease",
             "tests/test_monthly_release_watchdog.py::TestTheHoldDoesNotRewriteHistory",
             "tests/test_monthly_release_watchdog.py::TestR52AReceiptMustBeAboutThisCycle",
+            "tests/test_monthly_release_watchdog.py::TestR2TheHoldDecisionMustBeTheRightOnesDecision",
         ],
     ),
     "H06": (
@@ -91,6 +92,7 @@ MATRIX = {
         [
             "tests/test_python_runtime_policy.py::TestPublicationHoldGateExemption",
             "tests/test_monthly_release_watchdog.py::TestNoPublicationAuthority",
+            "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
         ],
     ),
     "C01": (
@@ -100,6 +102,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestC01SeparateAcquisitions",
             "tests/test_private_capture.py::TestC01Destinations",
             "tests/test_private_capture.py::TestR52SyntheticNeverSatisfiesTheCalendar",
+            "tests/test_private_capture.py::TestR2TheLedgerIsHeldToTheSamePrivacyRules",
+            "tests/test_private_capture.py::TestR2OriginSurvivesIntoTheManifestAndReplay",
         ],
     ),
     "C02": (
@@ -110,6 +114,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestC02CpiFaults",
             "tests/test_private_capture.py::TestC02CaptureHappensBeforeParsing",
             "tests/test_private_capture.py::TestR52CompetingVintagesAreNotResolvedByClock",
+            "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
         ],
     ),
     "C03": (
@@ -119,6 +124,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestC03LaborAndSlack",
             "tests/test_private_capture.py::TestR52CompletenessIsCheckedAtCapture",
             "tests/test_private_capture.py::TestR52PricesWithoutLaborRefusesCleanly",
+            "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
         ],
     ),
     "C04": (
@@ -133,6 +139,10 @@ MATRIX = {
             "tests/test_private_capture.py::TestC05Verification",
             "tests/test_private_capture.py::TestR52TheTrustedChainIsDemandedAtTheMomentOfUse",
             "tests/test_private_capture.py::TestR52ReportsAreWrittenPrivatelyAndCreateOnly",
+            "tests/test_private_capture.py::TestR2CorroborationArrivesLaterWithoutRewritingHistory",
+            "tests/test_private_capture.py::TestR2OriginSurvivesIntoTheManifestAndReplay",
+            "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
+            "tests/test_private_capture.py::TestR2TheLedgerIsHeldToTheSamePrivacyRules",
         ],
     ),
     "C06": (
@@ -146,6 +156,8 @@ MATRIX = {
         [
             "tests/test_private_capture.py::TestC07Replay",
             "tests/test_private_capture.py::TestR52TheWorkbookIsHashedNotAssumed",
+            "tests/test_private_capture.py::TestR2TheReplayIsHeldToItsOwnDependencyLock",
+            "tests/test_private_capture.py::TestR2CorroborationArrivesLaterWithoutRewritingHistory",
         ],
     ),
     "C08": (
@@ -155,6 +167,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestC08ReferenceAndStorage",
             "tests/test_private_capture.py::TestSchemas",
             "tests/test_private_capture.py::TestR52ReconciliationNeedsAnAttributedReference",
+            "tests/test_private_capture.py::TestR2CorroborationArrivesLaterWithoutRewritingHistory",
         ],
     ),
     "E01": (
@@ -164,6 +177,7 @@ MATRIX = {
             "tests/test_publication_hold.py::TestTheGateIsWiredIn",
             "tests/test_publication_hold.py::TestADisconnectedGateFailsTheSuite",
             "tests/test_unavailable_periods_gate.py::TestWorkflowsCannotReachTheRegistry",
+            "tests/test_monthly_release_watchdog.py::TestR2TheHoldDecisionMustBeTheRightOnesDecision",
         ],
     ),
     "E02": (

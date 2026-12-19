@@ -61,7 +61,8 @@
           "capture_id",
           "raw_relative_path",
           "sha256",
-          "byte_count"
+          "byte_count",
+          "source_mode"
         ],
         "properties": {
           "role": {
@@ -118,6 +119,14 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "source_mode": {
+            "description": "Where these bytes came from. Required: integrity is silent about origin, because a fixture payload hashes as well as a live one.",
+            "enum": [
+              "live_api",
+              "synthetic_fixture",
+              "unverified"
             ]
           }
         }
@@ -238,6 +247,20 @@
         },
         "source_workbook_verified": {
           "type": "boolean"
+        },
+        "dependency_lock_key": {
+          "description": "Which interpreter's lock the sealing run was held to.",
+          "type": "string"
+        },
+        "dependency_locks": {
+          "description": "The digest of every supported interpreter's lock, so a replay on either can check its own.",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       }
     },
@@ -276,6 +299,9 @@
         },
         "note": {
           "type": "string"
+        },
+        "disagreement_detail": {
+          "type": "array"
         }
       },
       "required": [
@@ -285,6 +311,18 @@
         "disagreements"
       ],
       "additionalProperties": false
+    },
+    "revision_basis": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reconciliation_identity": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "allOf": [

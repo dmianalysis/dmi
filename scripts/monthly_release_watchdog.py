@@ -71,6 +71,8 @@ from scripts.publication_hold import (  # noqa: E402
 )
 
 WORKFLOW_PATH = ".github/workflows/monthly_dmi.yml"
+#: The only repository whose receipts say anything about this cycle.
+REPOSITORY = "dmianalysis/dmi"
 
 #: The action a receipt must name for it to be evidence about THIS cycle.
 #:
@@ -436,6 +438,11 @@ class RunEvidence:
     #: Publication-hold evidence, from the gate job's steps and its log.
     hold_step_conclusion: Optional[str] = None
     hold_job_id: Optional[int] = None
+    #: Jobs that carry the hold step, by name. The step name alone is not an
+    #: identity: any job in the run can declare a step of that name, and the
+    #: independent review suppressed an alert by renaming the emitting job.
+    hold_step_jobs: list = field(default_factory=list)
+    hold_job_name: Optional[str] = None
     hold_receipt: Optional[dict] = None
     hold_problems: list = field(default_factory=list)
 
@@ -510,6 +517,67 @@ class Evidence:
         return self.registry_entry is not None and not self.registry_problems
 
 
+def parse_workflow_ref(value: str):
+    """Split ``GITHUB_WORKFLOW_REF`` into (repository, workflow path, ref).
+
+    The format is ``owner/repo/.github/workflows/file.yml@ref``. Returns None
+    when the value is not of that shape, so an unparseable identity is refused
+    rather than compared loosely.
+
+    SUPERSEDED CONTRACT. The previous check was ``WORKFLOW_PATH not in
+    workflow_ref`` — a substring test. ``monthly_dmi.yml.backup`` contains
+    ``monthly_dmi.yml``, so the independent review suppressed an alert by
+    pointing the receipt at a lookalike file; the watchdog reported
+    ``PUBLICATION_HELD`` and said nothing. Each component is now compared for
+    equality.
+    """
+    if not isinstance(value, str) or value.count("@") != 1:
+        return None
+    identity, ref = value.split("@", 1)
+    marker = "/.github/workflows/"
+    if marker not in identity or not ref:
+        return None
+    repository, _, tail = identity.partition(marker)
+    if repository.count("/") != 1 or not tail or "/" in tail:
+        return None
+    return repository, f".github/workflows/{tail}", ref
+
+
+def _select_hold_job(run: RunEvidence) -> None:
+    """Pick the job that took the hold decision, by exact name.
+
+    Called once the jobs listing has been walked. A run may contain many jobs
+    and any of them may declare a step called ``HOLD_STEP``; the gate decision
+    belongs to the job named exactly ``HOLD_JOB``, and to exactly one of them.
+    Anything else is ambiguous evidence, and ambiguous evidence is refused
+    rather than resolved: the review renamed the emitting job to "Different
+    job" and the watchdog went on reporting ``PUBLICATION_HELD`` with no
+    alert, because the step name was all it looked at.
+    """
+    named = [j for j in run.hold_step_jobs if j["name"] == HOLD_JOB]
+    if len(named) == 1:
+        run.hold_job_name = named[0]["name"]
+        run.hold_job_id = named[0]["id"]
+        run.hold_step_conclusion = named[0]["step_conclusion"]
+        return
+    # Leave hold_step_conclusion None so the receipt check refuses, and say
+    # why in terms the operator can act on.
+    if not run.hold_step_jobs:
+        return
+    if not named:
+        run.hold_problems.append(
+            f"run {run.id}: {HOLD_STEP!r} was declared by "
+            + ", ".join(repr(j["name"]) for j in run.hold_step_jobs)
+            + f", and by no job named {HOLD_JOB!r}. The gate decision belongs "
+            "to that job; a step of the same name in another job decides "
+            "nothing about the hold.")
+        return
+    run.hold_problems.append(
+        f"run {run.id}: {len(named)} jobs are named {HOLD_JOB!r} and each "
+        f"declares {HOLD_STEP!r}. Which one decided is ambiguous, and an "
+        "ambiguous hold decision is refused rather than resolved.")
+
+
 def _release_pr_matches(pr: dict, period: str) -> bool:
     title_ok = pr.get("title") == f"DMI Release: {period} (not deployed)"
     branch_ok = bool(re.fullmatch(rf"release/{period}(-[\w.-]+)?",
@@ -531,8 +599,10 @@ def _run_details(gh: GitHubClient, run: RunEvidence) -> None:
         if by_name.get(CREATE_PR_STEP) == "success":
             run.opened_pr = True
         if HOLD_STEP in by_name:
-            run.hold_step_conclusion = by_name[HOLD_STEP]
-            run.hold_job_id = job.get("id")
+            run.hold_step_jobs.append(
+                {"name": job.get("name"), "id": job.get("id"),
+                 "step_conclusion": by_name[HOLD_STEP],
+                 "job_conclusion": job.get("conclusion")})
         if job.get("conclusion") == "failure" and run.failed_job is None:
             run.failed_job = job.get("name")
             run.failed_job_id = job.get("id")
@@ -542,6 +612,7 @@ def _run_details(gh: GitHubClient, run: RunEvidence) -> None:
                     run.steps_before_failure_succeeded = all(
                         s.get("conclusion") == "success" for s in steps[:i])
                     break
+    _select_hold_job(run)
 
 
 def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
@@ -745,16 +816,32 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
                         "somebody else's request is not evidence about the "
                         "scheduled cycle")
     workflow_ref = str(receipt.get("workflow") or "")
-    if WORKFLOW_PATH not in workflow_ref:
-        problems.append(f"run {run.id}: the receipt was written by "
-                        f"{workflow_ref!r}, which is not {WORKFLOW_PATH}; a "
-                        "receipt from another workflow decides nothing about "
-                        "this one")
-    elif not _ref_is(workflow_ref.rsplit("@", 1)[-1], DEFAULT_BRANCH):
-        problems.append(f"run {run.id}: the receipt names workflow revision "
-                        f"{workflow_ref!r}, which is not on "
-                        f"{DEFAULT_BRANCH!r}; a gate on another ref is not "
-                        "reviewed code")
+    parsed = parse_workflow_ref(workflow_ref)
+    if parsed is None:
+        problems.append(f"run {run.id}: the receipt names workflow "
+                        f"{workflow_ref!r}, which is not of the form "
+                        "owner/repo/.github/workflows/file.yml@ref; an "
+                        "unparseable identity cannot be compared")
+    else:
+        repository, path, ref = parsed
+        if repository != REPOSITORY:
+            problems.append(f"run {run.id}: the receipt was written in "
+                            f"{repository!r}, not {REPOSITORY!r}; a receipt "
+                            "from another repository decides nothing here")
+        if path != WORKFLOW_PATH:
+            problems.append(f"run {run.id}: the receipt was written by "
+                            f"{path!r}, which is not {WORKFLOW_PATH}. The "
+                            "comparison is exact: a path that merely contains "
+                            "it, such as a '.backup' copy, is a different "
+                            "workflow and decides nothing about this one")
+        if not _ref_is(ref, DEFAULT_BRANCH):
+            problems.append(f"run {run.id}: the receipt names workflow "
+                            f"revision {workflow_ref!r}, which is not on "
+                            f"{DEFAULT_BRANCH!r}; a gate on another ref is "
+                            "not reviewed code")
+    if run.hold_job_name != HOLD_JOB:
+        problems.append(f"run {run.id}: the hold decision is attributed to "
+                        f"job {run.hold_job_name!r}, not {HOLD_JOB!r}")
     if not _ref_is(receipt.get("ref"), run.branch):
         problems.append(f"run {run.id}: the receipt names ref "
                         f"{receipt.get('ref')!r}, but the run is recorded "

@@ -300,6 +300,13 @@
         "type": "string"
       },
       "description": "series@period pairs the response does not carry. Non-empty means the receipt is partial."
+    },
+    "unusable_observations": {
+      "description": "Why the required months this response contains cannot be used: a placeholder, a non-number, or a contradictory duplicate. Present and usable are different questions.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "allOf": [

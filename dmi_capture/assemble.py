@@ -68,9 +68,31 @@ def _digest(path: Path) -> Optional[str]:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def lock_path(root: Path) -> Path:
-    major_minor = f"{sys.version_info.major}.{sys.version_info.minor}"
-    return root / "requirements-lock" / f"python{major_minor}.txt"
+#: The interpreters this repository locks dependencies for. A replay must
+#: check the lock belonging to the interpreter it is running on, which is why
+#: the digest of each is sealed into the manifest rather than only the one the
+#: sealing interpreter happened to use.
+SUPPORTED_LOCKS = ("python3.12", "python3.13")
+
+
+def lock_key() -> str:
+    """Which lock the running interpreter is held to."""
+    return f"python{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def lock_path(root: Path, key: Optional[str] = None) -> Path:
+    return root / "requirements-lock" / f"{key or lock_key()}.txt"
+
+
+def dependency_locks(root: Path) -> dict:
+    """The digest of every supported lock, by interpreter key.
+
+    Sealed into each manifest so that a replay on 3.13 of a capture sealed on
+    3.12 can still check its own lock. Recording only the sealing
+    interpreter's digest made the cross-version comparison impossible to do
+    correctly, which is part of why it was not being done at all.
+    """
+    return {key: _digest(lock_path(root, key)) for key in SUPPORTED_LOCKS}
 
 
 def weights_binding(*, weights_year: int = 2023,
@@ -162,6 +184,8 @@ def weights_binding(*, weights_year: int = 2023,
             canonical_json(code_digests)).hexdigest(),
         "dependency_lock": lock.relative_to(root).as_posix() if lock.exists() else None,
         "dependency_lock_sha256": _digest(lock),
+        "dependency_lock_key": lock_key(),
+        "dependency_locks": dependency_locks(root),
         "interpreter": {
             "version": platform.python_version(),
             "implementation": platform.python_implementation(),
@@ -196,7 +220,52 @@ def _member(receipt: dict, role: str) -> dict:
         "source_vintage": receipt.get("source_vintage"),
         "vintage_known": receipt.get("vintage_known", False),
         "attempt": receipt.get("attempt"),
+        # Where these bytes came from. Omitting it made integrity the only
+        # thing a manifest said about its members, and integrity is silent
+        # about origin: a fixture payload hashes exactly as well as a live
+        # one. The independent review assembled fixture labor with
+        # API-path prices and the manifest recorded nothing to tell them
+        # apart.
+        "source_mode": receipt.get("source_mode"),
     }
+
+
+def _refuse_mixed_origins(members: list, *, allow_mixed: bool = False) -> None:
+    """One assembly, one origin — unless the caller says otherwise, loudly.
+
+    An assembly whose labor came from fixtures and whose prices came through
+    the API path is not a capture of anything: half of it is a demonstration.
+    Integrity cannot notice, because a fixture payload hashes exactly as well
+    as a live one, and the review built one and watched ``assemble`` and
+    ``replay`` both exit 0 with ``archive_verified: true``.
+
+    An all-fixture assembly stays valid: that is how the demonstration and
+    the test suite work, and ``due`` already refuses to credit it against the
+    real calendar. What is refused is the mixture.
+
+    ``allow_mixed`` exists for deliberate diagnostic output, and the caller
+    that passes it marks the manifest ineligible; it is not a way to make the
+    refusal go away.
+    """
+    modes = {m.get("source_mode") for m in members}
+    if len(modes) <= 1:
+        return
+    if allow_mixed:
+        return
+    detail = ", ".join(
+        f"{m['role']}={m.get('source_mode')!r}" for m in members)
+    raise SelectionError(
+        "the members of this assembly do not share one origin: " + detail
+        + ". Half a capture and half a demonstration is neither. Integrity "
+        "says nothing about origin — a fixture payload hashes as well as a "
+        "live one — so the mixture is refused here rather than carried into a "
+        "manifest that looks sound. Capture every role the same way, or pass "
+        "--allow-mixed-origins for clearly labelled diagnostic output that is "
+        "marked ineligible.",
+        "CAPTURE_MIXED_SOURCE_MODES",
+        detail={"modes": sorted(m for m in modes if m is not None),
+                "members": [{"role": m["role"], "source_mode": m.get("source_mode")}
+                            for m in members]})
 
 
 def assemble(
@@ -209,6 +278,7 @@ def assemble(
     weights_year: int = 2023,
     root: Optional[Path] = None,
     supersedes: Optional[str] = None,
+    allow_mixed: bool = False,
 ) -> dict:
     """Build an assembly manifest. ``cpi_receipt=None`` makes a partial one."""
     from dmi_capture.select import base_period
@@ -227,10 +297,33 @@ def assemble(
     if cpi_receipt is not None:
         members.append(_member(cpi_receipt, "cpi"))
 
+    _refuse_mixed_origins(members, allow_mixed=allow_mixed)
+
     complete = cpi_receipt is not None and selection is not None
+    # The identity covers the bytes AND what is claimed about them.
+    #
+    # It used to cover the period and the member digests alone, so an
+    # assembly reconciled later against a published reference produced the
+    # same id as the unreconciled original and the archive refused the write
+    # as a rewrite of a sealed object. The effect was that corroboration could
+    # only ever be supplied at the moment of first assembly: get it later —
+    # which is the normal case, since the release you compare against may not
+    # be out yet — and there was nowhere to put it.
+    #
+    # Including the reconciliation digest makes a reconciled assembly a
+    # distinct versioned successor: the original stays byte-identical, the
+    # successor names it under `supersedes`, and both remain in the archive.
+    reconciliation_identity = None
+    if reconciliation:
+        reconciliation_identity = sha256_bytes(canonical_json({
+            "status": reconciliation.get("status"),
+            "compared": reconciliation.get("compared"),
+            "attribution": reconciliation.get("reference_attribution"),
+        }))[:16]
     digest_source = canonical_json({
         "reference_period": reference_period,
         "members": [m["sha256"] for m in members],
+        "reconciliation": reconciliation_identity,
     })
     assembly_id = (f"asm-{reference_period}-"
                    f"{sha256_bytes(digest_source)[:16]}"
@@ -246,6 +339,15 @@ def assemble(
         "complete": complete,
         "eligible_for_replay": complete,
         "supersedes": supersedes,
+        # What distinguishes this assembly from its predecessor, in words,
+        # so the audit trail does not have to be inferred from two digests.
+        "revision_basis": (
+            None if not supersedes else
+            "a reconciliation against an attributed published reference was "
+            "added; the members are unchanged and the predecessor is "
+            "byte-identical" if reconciliation_identity else
+            "prices were added to a labor-only capture"),
+        "reconciliation_identity": reconciliation_identity,
         "order": [
             "Labor was captured and sealed first, on its own release day.",
             "Prices were added through this manifest, which refers to the "
@@ -275,6 +377,12 @@ def assemble(
             "uncompared": (reconciliation or {}).get(
                 "uncompared", selection["cell_count"]),
             "disagreements": (reconciliation or {}).get("disagreements", []),
+            # The cells, the values on both sides and the difference. Naming
+            # which cell disagrees and by how much is the whole use of a
+            # reconciliation; a count alone tells an operator nothing to act
+            # on.
+            "disagreement_detail": (
+                (reconciliation or {}).get("disagreement_detail", [])),
             "reference_attribution": (
                 (reconciliation or {}).get("reference_attribution")),
             "note": (

@@ -569,3 +569,255 @@ def _precision_of(value) -> Optional[int]:
     if "." not in text or "e" in text.lower():
         return 0 if text.strip("-").isdigit() else None
     return len(text.split(".", 1)[1])
+
+
+def observation_faults(locators, series_ids, required_periods) -> list:
+    """Why the required observations in a response are not usable, if they aren't.
+
+    The same question :func:`select` answers at assembly, asked at capture
+    time against the locators alone — which is where it has to be asked,
+    because release day is the only day the first vintage exists.
+
+    The independent review replaced December's U-6 value with ``-`` and added
+    a second, contradictory U-6 observation. Capture exited 0 and marked both
+    receipts ``complete``; ``due`` then reported the period complete; and only
+    ``assemble``, days later, refused them with
+    ``CAPTURE_VALUE_PLACEHOLDER`` and
+    ``CAPTURE_CONTRADICTORY_OBSERVATIONS``. The checks existed and ran too
+    late to be worth anything.
+
+    Returns a list of plain sentences, empty when every required cell holds
+    exactly one usable value. It never raises: capture must archive the bytes
+    whatever they contain, and record why they cannot be used.
+    """
+    wanted = set(required_periods)
+    faults = []
+    for series_id in series_ids:
+        seen = {}
+        for locator in locators:
+            if locator.get("series_id") != series_id:
+                continue
+            month = _month_key(locator.get("year"), locator.get("period"))
+            if month is None or month not in wanted:
+                continue
+            seen.setdefault(month, []).append(locator)
+        for month in sorted(wanted):
+            rows = seen.get(month, [])
+            if not rows:
+                continue  # absence is _missing_observations' finding, not this one
+            values = [r.get("value") for r in rows]
+            if len(rows) > 1:
+                distinct = {str(v) for v in values}
+                if len(distinct) == 1:
+                    faults.append(
+                        f"{series_id} reports {month} {len(rows)} times. A "
+                        "duplicated month means the response was assembled "
+                        "from more than one result and cannot be trusted as "
+                        "one vintage.")
+                else:
+                    faults.append(
+                        f"{series_id} reports {month} {len(rows)} times with "
+                        f"different values ({', '.join(sorted(distinct))}). "
+                        "There is no rule for choosing between two eligible "
+                        "observations, so neither can be used.")
+                continue
+            text = values[0]
+            if text is None or (isinstance(text, str)
+                                and text.strip() in PLACEHOLDER_VALUES):
+                faults.append(
+                    f"{series_id} {month}: the observation carries the "
+                    f"placeholder {text!r} instead of a value. A dropped cell "
+                    "is a missing cell.")
+                continue
+            try:
+                number = float(str(text).replace(",", ""))
+            except (TypeError, ValueError):
+                faults.append(f"{series_id} {month}: value {text!r} is not a "
+                              "number.")
+                continue
+            if math.isnan(number) or math.isinf(number):
+                faults.append(f"{series_id} {month}: value {text!r} is not "
+                              "finite.")
+    return faults
+
+
+def _month_key(year, period):
+    """``2026`` + ``M12`` -> ``2026-12``; anything else -> None."""
+    if year is None or not isinstance(period, str):
+        return None
+    if not MONTH_PERIOD.fullmatch(period):
+        return None
+    return f"{year}-{period[1:]}"
+
+
+#: A role is usable, or it is not, for exactly one of these reasons.
+ROLE_USABLE = "usable"
+ROLE_ABSENT = "absent"
+ROLE_UNTRUSTED = "not_in_trusted_log"
+ROLE_BYTES_MISSING = "raw_payload_absent"
+ROLE_BYTES_CHANGED = "raw_payload_changed"
+ROLE_PARTIAL = "receipt_partial"
+ROLE_AMBIGUOUS = "competing_vintages"
+ROLE_SYNTHETIC = "synthetic_only"
+
+
+def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
+                      *, require_live: bool = True) -> dict:
+    """Whether each role has evidence that could actually be used.
+
+    One function, called by ``due``, by ``assemble`` and by the capture
+    summary, so that the three cannot disagree about what "complete" means —
+    which they did. ``due`` counted receipt files whose ``source_mode`` said
+    ``live_api``. It did not ask whether the trusted log had ever heard of
+    them, whether their bytes were still there, whether those bytes still
+    hashed to what was sealed, or whether the observations inside were usable.
+
+    The independent review removed the custody ledger, and separately removed
+    one raw response, and ``due`` reported the period complete both times
+    while ``verify`` exited 3. A checklist that says complete while the
+    evidence is gone is worse than no checklist: it is the thing that loses a
+    vintage.
+
+    Returns ``{role: {...}}``. Each entry carries ``usable`` (bool),
+    ``disposition`` (one of the ``ROLE_*`` constants) and ``detail`` (a
+    sentence naming what is wrong), so every caller reports the same reason.
+    """
+    log_problem = None
+    try:
+        entries = log.entries()
+        trusted = {entry.get("id"): entry for entry in entries}
+        if not log.path.exists():
+            # entries() answers [] for an absent ledger. An absent ledger is
+            # a custody failure about the whole archive, not a fact about any
+            # one receipt, and saying so is what tells the operator to go
+            # looking for the ledger rather than for a capture.
+            log_problem = f"the ledger {log.path.name} does not exist"
+        elif not entries:
+            log_problem = f"the ledger {log.path.name} is empty"
+    except Exception as exc:  # unreadable, or not JSON Lines
+        trusted = {}
+        log_problem = f"{type(exc).__name__}"
+    log_readable = log_problem is None
+
+    out = {}
+    for role in roles:
+        receipts = [r for r in _all_receipts(archive)
+                    if r.get("dataset") == role
+                    and r.get("reference_period") == period]
+        if not receipts:
+            out[role] = {"usable": False, "disposition": ROLE_ABSENT,
+                         "detail": f"no {role.upper()} receipt for {period}"}
+            continue
+
+        if not log_readable:
+            out[role] = {
+                "usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": (f"the custody ledger cannot be read ({log_problem}), "
+                           "so no receipt can be trusted. Receipts and the "
+                           "payloads they name live in the archive; only the "
+                           "ledger establishes that each write completed."),
+            }
+            continue
+
+        candidates = []
+        rejected = []
+        for receipt in receipts:
+            verdict = _receipt_is_usable(archive, trusted, receipt,
+                                         require_live=require_live)
+            (candidates if verdict["usable"] else rejected).append(
+                (receipt, verdict))
+
+        if not candidates:
+            worst = rejected[0][1]
+            out[role] = {"usable": False, "disposition": worst["disposition"],
+                         "detail": worst["detail"],
+                         "rejected": [v["disposition"] for _, v in rejected]}
+            continue
+
+        digests = {r["sha256"] for r, _ in candidates}
+        if len(digests) > 1:
+            out[role] = {
+                "usable": False, "disposition": ROLE_AMBIGUOUS,
+                "detail": (f"{len(digests)} usable {role.upper()} captures for "
+                           f"{period} disagree on their bytes. Which is right "
+                           "is an operator decision, not a clock comparison."),
+            }
+            continue
+
+        receipt, _ = candidates[0]
+        out[role] = {"usable": True, "disposition": ROLE_USABLE,
+                     "detail": f"{receipt['receipt_id']} is trusted, present "
+                               "and holds usable observations",
+                     "receipt_id": receipt["receipt_id"],
+                     "source_mode": receipt.get("source_mode"),
+                     "sha256": receipt["sha256"]}
+        if rejected:
+            out[role]["also_rejected"] = [v["disposition"] for _, v in rejected]
+    return out
+
+
+def _all_receipts(archive) -> list:
+    """Every receipt, complete and partial alike.
+
+    A refused capture is archived under ``incomplete/`` — the review asked
+    for exactly that, so the bytes the source returned are preserved with a
+    partial disposition. But a role whose only evidence is a partial receipt
+    must be reported as *partial*, not as *absent*: something was captured,
+    something is wrong with it, and an operator can act on that. Reading only
+    ``receipts/`` would report the honest refusal as nothing at all.
+    """
+    import json as _json
+
+    out = [archive.receipt(i) for i in archive.receipts()]
+    incomplete = archive.root / "incomplete"
+    if incomplete.is_dir():
+        for path in sorted(incomplete.glob("*.json")):
+            try:
+                out.append(_json.loads(path.read_bytes()))
+            except ValueError:
+                continue
+    return out
+
+
+def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
+                       require_live: bool) -> dict:
+    """One receipt, against the trusted log and the bytes on disk."""
+    from dmi_capture.archive import sha256_file
+
+    receipt_id = receipt.get("receipt_id")
+    entry = trusted.get(receipt_id)
+    if entry is None:
+        return {"usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": (f"receipt {receipt_id!r} is in the archive but the "
+                           "trusted log carries no record of it")}
+
+    if receipt.get("outcome") != "complete" or not receipt.get("eligible_for_replay"):
+        reasons = (receipt.get("unusable_observations")
+                   or receipt.get("missing_observations")
+                   or receipt.get("problems") or ["no detail recorded"])
+        return {"usable": False, "disposition": ROLE_PARTIAL,
+                "detail": (f"receipt {receipt_id!r} is "
+                           f"{receipt.get('outcome')!r}: "
+                           + "; ".join(str(r) for r in reasons))}
+
+    relative = receipt.get("raw_relative_path")
+    payload = archive.root / relative if relative else None
+    if payload is None or not payload.exists():
+        return {"usable": False, "disposition": ROLE_BYTES_MISSING,
+                "detail": (f"the payload {relative} that receipt {receipt_id!r} "
+                           "names is not in the archive. A receipt is not the "
+                           "bytes; a calculation needs the bytes.")}
+
+    found = sha256_file(payload)
+    if found != receipt.get("sha256"):
+        return {"usable": False, "disposition": ROLE_BYTES_CHANGED,
+                "detail": (f"{relative} hashes to {found}, but receipt "
+                           f"{receipt_id!r} records {receipt.get('sha256')}")}
+
+    if require_live and receipt.get("source_mode") != "live_api":
+        return {"usable": False, "disposition": ROLE_SYNTHETIC,
+                "detail": (f"receipt {receipt_id!r} was captured in "
+                           f"{receipt.get('source_mode')!r} mode: a "
+                           "demonstration does not satisfy the real calendar")}
+
+    return {"usable": True, "disposition": ROLE_USABLE, "detail": "usable"}

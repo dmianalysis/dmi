@@ -136,6 +136,32 @@ def _check_relative(path: str, label: str) -> PurePosixPath:
     return pure
 
 
+#: Fields that record WHEN something was written rather than WHAT it says.
+#: Two writes of the same object differ in these and in nothing else.
+VOLATILE_FIELDS = ("created_at_utc", "sealed_at_utc", "recorded_at_utc")
+
+
+def _is_retry(target: Path, document: dict) -> bool:
+    """Is the offered document the stored one, re-offered?
+
+    An operator who runs the same command twice — the same members, the same
+    attributed reference, the same claim — is making one statement, not two,
+    and the second attempt differs from the first only in its timestamp.
+    Refusing it as a rewrite was correct about the bytes and wrong about the
+    intent, and it left the operator with a failing exit code and nothing to
+    do about it.
+
+    The comparison ignores only the timestamp fields. Any difference in what
+    the document *says* is still a rewrite and is still refused.
+    """
+    try:
+        stored = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return ({k: v for k, v in stored.items() if k not in VOLATILE_FIELDS}
+            == {k: v for k, v in document.items() if k not in VOLATILE_FIELDS})
+
+
 class ReceiptLog:
     """The trusted record, kept deliberately outside the archive.
 
@@ -146,21 +172,18 @@ class ReceiptLog:
     """
 
     def __init__(self, path: os.PathLike | str, archive_root: Optional[Path] = None):
+        from dmi_capture.destination import DestinationError, validate_receipt_log
+
         self.path = Path(str(path)).expanduser().absolute()
-        if archive_root is not None:
-            root = Path(archive_root).resolve()
-            try:
-                inside = self.path.resolve().is_relative_to(root)
-            except AttributeError:  # pragma: no cover - Python < 3.9
-                inside = str(self.path.resolve()).startswith(str(root))
-            if inside:
-                raise ArchiveError(
-                    f"the receipt log {self.path} is inside the archive it is "
-                    f"meant to verify ({root}). A digest stored beside its own "
-                    "payload proves nothing: rewrite both and they agree. Put "
-                    "the log on separate custody.",
-                    "CAPTURE_LOG_NOT_INDEPENDENT",
-                )
+        # Every private output is held to a destination check; the ledger had
+        # none, so a path under a directory named `public` was accepted and
+        # created. The check runs here, in construction, so it covers the
+        # first creation and every later append alike — a check done once at
+        # setup is skipped by the next process that reopens the log.
+        try:
+            validate_receipt_log(self.path, archive_root=archive_root)
+        except DestinationError as exc:
+            raise ArchiveError(str(exc), exc.diagnostic) from exc
 
     def append(self, kind: str, identifier: str, digest: str, **extra) -> dict:
         entry = {
@@ -362,7 +385,7 @@ class Archive:
         target = self.path_for(relative)
         if target.exists():
             found = sha256_file(target)
-            if found != digest:
+            if found != digest and not _is_retry(target, document):
                 raise ArchiveError(
                     f"{kind} {identifier!r} already exists with different "
                     f"content (stored sha256 {found}, offered {digest}). A "
@@ -370,6 +393,14 @@ class Archive:
                     "field; write a new one with a new id.",
                     "CAPTURE_ARCHIVE_WOULD_REWRITE_SEALED",
                 )
+            if found != digest:
+                # A retry: the same object, offered again, differing only in
+                # when it was offered. The stored one stands — it is the
+                # first write and the log already names its digest — and the
+                # caller is told which it is.
+                return {"id": identifier, "sha256": found,
+                        "relative_path": str(relative), "created": False,
+                        "retry_of_identical_content": True, "log_entry": None}
         created = self._create_exclusive(target, payload, digest)
         entry = None
         if log is not None:

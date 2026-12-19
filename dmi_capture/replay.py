@@ -211,6 +211,84 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
     }
 
 
+def _check_dependency_lock(recorded: dict, current: dict,
+                           root: Optional[Path]) -> dict:
+    """Hold the replay to the dependency lock for ITS OWN interpreter.
+
+    A verified archive and a verified execution environment are two different
+    claims, and the code was making only the first while reporting nothing
+    about the second. ``dependency_lock_sha256`` was sealed into every
+    manifest and then left out of the comparison, so the independent review
+    replaced the lock with invalid text, and then deleted it, and replay
+    exited 0 both times with ``archive_verified: true``.
+
+    The comparison is per interpreter, which is why ``dependency_locks``
+    exists: replaying on 3.13 a capture sealed on 3.12 must check the 3.13
+    lock against the 3.13 digest the manifest recorded, not against the 3.12
+    one. Raises rather than returning for a mismatch or an absence, so no
+    numbers are emitted first.
+    """
+    from dmi_capture.assemble import lock_key, lock_path
+
+    key = lock_key()
+    base = Path(root) if root is not None else Path(__file__).resolve().parent.parent
+    path = lock_path(base, key)
+    observed = current.get("dependency_locks", {}).get(key)
+    recorded_locks = recorded.get("dependency_locks") or {}
+    expected = recorded_locks.get(key)
+    sealed_on = recorded.get("dependency_lock_key")
+
+    if observed is None:
+        raise ReplayError(
+            f"the dependency lock for this interpreter is absent: "
+            f"{path.relative_to(base).as_posix() if path.is_relative_to(base) else path} "
+            "does not exist. A replay cannot report what it ran against when "
+            "the lock it ran against is missing.",
+            "CAPTURE_REPLAY_LOCK_ABSENT",
+            detail={"interpreter": key, "expected_sha256": expected})
+
+    if expected is None:
+        # An older manifest sealed only the sealing interpreter's digest.
+        if sealed_on is None and key == recorded.get("interpreter", {}).get(
+                "lock_key", key) and recorded.get("dependency_lock_sha256"):
+            expected = recorded["dependency_lock_sha256"]
+        elif sealed_on == key:
+            expected = recorded.get("dependency_lock_sha256")
+        else:
+            return {
+                "verified": False,
+                "interpreter": key,
+                "basis": (
+                    "this assembly predates per-interpreter lock digests and "
+                    f"was sealed on {sealed_on or 'an unrecorded interpreter'}, "
+                    f"so the lock for {key} cannot be compared. The archive "
+                    "may still verify; the execution environment is "
+                    "unverified."),
+                "observed_sha256": observed,
+                "expected_sha256": None,
+            }
+
+    if observed != expected:
+        raise ReplayError(
+            f"the dependency lock for {key} is not the one this capture was "
+            f"sealed against: the archive records {expected}, this checkout "
+            f"has {observed}. The numbers a replay produces depend on the "
+            "versions it imports, so a changed lock is a changed experiment.",
+            "CAPTURE_REPLAY_LOCK_CHANGED",
+            detail={"interpreter": key, "expected_sha256": expected,
+                    "observed_sha256": observed})
+
+    return {
+        "verified": True,
+        "interpreter": key,
+        "basis": f"the {key} lock matches the digest sealed into the assembly",
+        "observed_sha256": observed,
+        "expected_sha256": expected,
+        "sealed_on": sealed_on,
+        "cross_interpreter": bool(sealed_on and sealed_on != key),
+    }
+
+
 def _require_trusted_chain(archive, log, assembly_id: str,
                            manifest: dict) -> None:
     """Demand an exact trusted record for this assembly and everything under it.
@@ -410,6 +488,8 @@ def replay(
             "CAPTURE_REPLAY_BINDING_CHANGED",
             detail={"problems": binding_problems})
 
+    environment = _check_dependency_lock(recorded_binding, binding, root)
+
     verified = assert_approved_weights(
         2023,
         curated_dir=Path(root or Path(__file__).resolve().parent.parent) / "data/curated",
@@ -430,7 +510,28 @@ def replay(
                 comparisons[spec] = compare(expected[spec], results[spec],
                                             tolerance=tolerance)
 
+    member_modes = sorted({m.get("source_mode") for m in manifest.get("members", [])},
+                          key=lambda v: (v is None, v))
+    source_mode = (member_modes[0] if len(member_modes) == 1
+                   else "mixed" if member_modes else "unrecorded")
     report = {
+        # Origin, carried through from the manifest. A replay that says only
+        # `archive_verified` is answering "are these the bytes that were
+        # sealed?" and not "where did they come from?" — and the second
+        # question is the one a number has to survive.
+        "source_mode": source_mode,
+        "member_source_modes": member_modes,
+        "eligible_for_publication": False,
+        "eligibility_basis": (
+            "the publication hold is in force; no replay output is eligible "
+            "for publication while it stands"
+            if source_mode == "live_api" else
+            f"source_mode is {source_mode!r}: "
+            + ("a mixture of origins is not a capture of anything"
+               if source_mode == "mixed" else
+               "a demonstration is not evidence about a published figure")),
+        "environment_verified": environment["verified"],
+        "environment": environment,
         "schema_version": "dmi.replay_report/1",
         "replayed_at_utc": utcnow(),
         "assembly_id": assembly_id,

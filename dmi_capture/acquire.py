@@ -495,9 +495,26 @@ def capture(
             "for. The bytes are archived as evidence of what the source "
             "returned; the receipt is partial and cannot feed a calculation.")
 
+    # Present is not usable. A placeholder and a contradictory duplicate both
+    # satisfy "the month is in the response", and neither can feed a
+    # calculation. The same checks assembly applies, applied here, because
+    # release day is the only day the first vintage exists.
+    from dmi_capture.select import observation_faults
+
+    unusable_observations = observation_faults(locators, series_ids,
+                                               required_periods)
+    if unusable_observations:
+        problems.append(
+            "the response holds the required months but they are not usable: "
+            + "; ".join(unusable_observations)
+            + " The bytes are archived as evidence of what the source "
+            "returned; the receipt is partial and cannot feed a calculation. "
+            "Re-request before the vintage is superseded.")
+
     capture_id = f"cap-{dataset}-{reference_period}-{stored['sha256'][:16]}"
     complete = (response_status == "REQUEST_SUCCEEDED"
-                and not parse_problems and not missing_observations)
+                and not parse_problems and not missing_observations
+                and not unusable_observations)
     receipt = {
         **base,
         "receipt_id": _receipt_id(dataset, reference_period,
@@ -511,6 +528,7 @@ def capture(
         "observation_locators": locators,
         "required_periods": list(required_periods),
         "missing_observations": missing_observations,
+        "unusable_observations": unusable_observations,
         "outcome": "complete" if complete else "partial",
         "eligible_for_replay": complete,
         "problems": problems,

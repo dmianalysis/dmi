@@ -2204,7 +2204,19 @@ class TestR52SyntheticNeverSatisfiesTheCalendar(ReviewCase):
         self.assertFalse(row["complete"])
         self.assertTrue(row["labor_overdue"])
         self.assertTrue(row["prices_overdue"])
-        self.assertEqual(sorted(row["synthetic_only"]), ["cpi", "u3", "u6"])
+        # SUPERSEDED CONTRACT. This asserted a `synthetic_only` key listing
+        # the roles whose only receipts were fixtures. The second independent
+        # review showed that "has a live receipt" was never the right
+        # question: a live receipt whose payload is gone, whose bytes have
+        # changed, or whose ledger line was never written is equally
+        # unusable, and `due` reported complete in all three cases. The field
+        # is now `unusable`, keyed by role and carrying WHY — of which being
+        # synthetic is one reason among several. The stronger contract: every
+        # role is reported unusable, and the reason is the synthetic one.
+        self.assertEqual(sorted(row["unusable"]), ["cpi", "u3", "u6"])
+        self.assertEqual(set(row["unusable"].values()), {"synthetic_only"})
+        for role in ("cpi", "u3", "u6"):
+            self.assertIn("demonstration", row["dispositions"][role]["detail"])
 
     def test_the_mode_is_recorded_in_every_receipt(self):
         self.capture_both()
@@ -2691,3 +2703,542 @@ class TestR52TheTrustedChainIsDemandedAtTheMomentOfUse(ReviewCase):
         code, text = self.run_cli("replay", "--assembly",
                                   self.only_assembly().stem)
         self.assertEqual(code, 0, text)
+
+
+class R2Case(ReviewCase):
+    """Base for the second independent review's findings.
+
+    Each test asserts the diagnostic code, the exit status and — where the
+    review asked for it — that nothing was written on the refusal path. A
+    refusal that leaves a file behind is a different defect wearing the same
+    exit code.
+    """
+
+    def live(self, *args, **kw):
+        """Run with the API path mocked, so source_mode is live_api.
+
+        The fixture transport returns the repository's synthetic responses;
+        what changes is only how the capture records its origin. Several
+        findings are invisible in fixture mode because `due` discounts
+        fixtures for a different reason.
+        """
+        from dmi_capture import cli
+        with patch.object(cli, "urllib_transport",
+                          return_value=cli._fixture_transport(self.fixtures)):
+            with patch.dict(os.environ,
+                            {"BLS_API_KEY": "TEST_ONLY_NOT_A_REAL_KEY_123"},
+                            clear=False):
+                return self.run_cli(*args, fixtures=False, **kw)
+
+    def capture_both(self):
+        self.assertEqual(self.live("capture-labor", "--period", "2026-12",
+                                   create=True)[0], 0)
+        self.assertEqual(self.live("capture-prices", "--period", "2026-12")[0], 0)
+
+    def due_row(self):
+        code, text = self.run_cli("due", "--period", "2026-12",
+                                  "--today", "2027-01-20", "--json",
+                                  fixtures=False)
+        if code != 0:
+            start = text.index("{")
+            return code, json.JSONDecoder().raw_decode(text[start:])[0]["rows"][0]
+        return code, json.loads(text)["rows"][0]
+
+
+class TestR2OverdueReportingNeedsUsableEvidence(R2Case):
+    """H06, C02-C05. `due` counted receipt files and called that complete.
+
+    SUPERSEDED CONTRACT. "Captured" previously meant "a receipt exists whose
+    source_mode is live_api". The second independent review removed the
+    custody ledger, and separately a raw payload, and `due` reported the
+    period complete in both cases while `verify` exited 3 on the same archive.
+    The stronger contract: a role counts only when the trusted log records its
+    receipt, the payload it names is present, those bytes still hash to what
+    was sealed, and the observations inside are usable.
+    """
+
+    def test_an_intact_archive_is_reported_complete(self):
+        """The control. Without it the rest proves only that due says no."""
+        self.capture_both()
+        self.assertEqual(self.run_cli("verify", fixtures=False)[0], 0)
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        self.assertTrue(row["complete"])
+        self.assertEqual(row["unusable"], {})
+        for role in ("u3", "u6", "cpi"):
+            self.assertEqual(row["dispositions"][role]["disposition"], "usable")
+
+    def test_a_missing_custody_ledger_makes_every_role_untrusted(self):
+        self.capture_both()
+        ledger = self.base / "custody" / "log"
+        ledger.rename(ledger.with_name("held-aside"))
+        self.assertIn(self.run_cli("verify", fixtures=False)[0], (2, 3))
+        code, row = self.due_row()
+        self.assertEqual(code, 2, "an unusable period must exit non-zero")
+        self.assertFalse(row["complete"])
+        self.assertEqual(sorted(row["unusable"]), ["cpi", "u3", "u6"])
+        self.assertEqual(set(row["unusable"].values()), {"not_in_trusted_log"})
+        self.assertIn("custody ledger cannot be read",
+                      row["dispositions"]["u3"]["detail"])
+
+    def test_a_missing_raw_payload_is_named_as_missing_bytes(self):
+        self.capture_both()
+        payload = next((self.base / "archive" / "raw").rglob("*.bin"))
+        payload.rename(self.base / "held-aside.bin")
+        self.assertIn(self.run_cli("verify", fixtures=False)[0], (2, 3))
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertFalse(row["complete"])
+        self.assertIn("raw_payload_absent", row["unusable"].values())
+        affected = [r for r, d in row["unusable"].items()
+                    if d == "raw_payload_absent"]
+        self.assertIn("is not in the archive",
+                      row["dispositions"][affected[0]]["detail"])
+
+    def test_changed_bytes_are_named_as_changed_not_merely_absent(self):
+        """A payload that is present and wrong is its own disposition."""
+        self.capture_both()
+        payload = next((self.base / "archive" / "raw").rglob("*.bin"))
+        payload.chmod(0o644)
+        payload.write_bytes(payload.read_bytes() + b"\n")
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertIn("raw_payload_changed", row["unusable"].values())
+
+    def test_a_placeholder_observation_never_reaches_complete(self):
+        """C03. Present and usable are different questions.
+
+        The value is replaced with '-', which the existing client drops
+        silently. Capture refuses, the bytes are kept as evidence, and the
+        receipt records why they cannot be used.
+        """
+        self.mutate("u6", lambda data: data[0].update(value="-"))
+        code, text = self.live("capture-labor", "--period", "2026-12", create=True)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("not usable", text)
+        self.assertIn("placeholder", text)
+        # Preserved under incomplete/, which is where a refused capture
+        # belongs: the bytes the source returned are evidence of what it
+        # returned, and they are kept without being made eligible.
+        self.assertEqual(
+            list((self.base / "archive" / "receipts").glob("*u6*.json")), [],
+            "a partial receipt must not sit among the eligible ones")
+        receipts = list((self.base / "archive" / "incomplete").glob("*u6*.json"))
+        self.assertTrue(receipts, "the response must be preserved as evidence")
+        receipt = json.loads(receipts[0].read_bytes())
+        self.assertEqual(receipt["outcome"], "partial")
+        self.assertFalse(receipt["eligible_for_replay"])
+        self.assertTrue(receipt["unusable_observations"])
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertFalse(row["complete"])
+        self.assertEqual(row["unusable"]["u6"], "receipt_partial")
+
+    def test_contradictory_observations_never_reach_complete(self):
+        """C02. Two eligible values and no rule for choosing between them."""
+        self.mutate("u6", lambda data: data.append({**data[0], "value": "8.9"}))
+        code, text = self.live("capture-labor", "--period", "2026-12", create=True)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("different values", text)
+        receipt = json.loads(
+            next((self.base / "archive" / "incomplete").glob("*u6*.json")).read_bytes())
+        self.assertEqual(receipt["outcome"], "partial")
+        self.assertTrue(any("different values" in r
+                            for r in receipt["unusable_observations"]))
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertEqual(row["unusable"]["u6"], "receipt_partial")
+
+    def test_labor_is_due_on_its_own_day_before_prices(self):
+        """Labor's first vintage is the one that cannot be recovered."""
+        code, row = self.run_cli(
+            "due", "--period", "2026-12", "--today", "2027-01-09", "--json",
+            fixtures=False, create=True)[0], None
+        _, row = self.due_row()
+        self.assertEqual(row["labor_due"], "2027-01-08")
+        self.assertEqual(row["prices_due"], "2027-01-13")
+        self.assertLess(row["labor_due"], row["prices_due"])
+
+    def test_a_technical_capture_is_complete_without_any_reference(self):
+        """The review was explicit: do not require corroboration for this.
+
+        Whether the figures match a published release is a separate question
+        from whether the bytes were collected. Conflating them would make
+        every month incomplete until the next release is out.
+        """
+        self.capture_both()
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        self.assertTrue(row["complete"])
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        self.assertIn("pending_no_reference", text)
+
+
+class TestR2TheLedgerIsHeldToTheSamePrivacyRules(R2Case):
+    """C01/C05. The custody ledger had no destination check at all.
+
+    SUPERSEDED CONTRACT. Only the archive root and the report destinations
+    were validated. The review passed a receipt-log path under a directory
+    named `public`; capture exited 0 and created the ledger there, while the
+    reconciliation report would have refused the identical destination. The
+    ledger names every captured object and its digest, so it is at least as
+    private as the archive.
+    """
+
+    def ledger_at(self, *parts):
+        from dmi_capture import cli
+        target = self.base.joinpath(*parts)
+        opts = ["--archive", str(self.base / "archive"),
+                "--receipt-log", str(target), "--create-archive",
+                "--fixture-dir", str(self.fixtures),
+                "capture-labor", "--period", "2026-12"]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(opts)
+        return code, out.getvalue() + err.getvalue(), target
+
+    def test_a_ledger_under_a_public_directory_is_refused_and_not_created(self):
+        code, text, target = self.ledger_at("public", "ledger")
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_LOG_PUBLIC_OR_SYNCED", text)
+        self.assertFalse(target.exists(),
+                         "a refused destination must not be created")
+        self.assertFalse(target.parent.exists(),
+                         "nor may its parent be made on the way")
+
+    def test_every_served_or_synced_segment_is_refused(self):
+        for segment in ("deploy", "www", "htdocs", "dropbox", "node_modules"):
+            with self.subTest(segment=segment):
+                code, text, target = self.ledger_at(segment, "ledger")
+                self.assertIn(code, (2, 3))
+                self.assertIn("CAPTURE_LOG_PUBLIC_OR_SYNCED", text)
+                self.assertFalse(target.exists())
+
+    def test_a_symlink_into_a_served_directory_is_refused_too(self):
+        """Aliases are resolved before the rule is applied.
+
+        Naming `public/` directly and reaching it through a link are the same
+        destination; a check that only reads the spelling catches one.
+        """
+        served = self.base / "public"
+        served.mkdir()
+        link = self.base / "looks-private"
+        link.symlink_to(served, target_is_directory=True)
+        code, text, target = self.ledger_at("looks-private", "ledger")
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_LOG_PUBLIC_OR_SYNCED", text)
+        self.assertFalse((served / "ledger").exists())
+
+    def test_a_ledger_inside_the_repository_is_refused(self):
+        from dmi_capture.archive import ReceiptLog
+        from dmi_capture.errors import ArchiveError
+        with self.assertRaises(ArchiveError) as caught:
+            ReceiptLog(ROOT / "ledger.jsonl")
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_LOG_IN_REPOSITORY")
+
+    def test_the_check_runs_on_every_construction_not_once_at_setup(self):
+        """A later process reopening the log is checked the same way.
+
+        The validation lives in ReceiptLog's constructor rather than in a
+        one-off setup step, so an append through a second invocation cannot
+        skip it.
+        """
+        from dmi_capture.archive import ReceiptLog
+        from dmi_capture.errors import ArchiveError
+        good = self.base / "custody" / "log"
+        ReceiptLog(good).append("test", "id-1", "0" * 64)
+        self.assertTrue(good.exists())
+        bad = self.base / "www" / "log"
+        for _ in range(2):
+            with self.assertRaises(ArchiveError):
+                ReceiptLog(bad)
+        self.assertFalse(bad.exists())
+
+
+class TestR2OriginSurvivesIntoTheManifestAndReplay(R2Case):
+    """C01/C04/C07. Integrity is silent about origin.
+
+    A fixture payload hashes exactly as well as a live one, so an assembly
+    built from fixture labor and API-path prices verified clean and replayed
+    with `archive_verified: true`. The manifest members recorded no source
+    mode at all.
+    """
+
+    def test_a_mixed_origin_assembly_is_refused_by_default(self):
+        self.assertEqual(self.run_cli("capture-labor", "--period", "2026-12",
+                                      create=True)[0], 0)
+        self.assertEqual(self.live("capture-prices", "--period", "2026-12")[0], 0)
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_MIXED_SOURCE_MODES", text)
+        self.assertIn("fixture", text)
+        self.assertIn("live_api", text)
+        self.assertEqual(
+            list((self.base / "archive" / "assemblies").glob("*.json")), [],
+            "a refused assembly must not be sealed")
+
+    def test_an_all_fixture_assembly_remains_valid(self):
+        """The demonstration and the suite both depend on this staying so."""
+        self.assertEqual(self.run_cli("capture-labor", "--period", "2026-12",
+                                      create=True)[0], 0)
+        self.assertEqual(self.run_cli("capture-prices", "--period", "2026-12")[0], 0)
+        code, text = self.run_cli("assemble", "--period", "2026-12")
+        self.assertEqual(code, 0, text)
+
+    def test_every_member_records_where_its_bytes_came_from(self):
+        self.capture_both()
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12",
+                                      fixtures=False)[0], 0)
+        manifest = json.loads(
+            next((self.base / "archive" / "assemblies").glob("*.json")).read_bytes())
+        self.assertEqual({m["source_mode"] for m in manifest["members"]},
+                         {"live_api"})
+        for member in manifest["members"]:
+            self.assertIn("receipt_id", member)
+
+    def test_the_replay_report_states_the_origin_and_its_eligibility(self):
+        self.capture_both()
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12",
+                                      fixtures=False)[0], 0)
+        manifest = json.loads(
+            next((self.base / "archive" / "assemblies").glob("*.json")).read_bytes())
+        code, text = self.run_cli("replay", "--assembly",
+                                  manifest["assembly_id"], fixtures=False)
+        self.assertEqual(code, 0, text)
+        report = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        self.assertEqual(report["source_mode"], "live_api")
+        self.assertEqual(report["member_source_modes"], ["live_api"])
+        self.assertFalse(report["eligible_for_publication"])
+        self.assertIn("hold", report["eligibility_basis"])
+
+    def test_a_fixture_replay_says_so_rather_than_claiming_a_capture(self):
+        self.assertEqual(self.run_cli("capture-labor", "--period", "2026-12",
+                                      create=True)[0], 0)
+        self.assertEqual(self.run_cli("capture-prices", "--period", "2026-12")[0], 0)
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12")[0], 0)
+        manifest = json.loads(
+            next((self.base / "archive" / "assemblies").glob("*.json")).read_bytes())
+        code, text = self.run_cli("replay", "--assembly", manifest["assembly_id"])
+        self.assertEqual(code, 0, text)
+        report = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        self.assertEqual(report["source_mode"], "synthetic_fixture")
+        self.assertFalse(report["eligible_for_publication"])
+        self.assertIn("demonstration", report["eligibility_basis"])
+
+
+class TestR2TheReplayIsHeldToItsOwnDependencyLock(R2Case):
+    """C07. The lock digest was sealed into every manifest and never compared.
+
+    SUPERSEDED CONTRACT. `replay` compared the approval, the weight digests,
+    the calculation code and the series catalog, and reported
+    `archive_verified` on the strength of those. The review replaced the
+    dependency lock with invalid text, then deleted it, and replay exited 0
+    with a verified archive both times. A verified archive and a verified
+    execution environment are two claims, and only the first was being made.
+    """
+
+    def sealed(self):
+        self.capture_both()
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12",
+                                      fixtures=False)[0], 0)
+        return json.loads(
+            next((self.base / "archive" / "assemblies").glob("*.json")).read_bytes())
+
+    def replay_against(self, manifest, tree):
+        from dmi_capture import assemble as binder
+        with patch.object(binder, "REPO_ROOT", tree):
+            return self.run_cli("replay", "--assembly", manifest["assembly_id"],
+                                fixtures=False)
+
+    def staged_tree(self):
+        """A copy of everything the binding reads, so the real one is untouched."""
+        from dmi_capture import assemble as binder
+        tree = self.base / "binding"
+        for folder in ("registry", "data/curated", "requirements-lock"):
+            shutil.copytree(ROOT / folder, tree / folder)
+        for name in binder.CALCULATION_CODE:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, tree / name)
+        return tree
+
+    def test_an_intact_lock_replays_and_reports_the_environment_verified(self):
+        manifest = self.sealed()
+        code, text = self.replay_against(manifest, self.staged_tree())
+        self.assertEqual(code, 0, text)
+        report = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        self.assertTrue(report["environment_verified"])
+        self.assertTrue(report["archive_verified"])
+        self.assertIn("matches", report["environment"]["basis"])
+
+    def test_a_changed_lock_refuses_before_any_numbers_are_emitted(self):
+        from dmi_capture import assemble as binder
+        manifest = self.sealed()
+        tree = self.staged_tree()
+        binder.lock_path(tree).write_text("synthetic-invalid-lock\n")
+        code, text = self.replay_against(manifest, tree)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_REPLAY_LOCK_CHANGED", text)
+        self.assertNotIn('"results"', text,
+                         "no results may be printed on the refusal path")
+
+    def test_an_absent_lock_refuses_rather_than_passing_vacuously(self):
+        from dmi_capture import assemble as binder
+        manifest = self.sealed()
+        tree = self.staged_tree()
+        binder.lock_path(tree).unlink()
+        code, text = self.replay_against(manifest, tree)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_REPLAY_LOCK_ABSENT", text)
+
+    def test_the_manifest_seals_a_digest_for_every_supported_interpreter(self):
+        """Which is what lets a replay on 3.13 check a 3.12 capture.
+
+        Sealing only the sealing interpreter's digest made the cross-version
+        comparison impossible to do correctly, which is part of why it was not
+        being done at all.
+        """
+        from dmi_capture import assemble as binder
+        manifest = self.sealed()
+        locks = manifest["weights_binding"]["dependency_locks"]
+        self.assertEqual(sorted(locks), sorted(binder.SUPPORTED_LOCKS))
+        for key, digest in locks.items():
+            with self.subTest(key=key):
+                self.assertRegex(digest or "", r"^[0-9a-f]{64}$")
+        self.assertEqual(manifest["weights_binding"]["dependency_lock_key"],
+                         binder.lock_key())
+
+    def test_the_comparison_is_against_this_interpreters_lock(self):
+        """Not against whichever one happened to seal the capture."""
+        from dmi_capture import assemble as binder
+        manifest = self.sealed()
+        other = [k for k in binder.SUPPORTED_LOCKS if k != binder.lock_key()][0]
+        tree = self.staged_tree()
+        # Corrupt the OTHER interpreter's lock. This replay must not care.
+        binder.lock_path(tree, other).write_text("not this interpreter\n")
+        code, text = self.replay_against(manifest, tree)
+        self.assertEqual(code, 0, text)
+
+
+class TestR2CorroborationArrivesLaterWithoutRewritingHistory(R2Case):
+    """C04/C07/C08. Reconciliation could only ever be supplied at first assembly.
+
+    SUPERSEDED CONTRACT. The assembly id covered the period and the member
+    digests alone, so reconciling an existing assembly produced the same id
+    and the archive refused the write as a rewrite of a sealed object —
+    `CAPTURE_ARCHIVE_WOULD_REWRITE_SEALED`. The original survived, which was
+    right, but there was nowhere to record the corroboration. Supplying it
+    later is the normal case: the release you compare against may not be out
+    when the bytes are captured.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.capture_both()
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12",
+                                      fixtures=False)[0], 0)
+        self.first_path = next(
+            (self.base / "archive" / "assemblies").glob("*.json"))
+        self.first_bytes = self.first_path.read_bytes()
+        self.first = json.loads(self.first_bytes)
+        self.assertEqual(self.first["reconciliation"]["status"],
+                         "pending_no_reference")
+
+    def reference(self, values=None, name="reference.json"):
+        doc = self.base / name
+        doc.write_text(json.dumps({
+            "source": "Synthetic test",
+            "source_url_or_citation": "Synthetic offline fixture",
+            "release_date": "2027-01-13",
+            "vintage": "test",
+            "retrieved_at_utc": "2027-01-13T15:00:00Z",
+            "values": values if values is not None
+            else self.first["selection"]["values"],
+        }))
+        return doc
+
+    def assemblies(self):
+        return sorted((self.base / "archive" / "assemblies").glob("*.json"))
+
+    def test_a_later_reference_creates_a_successor_and_preserves_the_original(self):
+        code, text = self.run_cli(
+            "assemble", "--period", "2026-12",
+            "--reference", str(self.reference()),
+            "--supersedes", self.first["assembly_id"], fixtures=False)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.first_path.read_bytes(), self.first_bytes,
+                         "the predecessor must be byte-identical")
+        self.assertEqual(len(self.assemblies()), 2)
+        successor = next(json.loads(p.read_bytes()) for p in self.assemblies()
+                         if p != self.first_path)
+        self.assertNotEqual(successor["assembly_id"], self.first["assembly_id"])
+        self.assertEqual(successor["supersedes"], self.first["assembly_id"])
+        self.assertEqual(successor["reconciliation"]["compared"], 18)
+        self.assertEqual(successor["reconciliation"]["status"], "reconciled")
+        self.assertIn("reconciliation", successor["revision_basis"])
+        self.assertEqual([m["sha256"] for m in successor["members"]],
+                         [m["sha256"] for m in self.first["members"]],
+                         "the members are unchanged; only the claim is new")
+
+    def test_a_later_disagreement_is_recorded_rather_than_hidden(self):
+        values = dict(self.first["selection"]["values"])
+        cell = sorted(values)[0]
+        values[cell] = float(values[cell]) + 10.0
+        code, text = self.run_cli(
+            "assemble", "--period", "2026-12",
+            "--reference", str(self.reference(values, "disputed.json")),
+            "--supersedes", self.first["assembly_id"], fixtures=False)
+        self.assertEqual(code, 0, text)
+        successor = next(json.loads(p.read_bytes()) for p in self.assemblies()
+                         if p != self.first_path)
+        self.assertEqual(successor["reconciliation"]["status"], "disputed")
+        self.assertTrue(successor["reconciliation"]["disagreement_detail"])
+        self.assertEqual(self.first_path.read_bytes(), self.first_bytes)
+
+    def test_the_same_reference_twice_is_a_retry_not_a_second_successor(self):
+        """An identical claim has an identical identity, so it is idempotent."""
+        doc = self.reference()
+        first = self.run_cli("assemble", "--period", "2026-12",
+                             "--reference", str(doc),
+                             "--supersedes", self.first["assembly_id"],
+                             fixtures=False)
+        self.assertEqual(first[0], 0, first[1])
+        again = self.run_cli("assemble", "--period", "2026-12",
+                             "--reference", str(doc),
+                             "--supersedes", self.first["assembly_id"],
+                             fixtures=False)
+        self.assertEqual(again[0], 0, again[1])
+        self.assertEqual(len(self.assemblies()), 2,
+                         "a repeat of the same claim must not multiply objects")
+
+    def test_supersedes_must_name_an_assembly_that_exists(self):
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--supersedes", "asm-2026-12-0000000000000000",
+                                  fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_SUPERSEDES_UNKNOWN", text)
+
+    def test_supersedes_may_not_name_another_months_assembly(self):
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--supersedes", "asm-2025-04-0000000000000000",
+                                  fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_SUPERSEDES", text)
+
+    def test_an_absent_reference_is_refused_cleanly_not_as_a_traceback(self):
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reference", str(self.base / "absent.json"),
+                                  fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_REFERENCE_ABSENT", text)
+        self.assertNotIn("Traceback", text)
+        self.assertNotIn("FileNotFoundError", text)
+
+    def test_a_directory_given_as_a_reference_is_refused_cleanly(self):
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reference", str(self.base), fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_REFERENCE_NOT_A_FILE", text)
+        self.assertNotIn("Traceback", text)

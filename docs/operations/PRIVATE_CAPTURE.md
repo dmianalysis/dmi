@@ -112,6 +112,13 @@ python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
   replay --assembly "$ASSEMBLY" --output ~/private/replay-2026-12.json
 ```
 
+The **custody ledger** is held to the same rules, checked on every
+construction rather than once at setup, so the first creation and every later
+append are covered alike. It had no destination check at all: a path under a
+directory named `public` was accepted and the ledger created there, while the
+reconciliation report would have refused the identical destination. The ledger
+names every captured object and its digest.
+
 Report destinations are **create-only** and private: an existing file is never
 truncated, and a path under `public`, `deploy`, `www`, a synchronised folder,
 the repository or the archive itself is refused. The destination is checked
@@ -142,6 +149,42 @@ disagreement reports `disputed`, names the cell and records the difference.
 The status travels into the assembly and into the replay report, so a replay
 cannot present numbers as confirmed when nothing confirmed them.
 
+### Corroboration can arrive later
+
+You usually cannot reconcile on capture day: the release you compare against
+may not be out. Capture first, then add the reference whenever you have it:
+
+```bash
+python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" \
+  assemble --period 2026-12 \
+  --reference ~/private/reference-2026-12.json \
+  --supersedes "$ASSEMBLY" \
+  --reconciliation ~/private/reconciliation-2026-12.json
+```
+
+That seals a **distinct versioned successor**. The predecessor stays
+byte-identical, the successor names it under `supersedes` and records
+`revision_basis` in words, and both remain in the archive. An identical claim
+re-offered is a retry: the stored object stands and nothing multiplies.
+
+`--supersedes` must name an assembly that exists in this archive and is for
+the same period. It was previously recorded verbatim with nothing checked, so
+a predecessor from another month — or one that did not exist at all — was
+accepted and sealed into the manifest as history.
+
+### One assembly, one origin
+
+Members must share a `source_mode`. Fixture labor joined to live prices is not
+a capture of anything, and integrity cannot notice: a fixture payload hashes
+exactly as well as a live one. `assemble` refuses the mixture with
+`CAPTURE_MIXED_SOURCE_MODES` and names each member's mode. An all-fixture
+assembly stays valid — that is what the demonstration is — and `due` discounts
+it against the real calendar for a different reason. `--allow-mixed-origins`
+exists for labelled diagnostic output and marks the result ineligible.
+
+Every member records its mode, and `replay` reports `source_mode`,
+`member_source_modes` and `eligible_for_publication` with the reason.
+
 ### Two captures that disagree
 
 If two complete receipts for the same dataset and period carry different
@@ -151,6 +194,38 @@ evidence about what was published, so it cannot settle which is right. Choose
 with `--use-cpi`, `--use-u3` or `--use-u6`, and name the earlier assembly
 under `--supersedes`. Nothing is deleted either way. An identical retry is not
 a disagreement and needs no decision.
+
+### What `due` actually checks
+
+Not "is there a receipt". A role counts as captured only when **all** of:
+
+- the trusted ledger records its receipt — not just the archive;
+- the raw payload the receipt names is present;
+- those bytes still hash to what was sealed;
+- the observations inside are usable: one value per required cell, not a
+  placeholder, not a contradictory duplicate;
+- both CPI endpoints are there, for prices;
+- the capture was live, not a fixture.
+
+Anything else is reported under `unusable`, keyed by role, with the reason —
+`not_in_trusted_log`, `raw_payload_absent`, `raw_payload_changed`,
+`receipt_partial`, `competing_vintages`, `synthetic_only` — and `due` exits
+non-zero. Counting receipt files instead let a second independent review
+delete the custody ledger, and separately a raw response, and be told the
+period was complete while `verify` exited 3 on the same archive. A checklist
+that says complete while the evidence is gone is the thing that loses a
+vintage.
+
+`assemble`, `due` and the capture summary share one function, so they cannot
+disagree about what complete means.
+
+A refused capture is **kept**: the bytes land under `incomplete/` with a
+partial receipt recording why they cannot be used. `due` reports that role as
+`receipt_partial` rather than absent, because something was captured and
+something is wrong with it, and that is actionable.
+
+Technical completeness does **not** require a reference. Whether the figures
+match a published release is a separate question, asked by `--reference`.
 
 `due` says what is outstanding:
 
@@ -237,6 +312,22 @@ Try it without touching BLS:
 python -m dmi_capture --archive /tmp/throwaway/archive \
   --receipt-log /tmp/throwaway-receipts.jsonl demo
 ```
+
+### Replay checks the environment, not only the archive
+
+A verified archive and a verified execution environment are two claims.
+`replay` compares the approval, the weight digests, the calculation code and
+the series catalog — and now the **dependency lock for the interpreter it is
+running on**, which was sealed into every manifest and left out of the
+comparison. The review replaced the lock with invalid text, then deleted it,
+and replay exited 0 with `archive_verified: true` both times.
+
+Each manifest seals the digest of *every* supported lock, which is what lets a
+replay on 3.13 check a capture sealed on 3.12 against the right one.
+A changed lock is `CAPTURE_REPLAY_LOCK_CHANGED` and an absent one
+`CAPTURE_REPLAY_LOCK_ABSENT`; both refuse before any numbers are printed,
+because the versions a replay imports are part of the experiment. The report
+carries `environment_verified` beside `archive_verified`.
 
 ## What this does not prove
 
