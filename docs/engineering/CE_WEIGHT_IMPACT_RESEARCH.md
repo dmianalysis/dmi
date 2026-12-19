@@ -797,7 +797,7 @@ sentence about another. They are not nested and they are not interchangeable:
 | **the 15 direct replays** | All 15 reproduce the prices. In 11 of them every preserved slack reading agrees. Readings conflict in February, May, July and November 2025. |
 | **the 11 with unanimous slack** | December 2024 matches the substituted category. The other ten carry no category assessment. |
 | **category, across all 189** | January–November 2024 match the intended series; December 2024 matches All items; the other 177 are unassessed. |
-| **the separate PR #50 audit** | 19 cases — five direct and fourteen contribution-based. This is the one valid use of "fourteen" in this report. |
+| **the separate PR #50 audit** | 19 cases — five direct and fourteen contribution-based. This is a valid "fourteen", and so is the count of control mutations in the evidence-handling section; neither has anything to do with replay months. |
 
 The reassessment forced by the category finding **lowers** the evidential
 grade of the fifteen replay months, and raises it for eleven others:
