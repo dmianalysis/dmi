@@ -1,0 +1,440 @@
+"""Bind the eighteen cells a DMI period needs, and refuse anything else.
+
+The eighteen
+------------
+A DMI period is a twelve-month comparison, so each weighted CPI category needs
+two index levels: the reference month and the same month a year earlier. Eight
+weighted categories — the nine in ``registry/series_catalog_v0_1.json`` minus
+``CPI_ALL_ITEMS``, which carries no expenditure weight — give sixteen cells.
+Two labor rates for the reference month complete the set:
+
+* ``LNS14000000`` (U-3), the Baseline specification's slack term
+* ``LNS13327709`` (U-6), the Slack-Plus specification's slack term
+
+The catalog marks U-6 ``"optional": true``. It is not optional here. A released
+period publishes both specifications, so a missing U-6 is a missing cell, not a
+reason to carry on with one specification — and it must certainly never be a
+reason to fetch one quietly at computation time.
+
+Why every rejection below is a rejection
+----------------------------------------
+Each one is a way a plausible-looking response produces a wrong number
+silently.
+
+``CUUR0000SA0`` substituted for ``CUUR0000SAG`` is the dangerous one, and it
+already has history here: a bidirectional substring match over CE category
+labels is what produced the 2023 weight defect. All items and Other goods and
+services differ by two characters in the series id, their labels both begin
+with a capital letter and nothing else, and All items tracks the whole basket —
+so a run using it produces an inflation figure that is wrong but entirely
+believable. Nothing downstream would notice.
+
+An annual average (``period: "M13"``) looks like a thirteenth month and is a
+different statistic. A placeholder (``"-"``) parses to nothing but is dropped
+silently by the existing client. A duplicate month, two contradictory values
+for one cell, a swapped series id, an unemployment rate of 143 and an
+unsuccessful BLS status inside an HTTP 200 all pass a naive reader.
+
+So each is named, each has its own diagnostic, and each is refused before any
+number reaches a calculation.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+from typing import Optional, Sequence
+
+from dmi_capture.errors import SelectionError
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CATALOG_PATH = REPO_ROOT / "registry" / "series_catalog_v0_1.json"
+
+#: The category that carries no expenditure weight and must never substitute
+#: for one that does.
+UNWEIGHTED_CATEGORY = "CPI_ALL_ITEMS"
+ALL_ITEMS_SERIES = "CUUR0000SA0"
+
+U3_SERIES = "LNS14000000"
+U6_SERIES = "LNS13327709"
+LABOR_SERIES = {"u3": U3_SERIES, "u6": U6_SERIES}
+
+#: BLS marks an annual average with period M13; S01/S02 are semiannual.
+AGGREGATE_PERIODS = frozenset({"M13", "S01", "S02", "S03"})
+MONTH_PERIOD = re.compile(r"M(0[1-9]|1[0-2])")
+PERIOD_SHAPE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+
+#: Values BLS uses for "no observation". The existing client drops these
+#: silently; here they are a refusal, because a dropped cell is a missing cell.
+PLACEHOLDER_VALUES = frozenset({"", "-", "--", "NA", "N/A", "null", "None", "."})
+
+SUCCESS_STATUS = "REQUEST_SUCCEEDED"
+
+
+def weighted_categories(catalog_path: Optional[Path] = None) -> dict:
+    """``{category_id: series_id}`` for the eight weighted CPI categories."""
+    path = Path(catalog_path or CATALOG_PATH)
+    catalog = json.loads(path.read_text(encoding="utf-8"))
+    sets = catalog.get("cpi", {}).get("series_sets") or []
+    if not sets:
+        raise SelectionError(f"{path} declares no CPI series sets",
+                             "CAPTURE_CATALOG_UNUSABLE")
+    mapping = {}
+    for entry in sets[0].get("categories") or []:
+        mapping[entry["category_id"]] = entry["series_id"]
+    if UNWEIGHTED_CATEGORY not in mapping:
+        raise SelectionError(
+            f"{path} no longer declares {UNWEIGHTED_CATEGORY}. This code "
+            "excludes it by name; an unexplained change to the catalog's "
+            "shape is refused rather than guessed at.",
+            "CAPTURE_CATALOG_UNUSABLE")
+    weighted = {k: v for k, v in mapping.items() if k != UNWEIGHTED_CATEGORY}
+    if len(weighted) != 8:
+        raise SelectionError(
+            f"{path} declares {len(weighted)} weighted CPI categories, not 8. "
+            "The expected cell count is derived from the registry, so a "
+            "catalog change must be reviewed, not absorbed.",
+            "CAPTURE_CATALOG_UNUSABLE", found=sorted(weighted))
+    if weighted.get("CPI_OTHER") == ALL_ITEMS_SERIES:
+        raise SelectionError(
+            f"{path} maps CPI_OTHER to {ALL_ITEMS_SERIES}, which is All items.",
+            "CAPTURE_SERIES_ID_WRONG")
+    return weighted
+
+
+def base_period(reference_period: str) -> str:
+    """The month twelve before the reference month."""
+    if not PERIOD_SHAPE.fullmatch(reference_period or ""):
+        raise SelectionError(
+            f"{reference_period!r} is not a YYYY-MM reference period",
+            "CAPTURE_PERIOD_INVALID")
+    year, month = reference_period.split("-")
+    return f"{int(year) - 1}-{month}"
+
+
+def expected_cells(reference_period: str,
+                   catalog_path: Optional[Path] = None) -> list:
+    """The eighteen cells, named, in a fixed order."""
+    categories = weighted_categories(catalog_path)
+    base = base_period(reference_period)
+    cells = []
+    for category_id in sorted(categories):
+        for period in (base, reference_period):
+            cells.append({
+                "cell": f"{category_id}@{period}",
+                "kind": "cpi",
+                "category_id": category_id,
+                "series_id": categories[category_id],
+                "period": period,
+            })
+    for metric in ("u3", "u6"):
+        cells.append({
+            "cell": f"{metric.upper()}@{reference_period}",
+            "kind": "labor",
+            "category_id": metric,
+            "series_id": LABOR_SERIES[metric],
+            "period": reference_period,
+        })
+    return cells
+
+
+def _period_key(year, period) -> Optional[str]:
+    if not isinstance(year, str) or not year.isdigit() or len(year) != 4:
+        return None
+    if not isinstance(period, str) or not MONTH_PERIOD.fullmatch(period):
+        return None
+    return f"{year}-{period[1:]}"
+
+
+def _parse_value(text, *, kind: str, cell: str) -> float:
+    if text is None or (isinstance(text, str) and text.strip() in PLACEHOLDER_VALUES):
+        raise SelectionError(
+            f"{cell}: the observation carries the placeholder {text!r} instead "
+            "of a value. The existing client drops these silently; a dropped "
+            "cell is a missing cell.",
+            "CAPTURE_VALUE_PLACEHOLDER")
+    try:
+        value = float(str(text).replace(",", ""))
+    except (TypeError, ValueError):
+        raise SelectionError(f"{cell}: value {text!r} is not a number",
+                             "CAPTURE_VALUE_NOT_NUMERIC") from None
+    if math.isnan(value) or math.isinf(value):
+        raise SelectionError(
+            f"{cell}: value {text!r} is not finite. A NaN propagates through "
+            "every quintile and publishes as a blank rather than a failure.",
+            "CAPTURE_VALUE_NOT_FINITE")
+    if kind == "cpi" and value <= 0:
+        raise SelectionError(
+            f"{cell}: CPI index level {value} is not positive. The inflation "
+            "method takes a log change, so a nonpositive level is undefined, "
+            "not merely unusual.",
+            "CAPTURE_VALUE_NONPOSITIVE")
+    if kind == "labor" and not (0.0 <= value <= 100.0):
+        raise SelectionError(
+            f"{cell}: unemployment rate {value} is outside 0–100 per cent.",
+            "CAPTURE_VALUE_OUT_OF_RANGE")
+    return value
+
+
+def read_document(payload: bytes, *, label: str) -> dict:
+    """Parse archived bytes, refusing anything that is not a BLS success."""
+    try:
+        document = json.loads(payload.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise SelectionError(
+            f"{label}: the archived bytes are not valid JSON "
+            f"({type(exc).__name__})",
+            "CAPTURE_RESPONSE_UNPARSEABLE") from exc
+    if not isinstance(document, dict):
+        raise SelectionError(f"{label}: the response is not a JSON object",
+                             "CAPTURE_RESPONSE_UNPARSEABLE")
+    status = document.get("status")
+    if status != SUCCESS_STATUS:
+        messages = document.get("message") or []
+        raise SelectionError(
+            f"{label}: BLS reported status {status!r} "
+            f"({'; '.join(map(str, messages)) or 'no message'}). An "
+            "unsuccessful result inside HTTP 200 is the failure mode a status "
+            "code alone does not catch.",
+            "CAPTURE_RESPONSE_NOT_SUCCESSFUL")
+    results = document.get("Results")
+    if not isinstance(results, dict) or not isinstance(results.get("series"), list):
+        raise SelectionError(
+            f"{label}: the response carries no Results.series array, so it is "
+            "incomplete or truncated.",
+            "CAPTURE_RESPONSE_INCOMPLETE")
+    return document
+
+
+def observations(document: dict, *, label: str) -> dict:
+    """``{(series_id, 'YYYY-MM'): value_text}`` from one response.
+
+    Aggregates are refused rather than skipped: a thirteenth month in a monthly
+    series means the request asked for something this pipeline cannot use, and
+    silently ignoring it hides that.
+    """
+    found = {}
+    for index, series in enumerate(document["Results"]["series"]):
+        if not isinstance(series, dict):
+            raise SelectionError(f"{label}: Results.series[{index}] is not an "
+                                 "object", "CAPTURE_RESPONSE_INCOMPLETE")
+        series_id = series.get("seriesID")
+        if not isinstance(series_id, str) or not series_id:
+            raise SelectionError(f"{label}: Results.series[{index}] has no "
+                                 "seriesID", "CAPTURE_RESPONSE_INCOMPLETE")
+        rows = series.get("data")
+        if not isinstance(rows, list):
+            raise SelectionError(
+                f"{label}: {series_id} carries no data array",
+                "CAPTURE_RESPONSE_INCOMPLETE")
+        for position, row in enumerate(rows):
+            if not isinstance(row, dict):
+                raise SelectionError(
+                    f"{label}: {series_id}.data[{position}] is not an object",
+                    "CAPTURE_RESPONSE_INCOMPLETE")
+            period_code = row.get("period")
+            if isinstance(period_code, str) and period_code in AGGREGATE_PERIODS:
+                raise SelectionError(
+                    f"{label}: {series_id} carries period {period_code!r} "
+                    f"({row.get('periodName')!r}), an annual or semiannual "
+                    "average. It is a different statistic from a monthly index "
+                    "level and must not stand in for one.",
+                    "CAPTURE_AGGREGATE_PERIOD")
+            key = _period_key(row.get("year"), period_code)
+            if key is None:
+                raise SelectionError(
+                    f"{label}: {series_id} carries an unusable period "
+                    f"(year={row.get('year')!r}, period={period_code!r})",
+                    "CAPTURE_PERIOD_INVALID")
+            slot = (series_id, key)
+            if slot in found:
+                if str(found[slot]) == str(row.get("value")):
+                    raise SelectionError(
+                        f"{label}: {series_id} reports {key} twice. A "
+                        "duplicated month means the response was assembled "
+                        "from more than one result and cannot be trusted as "
+                        "one vintage.",
+                        "CAPTURE_DUPLICATE_OBSERVATION")
+                raise SelectionError(
+                    f"{label}: {series_id} reports {key} twice with different "
+                    f"values ({found[slot]!r} and {row.get('value')!r}). There "
+                    "is no rule for choosing between two eligible "
+                    "observations, so neither is used.",
+                    "CAPTURE_CONTRADICTORY_OBSERVATIONS")
+            found[slot] = row.get("value")
+    return found
+
+
+def select(
+    *,
+    reference_period: str,
+    cpi_payload: bytes,
+    u3_payload: bytes,
+    u6_payload: bytes,
+    catalog_path: Optional[Path] = None,
+    requested_cpi_series: Optional[Sequence[str]] = None,
+) -> dict:
+    """Bind all eighteen cells, or raise :class:`SelectionError`.
+
+    Returns normalized inputs, regenerated from the archived bytes alone: the
+    CPI table the calculator wants, both slack tables, and a record of which
+    locator each number came from.
+    """
+    categories = weighted_categories(catalog_path)
+    base = base_period(reference_period)
+    cells = expected_cells(reference_period, catalog_path)
+
+    cpi_document = read_document(cpi_payload, label="CPI response")
+    cpi_observations = observations(cpi_document, label="CPI response")
+
+    returned_series = {sid for sid, _ in cpi_observations}
+    wanted = set(categories.values())
+
+    # A swapped id is the failure that matters most: All items standing in for
+    # Other goods and services produces a wrong number that looks right.
+    if ALL_ITEMS_SERIES in returned_series and ALL_ITEMS_SERIES not in wanted:
+        raise SelectionError(
+            f"the CPI response carries {ALL_ITEMS_SERIES} (All items), which "
+            "carries no expenditure weight and must never substitute for a "
+            f"weighted category. Other goods and services is "
+            f"{categories['CPI_OTHER']}; the two differ by two characters and "
+            "produce an entirely believable wrong answer.",
+            "CAPTURE_SERIES_ID_WRONG",
+            offending=ALL_ITEMS_SERIES)
+
+    unexpected = sorted(returned_series - wanted)
+    if unexpected:
+        raise SelectionError(
+            f"the CPI response carries series that are not weighted DMI "
+            f"categories: {unexpected}. A response holding something else was "
+            "built from a different request than the one recorded.",
+            "CAPTURE_SERIES_ID_UNEXPECTED", offending=unexpected)
+
+    if requested_cpi_series is not None:
+        asked = set(requested_cpi_series)
+        if asked != wanted:
+            raise SelectionError(
+                f"the recorded request asked for {sorted(asked)}, but the "
+                f"eight weighted categories are {sorted(wanted)}.",
+                "CAPTURE_REQUEST_MISMATCH")
+
+    labor = {}
+    for metric, payload in (("u3", u3_payload), ("u6", u6_payload)):
+        label = f"{metric.upper()} response"
+        document = read_document(payload, label=label)
+        found = observations(document, label=label)
+        series_present = {sid for sid, _ in found}
+        if series_present != {LABOR_SERIES[metric]}:
+            raise SelectionError(
+                f"{label}: expected exactly {LABOR_SERIES[metric]}, found "
+                f"{sorted(series_present)}. "
+                + ("U-6 is marked optional in the series catalog; it is not "
+                   "optional for a released period, because both "
+                   "specifications are published and the computation has a "
+                   "live fetch-and-cache fallback that must stay unreachable."
+                   if metric == "u6" else ""),
+                "CAPTURE_SERIES_ID_WRONG")
+        labor[metric] = found
+
+    values = {}
+    locators = {}
+    missing = []
+    for cell in cells:
+        if cell["kind"] == "cpi":
+            slot = (cell["series_id"], cell["period"])
+            text = cpi_observations.get(slot)
+            source = "CPI response"
+        else:
+            slot = (cell["series_id"], cell["period"])
+            text = labor[cell["category_id"]].get(slot)
+            source = f"{cell['category_id'].upper()} response"
+        if text is None:
+            missing.append(cell["cell"])
+            continue
+        values[cell["cell"]] = _parse_value(
+            text, kind=cell["kind"], cell=cell["cell"])
+        locators[cell["cell"]] = {
+            "source": source,
+            "series_id": cell["series_id"],
+            "period": cell["period"],
+            "reported_value": str(text),
+        }
+
+    if missing:
+        raise SelectionError(
+            f"{len(missing)} of {len(cells)} required cells are missing: "
+            f"{missing}. Both CPI endpoints and both labor rates must be "
+            "present before any candidate comparison, because a comparison "
+            "that silently drops a cell compares two different baskets.",
+            "CAPTURE_CELLS_MISSING", missing=missing)
+
+    if len(values) != 18:
+        raise SelectionError(
+            f"{len(values)} cells were bound, not 18",
+            "CAPTURE_CELL_COUNT_WRONG")
+
+    cpi_table = []
+    for period in (base, reference_period):
+        row = {"period": period}
+        for category_id in sorted(categories):
+            row[category_id] = values[f"{category_id}@{period}"]
+        cpi_table.append(row)
+
+    return {
+        "reference_period": reference_period,
+        "base_period": base,
+        "cell_count": len(values),
+        "values": values,
+        "locators": locators,
+        "cpi_table": cpi_table,
+        "slack": {
+            "u3": [{"period": reference_period,
+                    "value": values[f"U3@{reference_period}"]}],
+            "u6": [{"period": reference_period,
+                    "value": values[f"U6@{reference_period}"]}],
+        },
+        "categories": categories,
+    }
+
+
+def reconciliation(selection: dict,
+                   reference: Optional[dict] = None) -> dict:
+    """Report every cell independently, with its locator and any comparison.
+
+    ``reference`` is an optional ``{cell: value}`` mapping from a source
+    outside this archive. Where it is absent, the row says so rather than
+    reporting agreement with nothing.
+    """
+    rows = []
+    for cell in sorted(selection["values"]):
+        locator = selection["locators"][cell]
+        row = {
+            "cell": cell,
+            "series_id": locator["series_id"],
+            "period": locator["period"],
+            "reported": locator["reported_value"],
+            "parsed": selection["values"][cell],
+            "source": locator["source"],
+        }
+        if reference is not None and cell in reference:
+            expected = float(reference[cell])
+            row["reference"] = expected
+            row["difference"] = selection["values"][cell] - expected
+            row["agrees"] = selection["values"][cell] == expected
+        else:
+            row["reference"] = None
+            row["agrees"] = None
+            row["note"] = "no independent reference supplied for this cell"
+        rows.append(row)
+    compared = [r for r in rows if r["agrees"] is not None]
+    return {
+        "reference_period": selection["reference_period"],
+        "base_period": selection["base_period"],
+        "cell_count": len(rows),
+        "rows": rows,
+        "compared": len(compared),
+        "disagreements": [r["cell"] for r in compared if not r["agrees"]],
+        "all_eighteen_present": len(rows) == 18,
+    }

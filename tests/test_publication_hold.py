@@ -531,10 +531,18 @@ class TestThePolicyDocument(unittest.TestCase):
 # E01: the wiring. A perfect gate that nothing consults is worth nothing.
 # ===========================================================================
 
+#: What a gate invocation looks like: the module run as a command, with the
+#: `decide` subcommand. A workflow that merely *imports* the module to check
+#: that it still answers — pr_ci.yml does, before any dependency is installed —
+#: is exercising the gate, not acting as one, and must not be mistaken for a
+#: gated workflow. TestTheGateDetectorIsSpecific holds that distinction.
+GATE_INVOCATION = "scripts.publication_hold decide"
+
+
 def gate_job_of(name: str, doc: dict) -> str | None:
     """The job in ``doc`` that runs the gate, or None."""
     found = [job for job in (doc.get("jobs") or {})
-             if "scripts.publication_hold" in run_script(doc, job)]
+             if GATE_INVOCATION in run_script(doc, job)]
     return found[0] if len(found) == 1 else None
 
 
@@ -614,11 +622,29 @@ class TestTheGateIsWiredIn(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             doc = yaml.safe_load(path.read_text())
             for job in (doc.get("jobs") or {}):
-                if "scripts.publication_hold" in run_script(doc, job):
+                if GATE_INVOCATION in run_script(doc, job):
                     running.add(path.name)
         self.assertEqual(running, set(GATED),
                          f"workflows running the gate: {sorted(running)}; "
                          f"listed: {sorted(GATED)}")
+
+    def test_the_detector_distinguishes_a_gate_from_an_exercise(self):
+        """Non-vacuity for the two sweeps above, in both directions."""
+        gate = {"jobs": {"hold": {"steps": [
+            {"run": "python3 -m scripts.publication_hold decide "
+                    "--action prepare_release"}]}}}
+        exercise = {"jobs": {"verify": {"steps": [
+            {"run": "python3 -c 'from scripts.publication_hold import decide'"}]}}}
+        self.assertEqual(gate_job_of("x.yml", gate), "hold")
+        self.assertIsNone(gate_job_of("x.yml", exercise))
+
+    def test_the_pr_workflow_exercises_the_gate_without_being_one(self):
+        """And the real pr_ci.yml is on the exercise side of that line."""
+        doc = load("pr_ci.yml")
+        script = "\n".join(run_script(doc, job) for job in doc["jobs"])
+        self.assertIn("from scripts.publication_hold import decide", script)
+        self.assertNotIn(GATE_INVOCATION, script)
+        self.assertIsNone(gate_job_of("pr_ci.yml", doc))
 
     def test_no_privileged_workflow_is_left_ungated(self):
         """Any workflow that can publish must be in GATED."""

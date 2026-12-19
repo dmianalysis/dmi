@@ -302,7 +302,21 @@ class TestRegistry(unittest.TestCase):
                                        # copies. It never opens the reviewed
                                        # file itself; the assertion below
                                        # holds it to that.
-                                       "scripts/verify_forward_compatibility.py"})
+                                       "scripts/verify_forward_compatibility.py",
+                                       # Names a test node id that lives in
+                                       # tests/test_unavailable_periods_gate.py
+                                       # as one row of the acceptance matrix.
+                                       # It runs pytest and nothing else: it
+                                       # opens no registry, names no registry
+                                       # path, and the assertion below holds
+                                       # it to that.
+                                       "scripts/verify_hold_and_capture.py"})
+        runner = (ROOT / "scripts" / "verify_hold_and_capture.py").read_text()
+        self.assertNotIn("registry/", runner)
+        self.assertNotIn("unavailable_periods.json", runner)
+        self.assertEqual(
+            [line for line in runner.splitlines()
+             if "unavailable_periods" in line and "tests/" not in line], [])
         runner = (ROOT / "scripts" / "verify_forward_compatibility.py").read_text()
         # The runner drives the simulator across throwaway copies; it must
         # not reach a registry itself. It re-implements no part of the

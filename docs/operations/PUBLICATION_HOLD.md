@@ -148,8 +148,7 @@ python -m scripts.prepare_deployment --output-dir "$TMPDIR/candidate" --verify
 ```
 
 Private capture and offline replay are described in
-`docs/operations/PRIVATE_CAPTURE.md`, added by the second group of commits in
-this change.
+[`docs/operations/PRIVATE_CAPTURE.md`](PRIVATE_CAPTURE.md).
 
 Asking for a held action is not an error on your part and will not break
 anything — you will get a specific, recorded refusal naming the policy and the

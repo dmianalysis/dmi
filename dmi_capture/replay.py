@@ -1,0 +1,356 @@
+"""Recompute a period from archived bytes alone, with nothing to fall back on.
+
+What a replay has to rule out
+-----------------------------
+A second run that agrees with the first proves nothing if either run could have
+reached past its declared inputs. Three ways that can happen here, all real:
+
+1. **The network.** ``scripts.compute_dmi_release.load_slack_for_spec`` fetches
+   U-6 live and caches it when the staged file is absent or lacks the period.
+   A replay that called it could silently acquire today's revised U-6 and still
+   look like a reproduction of the capture. So the replay never calls it —
+   slack is built from the archived observations — and the fetch function is
+   replaced with one that raises, so the unreachability is demonstrated rather
+   than asserted.
+
+2. **Ordinary staging files.** ``data/staging/cpi_levels_<window>.json`` exists
+   for several windows, and a 2026-12 release and a 2027-01 release share
+   ``cpi_levels_2026_2027.json``. A replay run in the checkout could read one
+   without noticing. So it runs in a fresh temporary directory with no staging
+   tree at all.
+
+3. **A credential.** With ``BLS_API_KEY`` in the environment, any accidental
+   fetch succeeds. It is removed for the duration.
+
+:func:`sealed_environment` installs all three and is what the test suite
+asserts against; it restores everything afterwards, including on failure.
+
+What is compared
+----------------
+Both specifications, five quintiles each: inflation, slack, every category
+contribution, DMI, and the summary set — Median, Stress, Spread, Tilt, the most
+and least pressured group, and the full ranking including ties. Comparison is
+exact by default. Floating-point contributions differ by one or two units in
+the last place across runner CPUs, so a cross-interpreter comparison passes a
+stated tolerance; a same-interpreter replay uses 0.0 and is bit-identical.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Optional
+
+from dmi_capture.archive import Archive, ReceiptLog, canonical_json, sha256_bytes, utcnow
+from dmi_capture.errors import ReplayError
+
+#: Exact. A replay on one interpreter must reproduce bit-for-bit.
+EXACT = 0.0
+
+#: For comparing results computed by different interpreters or on different
+#: CPUs, where the final one or two units in the last place of a contribution
+#: legitimately differ. Stated here rather than chosen per test.
+CROSS_INTERPRETER_TOLERANCE = 1e-12
+
+SPECS = ("baseline", "slack_plus")
+SPEC_SLACK = {"baseline": "u3", "slack_plus": "u6"}
+
+
+class _DeniedSocket:
+    def __init__(self, *args, **kwargs):
+        raise ReplayError(
+            "the replay attempted a network connection. A replay that can "
+            "reach the network can acquire a revised series and still appear "
+            "to reproduce the capture, so the attempt is a failure, not a "
+            "fallback.",
+            "CAPTURE_REPLAY_NETWORK_ATTEMPTED")
+
+
+def _denied(*args, **kwargs):
+    raise ReplayError(
+        "the replay attempted a network connection.",
+        "CAPTURE_REPLAY_NETWORK_ATTEMPTED")
+
+
+@contextmanager
+def sealed_environment(workdir: Path):
+    """Deny the network, remove the API key, and break the U-6 fallback."""
+    # load_slack_for_spec imports fetch_slack_data INSIDE the function:
+    #     from dmi_pipeline.agents.bls_api_client import fetch_slack_data
+    # so replacing an attribute on scripts.compute_dmi_release would change
+    # nothing — the name is looked up on the client module at call time. This
+    # patches the client module, which is where the import resolves.
+    import dmi_pipeline.agents.bls_api_client as client_module
+
+    saved_socket = socket.socket
+    saved_create = socket.create_connection
+    saved_getaddrinfo = socket.getaddrinfo
+    saved_env = {k: os.environ.get(k)
+                 for k in ("BLS_API_KEY", "BLS_API_KEY_FILE", "DMI_BLS_API_KEY")}
+    saved_fetch = getattr(client_module, "fetch_slack_data", None)
+    saved_cwd = os.getcwd()
+
+    socket.socket = _DeniedSocket
+    socket.create_connection = _denied
+    socket.getaddrinfo = _denied
+    for key in saved_env:
+        os.environ.pop(key, None)
+    if saved_fetch is not None:
+        def unreachable(*args, **kwargs):
+            raise ReplayError(
+                "load_slack_for_spec's live U-6 fetch-and-cache fallback was "
+                "reached during a replay. Slack must come from the archived "
+                "observations; a live fetch would substitute today's revised "
+                "rate for the captured one.",
+                "CAPTURE_REPLAY_FALLBACK_REACHED")
+        client_module.fetch_slack_data = unreachable
+    os.chdir(workdir)
+    try:
+        yield
+    finally:
+        os.chdir(saved_cwd)
+        socket.socket = saved_socket
+        socket.create_connection = saved_create
+        socket.getaddrinfo = saved_getaddrinfo
+        if saved_fetch is not None:
+            client_module.fetch_slack_data = saved_fetch
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def compute(selection: dict, weights_rows: list, *, spec: str) -> dict:
+    """Run the repository's own calculation on regenerated inputs."""
+    import pandas as pd
+    from scripts.compute_dmi import compute_dmi_for_period
+
+    if spec not in SPECS:
+        raise ReplayError(f"unknown specification {spec!r}", "CAPTURE_REPLAY_REFUSED")
+    measure = SPEC_SLACK[spec]
+    cpi_df = pd.DataFrame(selection["cpi_table"])
+    weights_df = pd.DataFrame(weights_rows)
+    slack_df = pd.DataFrame(selection["slack"][measure])
+    return compute_dmi_for_period(
+        cpi_df=cpi_df,
+        weights_df=weights_df,
+        slack_df=slack_df,
+        reference_period=selection["reference_period"],
+        spec=spec,
+    )
+
+
+def _flatten(results: dict, prefix: str = "") -> dict:
+    """Every comparable leaf, keyed by path. Lists keep their order."""
+    out = {}
+    if isinstance(results, dict):
+        for key in sorted(results):
+            out.update(_flatten(results[key], f"{prefix}.{key}" if prefix else str(key)))
+    elif isinstance(results, (list, tuple)):
+        for index, item in enumerate(results):
+            out.update(_flatten(item, f"{prefix}[{index}]"))
+    else:
+        out[prefix] = results
+    return out
+
+#: Fields that legitimately differ between two runs of the same inputs and are
+#: therefore excluded from the comparison, by exact path suffix. Anything not
+#: listed here is compared; a new nondeterministic field fails the replay
+#: rather than being skipped.
+VOLATILE_SUFFIXES = ("computed_at", "generated_at", "created_at")
+
+
+def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
+    """Compare two result sets leaf by leaf and name every difference."""
+    flat_left = _flatten(left)
+    flat_right = _flatten(right)
+    ignored = sorted(
+        key for key in set(flat_left) | set(flat_right)
+        if any(key.split(".")[-1].startswith(s) for s in VOLATILE_SUFFIXES))
+    for key in ignored:
+        flat_left.pop(key, None)
+        flat_right.pop(key, None)
+
+    differences = []
+    for key in sorted(set(flat_left) - set(flat_right)):
+        differences.append({"path": key, "left": flat_left[key],
+                            "right": None, "kind": "missing_on_right"})
+    for key in sorted(set(flat_right) - set(flat_left)):
+        differences.append({"path": key, "left": None,
+                            "right": flat_right[key], "kind": "missing_on_left"})
+    numeric_max = 0.0
+    for key in sorted(set(flat_left) & set(flat_right)):
+        a, b = flat_left[key], flat_right[key]
+        if isinstance(a, bool) or isinstance(b, bool):
+            if a != b:
+                differences.append({"path": key, "left": a, "right": b,
+                                    "kind": "boolean"})
+            continue
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            delta = abs(float(a) - float(b))
+            numeric_max = max(numeric_max, delta)
+            if delta > tolerance:
+                differences.append({"path": key, "left": a, "right": b,
+                                    "delta": delta, "kind": "numeric"})
+            continue
+        if a != b:
+            differences.append({"path": key, "left": a, "right": b,
+                                "kind": "value"})
+    return {
+        "identical": not differences,
+        "compared_leaves": len(set(flat_left) & set(flat_right)),
+        "tolerance": tolerance,
+        "max_numeric_difference": numeric_max,
+        "ignored_volatile_paths": ignored,
+        "differences": differences,
+    }
+
+
+def replay(
+    *,
+    archive: Archive,
+    log: ReceiptLog,
+    assembly_id: str,
+    workdir: Path,
+    expected: Optional[dict] = None,
+    tolerance: float = EXACT,
+    root: Optional[Path] = None,
+) -> dict:
+    """Regenerate both specifications from the archive, in a sealed workdir.
+
+    ``expected`` is the private calculation to compare against; without it the
+    replay still runs and reports its own results, marked uncompared.
+    """
+    from dmi_capture.archive import verify
+    from dmi_capture.assemble import weights_binding
+    from dmi_capture.select import select
+    from scripts.weights_identity import assert_approved_weights
+
+    workdir = Path(workdir)
+    if any(workdir.iterdir()):
+        raise ReplayError(
+            f"{workdir} is not empty. A replay starts in a fresh directory so "
+            "it cannot read a prior output or an ordinary staging file.",
+            "CAPTURE_REPLAY_WORKDIR_DIRTY")
+
+    integrity = verify(archive, log)
+    if not integrity["ok"]:
+        raise ReplayError(
+            "the archive does not verify against its trusted receipt log, so "
+            "there is no point replaying it: "
+            + "; ".join(integrity["problems"][:3]),
+            "CAPTURE_REPLAY_ARCHIVE_UNVERIFIED",
+            detail={"problems": integrity["problems"]})
+
+    manifest = archive.assembly(assembly_id)
+    if not manifest.get("eligible_for_replay"):
+        raise ReplayError(
+            f"assembly {assembly_id!r} is not eligible for replay "
+            f"({manifest.get('incomplete_reason') or 'incomplete'}).",
+            "CAPTURE_REPLAY_ASSEMBLY_INELIGIBLE")
+
+    payloads = {}
+    for member in manifest["members"]:
+        raw = archive.read_raw(member["raw_relative_path"])
+        found = sha256_bytes(raw)
+        if found != member["sha256"]:
+            raise ReplayError(
+                f"{member['role']}: the archived payload hashes to {found}, "
+                f"but the assembly records {member['sha256']}.",
+                "CAPTURE_REPLAY_INPUT_CHANGED")
+        payloads[member["role"]] = raw
+
+    missing_roles = sorted({"cpi", "u3", "u6"} - set(payloads))
+    if missing_roles:
+        raise ReplayError(f"the assembly names no payload for {missing_roles}",
+                          "CAPTURE_REPLAY_INPUT_MISSING")
+
+    reference_period = manifest["reference_period"]
+    # Regenerated from the raw bytes. Not read from the manifest's own
+    # selection block: that would compare the manifest with itself.
+    selection = select(
+        reference_period=reference_period,
+        cpi_payload=payloads["cpi"],
+        u3_payload=payloads["u3"],
+        u6_payload=payloads["u6"],
+    )
+    regenerated = sha256_bytes(canonical_json(
+        {k: repr(v) for k, v in sorted(selection["values"].items())}))
+    recorded = (manifest.get("selection") or {}).get("digest")
+    if recorded and regenerated != recorded:
+        raise ReplayError(
+            f"the selection regenerated from the archived bytes digests to "
+            f"{regenerated}, but the assembly records {recorded}. The inputs "
+            "are not the ones that were sealed.",
+            "CAPTURE_REPLAY_SELECTION_CHANGED")
+
+    binding = weights_binding(root=root)
+    recorded_binding = manifest.get("weights_binding") or {}
+    binding_problems = [
+        f"{field}: assembly records {recorded_binding.get(field)!r}, this "
+        f"checkout has {binding.get(field)!r}"
+        for field in ("approval_id", "numeric_digest", "canonical_digest",
+                      "calculation_code_sha256", "series_catalog_sha256")
+        if recorded_binding.get(field) != binding.get(field)
+    ]
+    if binding_problems:
+        raise ReplayError(
+            "the weights or the calculation code are not the ones the capture "
+            "was sealed against: " + "; ".join(binding_problems),
+            "CAPTURE_REPLAY_BINDING_CHANGED",
+            detail={"problems": binding_problems})
+
+    verified = assert_approved_weights(
+        2023,
+        curated_dir=Path(root or Path(__file__).resolve().parent.parent) / "data/curated",
+    )
+
+    results = {}
+    with sealed_environment(workdir):
+        for spec in SPECS:
+            results[spec] = compute(selection, verified["rows"], spec=spec)
+
+    comparisons = {}
+    if expected is not None:
+        for spec in SPECS:
+            if spec not in expected:
+                comparisons[spec] = {"identical": False, "differences": [
+                    {"path": spec, "kind": "missing_from_expected"}]}
+            else:
+                comparisons[spec] = compare(expected[spec], results[spec],
+                                            tolerance=tolerance)
+
+    report = {
+        "schema_version": "dmi.replay_report/1",
+        "replayed_at_utc": utcnow(),
+        "assembly_id": assembly_id,
+        "reference_period": reference_period,
+        "base_period": selection["base_period"],
+        "workdir": str(workdir),
+        "archive_root": str(archive.root),
+        "receipt_log": str(log.path),
+        "archive_verified": integrity["ok"],
+        "archive_checked": integrity["checked"],
+        "inputs": {role: {"sha256": sha256_bytes(raw), "byte_count": len(raw)}
+                   for role, raw in sorted(payloads.items())},
+        "selection_digest": regenerated,
+        "selection_digest_matches_assembly": bool(recorded) and regenerated == recorded,
+        "cell_count": selection["cell_count"],
+        "weights_binding": binding,
+        "network": "denied",
+        "api_key": "removed from the environment for the duration",
+        "u6_live_fallback": "replaced with a function that raises",
+        "staging_tree": "absent; the workdir was created empty",
+        "specifications": sorted(SPECS),
+        "results": {spec: results[spec] for spec in SPECS},
+        "comparisons": comparisons or None,
+        "compared": bool(comparisons),
+        "agrees": (all(c["identical"] for c in comparisons.values())
+                   if comparisons else None),
+        "tolerance": tolerance,
+    }
+    return report

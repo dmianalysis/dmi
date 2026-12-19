@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dmianalysis.com/schemas/capture_receipt.schema.json",
+  "title": "DMI private capture receipt",
+  "description": "One acquisition of one dataset for one reference period. Describes the original response body as it was received, at a stated byte boundary, before any parsing. A receipt is sealed once and never reopened; a retry writes another one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "receipt_id", "dataset", "reference_period",
+    "series_ids", "requested_years", "source_endpoint", "request_parameters",
+    "retrieved_at_utc", "sealed_at_utc", "attempt", "http_status",
+    "content_encoding", "byte_boundary", "parser_version", "byte_count",
+    "outcome", "eligible_for_replay", "problems"
+  ],
+  "properties": {
+    "schema_version": {"const": "dmi.capture_receipt/1"},
+    "receipt_id": {"type": "string", "pattern": "^rcpt-[a-z0-9]+-[0-9]{4}-(0[1-9]|1[0-2])-[a-z0-9]+-a[0-9]{3}$"},
+    "capture_id": {"type": ["string", "null"]},
+    "dataset": {"enum": ["cpi", "u3", "u6"]},
+    "reference_period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+    "series_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "requested_years": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+    "source_endpoint": {"type": "string", "format": "uri"},
+    "request_parameters": {
+      "description": "Built from an allowlist of named fields, never copied and pruned. registrationkey is not among them.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seriesid": {"type": "array", "items": {"type": "string"}},
+        "startyear": {"type": "string"},
+        "endyear": {"type": "string"},
+        "catalog": {"type": ["string", "boolean"]},
+        "calculations": {"type": ["string", "boolean"]},
+        "annualaverage": {"type": ["string", "boolean"]},
+        "aspects": {"type": ["string", "boolean"]}
+      }
+    },
+    "request_parameters_excluded": {"type": "array", "items": {"type": "string"}},
+    "retrieved_at_utc": {"type": "string"},
+    "sealed_at_utc": {"type": "string"},
+    "attempt": {"type": "integer", "minimum": 1},
+    "http_status": {"type": "integer"},
+    "response_status": {"type": ["string", "null"]},
+    "content_encoding": {"type": "string"},
+    "content_type": {"type": "string"},
+    "byte_boundary": {"const": "http-entity-body-after-content-decoding-before-character-decoding"},
+    "byte_count": {"type": "integer", "minimum": 0},
+    "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "raw_relative_path": {"type": ["string", "null"]},
+    "reused_existing_bytes": {"type": "boolean"},
+    "parser_version": {"type": "string"},
+    "environment": {"type": "object"},
+    "source_release_date": {"type": ["string", "null"]},
+    "source_vintage": {"type": ["string", "null"]},
+    "vintage_known": {"type": "boolean"},
+    "vintage_unknown_reason": {"type": ["string", "null"]},
+    "observation_locators": {
+      "description": "A path back into the archived bytes for every observation the response carried, including ones this period does not use, with the value exactly as reported.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["locator", "series_id", "year", "period", "value"],
+        "properties": {
+          "locator": {"type": "string"},
+          "series_id": {"type": ["string", "null"]},
+          "year": {"type": ["string", "null"]},
+          "period": {"type": ["string", "null"]},
+          "period_name": {"type": ["string", "null"]},
+          "value": {"type": ["string", "null"]},
+          "footnotes": {"type": "array"},
+          "latest": {"type": ["string", "boolean", "null"]},
+          "calculations_present": {"type": "boolean"}
+        }
+      }
+    },
+    "outcome": {
+      "description": "complete is the only outcome eligible for an assembly. partial, rejected and superseded are kept as evidence and are not inputs.",
+      "enum": ["complete", "partial", "rejected", "superseded"]
+    },
+    "eligible_for_replay": {"type": "boolean"},
+    "problems": {"type": "array", "items": {"type": "string"}},
+    "requires_operator_review": {"type": "boolean"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"outcome": {"const": "complete"}}, "required": ["outcome"]},
+      "then": {
+        "required": ["sha256", "raw_relative_path", "capture_id", "response_status"],
+        "properties": {
+          "sha256": {"type": "string"},
+          "raw_relative_path": {"type": "string"},
+          "eligible_for_replay": {"const": true},
+          "response_status": {"const": "REQUEST_SUCCEEDED"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"outcome": {"enum": ["partial", "rejected", "superseded"]}}, "required": ["outcome"]},
+      "then": {"properties": {"eligible_for_replay": {"const": false}}}
+    }
+  ]
+}

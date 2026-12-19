@@ -1,0 +1,1779 @@
+"""Private capture, sealing and replay, under the faults that produce wrong
+numbers quietly.
+
+Reading order
+-------------
+The classes follow the acceptance rows:
+
+======  =====================================================================
+C01     labor first then prices, two synthetic periods, correct CPI bases
+C02     the eight CPI faults, each with its own rejection
+C03     labor faults, a poisoned staging tree, replay with no API key
+C04     repeat capture, revision, concurrency, interruption, exhaustion
+C05     tampering: bytes, manifest, both together, unsafe paths, extra files
+C06     credentials: in the request, echoed back, in error text, in logs
+C07     replay on both interpreters, wrong identity, missing input
+C08     independent reference agreement, mismatch, absence; storage verdicts
+======  =====================================================================
+
+Every negative case asserts the diagnostic, not merely a failure, and asserts
+that nothing was left behind — because a guard that crashes before it decides
+is not a guard, and a refusal that half-wrote an object is not a refusal.
+
+No test reaches the network. The transport is a function the test supplies.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    from jsonschema import Draft202012Validator
+except ImportError:  # pragma: no cover
+    Draft202012Validator = None
+
+from dmi_capture import assemble as assemble_module
+from dmi_capture.acquire import (
+    BYTE_BOUNDARY,
+    REQUEST_PARAMETER_DENYLIST,
+    Response,
+    capture,
+    safe_error,
+    sanitized_request,
+    scan_for_credentials,
+)
+from dmi_capture.archive import (
+    Archive,
+    ReceiptLog,
+    canonical_json,
+    sha256_bytes,
+    storage_assessment,
+    verify,
+)
+from dmi_capture.destination import MARKER_NAME, validate_destination
+from dmi_capture.errors import (
+    AcquisitionError,
+    ArchiveError,
+    CaptureError,
+    CredentialLeakError,
+    DestinationError,
+    IntegrityError,
+    ReplayError,
+    SelectionError,
+)
+from dmi_capture.select import (
+    LABOR_SERIES,
+    base_period,
+    expected_cells,
+    reconciliation,
+    select,
+    weighted_categories,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "capture" / "synthetic"
+SCHEMAS = ROOT / "schemas"
+
+
+def fixture(name: str) -> bytes:
+    return (FIXTURES / f"{name}.json").read_bytes()
+
+
+def document(name: str) -> dict:
+    return json.loads(fixture(name).decode("utf-8"))
+
+
+def payload(doc: dict) -> bytes:
+    return (json.dumps(doc, indent=1) + "\n").encode("utf-8")
+
+
+def serve(responses: dict):
+    """A transport that answers from a dict of ``{role: bytes}``."""
+    def send(endpoint, request, api_key):
+        series = sorted(request.get("seriesid") or [])
+        role = "cpi" if any(s.startswith("CUUR") for s in series) else (
+            "u3" if LABOR_SERIES["u3"] in series else "u6")
+        body = responses[role]
+        if isinstance(body, BaseException):
+            raise body
+        if isinstance(body, Response):
+            return body
+        return Response(200, body, content_type="application/json")
+    return send
+
+
+class CaptureCase(unittest.TestCase):
+    """A private archive and an independently held log, per test."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="dmi-capture-test-")
+        base = Path(self._tmp.name)
+        # Deliberately outside the repository and outside any segment the
+        # destination rules forbid, because these tests exercise the happy
+        # path as well as the refusals.
+        self.root = base / "private" / "archive"
+        self.logpath = base / "custody" / "receipts.jsonl"
+        self.archive = Archive(self.root, create=True)
+        self.log = ReceiptLog(self.logpath, archive_root=self.archive.root)
+        self.addCleanup(self._tmp.cleanup)
+
+    def capture_all(self, *, period="2026-12", responses=None, **kwargs):
+        responses = responses or {r: fixture(r) for r in ("cpi", "u3", "u6")}
+        transport = serve(responses)
+        year = int(period.split("-")[0])
+        receipts = {}
+        for metric in ("u3", "u6"):
+            receipts[metric] = capture(
+                dataset=metric, reference_period=period,
+                series_ids=[LABOR_SERIES[metric]], start_year=year,
+                end_year=year, archive=self.archive, log=self.log,
+                transport=transport, **kwargs)
+        categories = weighted_categories()
+        receipts["cpi"] = capture(
+            dataset="cpi", reference_period=period,
+            series_ids=sorted(categories.values()), start_year=year - 1,
+            end_year=year, archive=self.archive, log=self.log,
+            transport=transport, **kwargs)
+        return receipts
+
+    def selection_from(self, receipts, period="2026-12"):
+        return select(
+            reference_period=period,
+            cpi_payload=self.archive.read_raw(receipts["cpi"]["raw_relative_path"]),
+            u3_payload=self.archive.read_raw(receipts["u3"]["raw_relative_path"]),
+            u6_payload=self.archive.read_raw(receipts["u6"]["raw_relative_path"]))
+
+    def sealed_assembly(self, period="2026-12"):
+        receipts = self.capture_all(period=period)
+        selection = self.selection_from(receipts, period)
+        manifest = assemble_module.assemble(
+            reference_period=period,
+            labor_receipts={"u3": receipts["u3"], "u6": receipts["u6"]},
+            cpi_receipt=receipts["cpi"], selection=selection)
+        self.archive.put_assembly(manifest, self.log)
+        return receipts, selection, manifest
+
+
+# ===========================================================================
+# C01 — labor first, prices later; two periods; correct bases; no collision
+# ===========================================================================
+
+class TestC01SeparateAcquisitions(CaptureCase):
+
+    def test_labor_is_sealed_before_prices_and_separately(self):
+        year = 2026
+        transport = serve({r: fixture(r) for r in ("cpi", "u3", "u6")})
+        labor = {}
+        for metric in ("u3", "u6"):
+            labor[metric] = capture(
+                dataset=metric, reference_period="2026-12",
+                series_ids=[LABOR_SERIES[metric]], start_year=year,
+                end_year=year, archive=self.archive, log=self.log,
+                transport=transport)
+        self.assertEqual(sorted(self.archive.receipts()),
+                         sorted(r["receipt_id"] for r in labor.values()))
+
+        partial = assemble_module.assemble(reference_period="2026-12",
+                                           labor_receipts=labor)
+        self.archive.put_assembly(partial, self.log)
+        self.assertFalse(partial["complete"])
+        self.assertFalse(partial["eligible_for_replay"])
+        self.assertIn("not sealed yet", partial["incomplete_reason"])
+
+        cpi = capture(dataset="cpi", reference_period="2026-12",
+                      series_ids=sorted(weighted_categories().values()),
+                      start_year=2025, end_year=2026, archive=self.archive,
+                      log=self.log, transport=transport)
+        selection = select(
+            reference_period="2026-12",
+            cpi_payload=self.archive.read_raw(cpi["raw_relative_path"]),
+            u3_payload=self.archive.read_raw(labor["u3"]["raw_relative_path"]),
+            u6_payload=self.archive.read_raw(labor["u6"]["raw_relative_path"]))
+        full = assemble_module.assemble(
+            reference_period="2026-12", labor_receipts=labor,
+            cpi_receipt=cpi, selection=selection,
+            supersedes=partial["assembly_id"])
+        self.archive.put_assembly(full, self.log)
+
+        self.assertTrue(full["complete"])
+        self.assertEqual(full["supersedes"], partial["assembly_id"])
+        # The labor receipts were not reopened to add the CPI field.
+        for metric in ("u3", "u6"):
+            stored = self.archive.receipt(labor[metric]["receipt_id"])
+            self.assertEqual(stored, labor[metric])
+            self.assertNotIn("cpi", json.dumps(stored).lower().replace("cpi_", ""))
+
+    def test_a_sealed_receipt_cannot_be_reopened(self):
+        receipts = self.capture_all()
+        amended = dict(receipts["u3"])
+        amended["problems"] = ["added later"]
+        with self.assertRaises(ArchiveError) as caught:
+            self.archive.put_receipt(amended, self.log)
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_ARCHIVE_WOULD_REWRITE_SEALED")
+
+    def test_both_cpi_endpoints_are_the_right_months(self):
+        for period, expected_base in (("2026-12", "2025-12"),
+                                      ("2027-01", "2026-01")):
+            with self.subTest(period=period):
+                self.assertEqual(base_period(period), expected_base)
+                cells = expected_cells(period)
+                self.assertEqual(len(cells), 18)
+                months = {c["period"] for c in cells if c["kind"] == "cpi"}
+                self.assertEqual(months, {expected_base, period})
+
+    def test_january_2027_binds_against_its_own_base(self):
+        """The January period is modeled too, not only December."""
+        doc = document("cpi")
+        for series in doc["Results"]["series"]:
+            series["data"] = [
+                {"year": "2027", "period": "M01", "periodName": "January",
+                 "value": "100.500", "footnotes": [{}]},
+                {"year": "2026", "period": "M01", "periodName": "January",
+                 "value": "98.100", "footnotes": [{}]},
+            ]
+        u3 = document("u3")
+        u3["Results"]["series"][0]["data"] = [
+            {"year": "2027", "period": "M01", "periodName": "January",
+             "value": "4.1", "footnotes": [{}]}]
+        u6 = document("u6")
+        u6["Results"]["series"][0]["data"] = [
+            {"year": "2027", "period": "M01", "periodName": "January",
+             "value": "7.9", "footnotes": [{}]}]
+        selection = select(reference_period="2027-01",
+                           cpi_payload=payload(doc), u3_payload=payload(u3),
+                           u6_payload=payload(u6))
+        self.assertEqual(selection["base_period"], "2026-01")
+        self.assertEqual(selection["cell_count"], 18)
+        self.assertEqual([r["period"] for r in selection["cpi_table"]],
+                         ["2026-01", "2027-01"])
+
+    def test_two_periods_in_one_staging_window_cannot_collide(self):
+        """2026-12 and 2027-01 share cpi_levels_2026_2027.json in staging.
+
+        In the archive they cannot collide at all: objects are addressed by
+        the hash of their own bytes and every receipt and assembly id carries
+        its reference period, so neither can overwrite or be mistaken for the
+        other.
+        """
+        from scripts.reference_period import staging_paths  # noqa: F401
+        december = self.sealed_assembly(period="2026-12")[2]
+        doc = document("cpi")
+        for series in doc["Results"]["series"]:
+            series["data"] = [
+                {"year": "2027", "period": "M01", "periodName": "January",
+                 "value": "101.500", "footnotes": [{}]},
+                {"year": "2026", "period": "M01", "periodName": "January",
+                 "value": "99.100", "footnotes": [{}]}]
+        u3, u6 = document("u3"), document("u6")
+        for doc_, value in ((u3, "4.1"), (u6, "7.9")):
+            doc_["Results"]["series"][0]["data"] = [
+                {"year": "2027", "period": "M01", "periodName": "January",
+                 "value": value, "footnotes": [{}]}]
+        january = self.capture_all(
+            period="2027-01",
+            responses={"cpi": payload(doc), "u3": payload(u3),
+                       "u6": payload(u6)})
+        january_selection = self.selection_from(january, "2027-01")
+        january_manifest = assemble_module.assemble(
+            reference_period="2027-01",
+            labor_receipts={"u3": january["u3"], "u6": january["u6"]},
+            cpi_receipt=january["cpi"], selection=january_selection)
+        self.archive.put_assembly(january_manifest, self.log)
+
+        self.assertNotEqual(december["assembly_id"],
+                            january_manifest["assembly_id"])
+        self.assertIn("2026-12", december["assembly_id"])
+        self.assertIn("2027-01", january_manifest["assembly_id"])
+        self.assertEqual(len(set(self.archive.assemblies())), 2)
+        self.assertTrue(verify(self.archive, self.log)["ok"])
+
+    def test_every_cell_traces_back_to_the_raw_bytes(self):
+        receipts, selection, _ = self.sealed_assembly()
+        raw = {role: self.archive.read_raw(receipts[role]["raw_relative_path"])
+               for role in ("cpi", "u3", "u6")}
+        self.assertEqual(len(selection["locators"]), 18)
+        for cell, locator in selection["locators"].items():
+            with self.subTest(cell=cell):
+                source = raw["cpi"] if locator["source"] == "CPI response" else (
+                    raw["u3"] if "U3" in locator["source"] else raw["u6"])
+                # The reported text, verbatim, is present in the archived bytes.
+                self.assertIn(f'"{locator["reported_value"]}"',
+                              source.decode("utf-8"))
+                self.assertIn(locator["series_id"], source.decode("utf-8"))
+
+
+class TestC01Destinations(unittest.TestCase):
+    """There is no default archive root, and the wrong one is refused first."""
+
+    def test_the_repository_is_refused(self):
+        for candidate in (ROOT, ROOT / "data" / "captures",
+                          ROOT / "tests" / "fixtures" / "x"):
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(DestinationError) as caught:
+                    validate_destination(candidate, create=True)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_DESTINATION_IN_REPOSITORY")
+
+    def test_served_and_synchronized_paths_are_refused(self):
+        for candidate in ("/Users/x/Dropbox/dmi", "/srv/www/dmi",
+                          "/home/x/public_html/dmi", "/opt/deploy/dmi",
+                          "/Users/x/Library/CloudStorage/OneDrive/dmi"):
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(DestinationError) as caught:
+                    validate_destination(candidate)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_DESTINATION_PUBLIC_OR_SYNCED")
+
+    def test_a_relative_destination_is_refused(self):
+        with self.assertRaises(DestinationError) as caught:
+            validate_destination("archive")
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_DESTINATION_RELATIVE")
+
+    def test_no_destination_is_refused_rather_than_defaulted(self):
+        for empty in (None, "", "   "):
+            with self.subTest(value=empty):
+                with self.assertRaises(DestinationError) as caught:
+                    validate_destination(empty)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_DESTINATION_MISSING")
+                self.assertIn("no default", caught.exception.reason)
+
+    def test_the_cli_requires_the_destination(self):
+        from dmi_capture.cli import build_parser
+        with self.assertRaises(SystemExit):
+            with open(os.devnull, "w") as quiet:
+                with patch("sys.stderr", quiet):
+                    build_parser().parse_args(["verify"])
+
+    def test_an_aliased_destination_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            real.mkdir()
+            link = Path(tmp) / "link"
+            link.symlink_to(real)
+            with self.assertRaises(DestinationError) as caught:
+                validate_destination(link)
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_DESTINATION_ALIASED")
+            # But the real directory itself is fine, even though an ancestor
+            # of it may be a link: on macOS /var links to /private/var, and
+            # refusing that would refuse every ordinary temporary directory.
+            self.assertEqual(validate_destination(real), real.resolve())
+
+    def test_a_link_into_the_repository_is_still_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "sneaky"
+            link.symlink_to(ROOT / "data")
+            with self.assertRaises(DestinationError) as caught:
+                validate_destination(link)
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_DESTINATION_ALIASED")
+
+    def test_an_absent_destination_is_not_invented(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(DestinationError) as caught:
+                validate_destination(Path(tmp) / "nope")
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_DESTINATION_ABSENT")
+
+    def test_a_file_is_not_a_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "f"
+            target.write_text("x")
+            with self.assertRaises(DestinationError) as caught:
+                validate_destination(target, create=True)
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_DESTINATION_NOT_A_DIRECTORY")
+
+    def test_an_unrelated_directory_is_not_adopted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "notes"
+            root.mkdir()
+            (root / "diary.txt").write_text("x")
+            with self.assertRaises(ArchiveError) as caught:
+                Archive(root)
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_ARCHIVE_NOT_AN_ARCHIVE")
+
+    def test_the_archive_is_created_private(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "a"
+            archive = Archive(root, create=True)
+            mode = oct(root.stat().st_mode & 0o777)
+            self.assertEqual(mode, "0o700", f"archive root is {mode}")
+            for name in ("raw", "receipts", "assemblies"):
+                self.assertEqual(
+                    oct((archive.root / name).stat().st_mode & 0o777), "0o700")
+
+    def test_the_receipt_log_may_not_live_in_the_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Archive(Path(tmp) / "a", create=True)
+            with self.assertRaises(ArchiveError) as caught:
+                ReceiptLog(archive.root / "receipts.jsonl",
+                           archive_root=archive.root)
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_LOG_NOT_INDEPENDENT")
+            self.assertIn("proves nothing", caught.exception.reason)
+
+
+# ===========================================================================
+# C02 — the eight CPI faults
+# ===========================================================================
+
+class TestC02CpiFaults(CaptureCase):
+
+    def _refuse(self, doc, diagnostic, *, u3=None, u6=None, period="2026-12"):
+        with self.assertRaises(SelectionError) as caught:
+            select(reference_period=period, cpi_payload=payload(doc),
+                   u3_payload=payload(u3 or document("u3")),
+                   u6_payload=payload(u6 or document("u6")))
+        self.assertEqual(caught.exception.diagnostic, diagnostic,
+                         f"got {caught.exception}")
+        return caught.exception
+
+    def test_all_items_substituted_for_other_goods_and_services(self):
+        doc = document("cpi")
+        for series in doc["Results"]["series"]:
+            if series["seriesID"] == "CUUR0000SAG":
+                series["seriesID"] = "CUUR0000SA0"
+                series["catalog"]["series_title"] = "All items"
+        error = self._refuse(doc, "CAPTURE_SERIES_ID_WRONG")
+        self.assertIn("CUUR0000SA0", error.reason)
+        self.assertIn("believable wrong answer", error.reason)
+
+    def test_a_swapped_identifier_is_refused(self):
+        doc = document("cpi")
+        doc["Results"]["series"][0]["seriesID"] = "CUUR0000SETB01"
+        self._refuse(doc, "CAPTURE_SERIES_ID_UNEXPECTED")
+
+    def test_a_missing_endpoint_is_refused(self):
+        """A candidate missing one endpoint cannot establish a pair."""
+        doc = document("cpi")
+        for series in doc["Results"]["series"]:
+            series["data"] = [d for d in series["data"]
+                              if not (d["year"] == "2025" and d["period"] == "M12")]
+        error = self._refuse(doc, "CAPTURE_CELLS_MISSING")
+        self.assertEqual(len(error.detail["missing"]), 8)
+        self.assertTrue(all(m.endswith("@2025-12")
+                            for m in error.detail["missing"]))
+        self.assertIn("two different baskets", error.reason)
+
+    def test_a_duplicate_month_is_refused(self):
+        doc = document("cpi")
+        series = doc["Results"]["series"][0]
+        series["data"].append(dict(series["data"][0]))
+        self._refuse(doc, "CAPTURE_DUPLICATE_OBSERVATION")
+
+    def test_two_contradictory_values_for_one_cell_are_refused(self):
+        doc = document("cpi")
+        series = doc["Results"]["series"][0]
+        conflicting = dict(series["data"][0])
+        conflicting["value"] = "999.999"
+        series["data"].append(conflicting)
+        error = self._refuse(doc, "CAPTURE_CONTRADICTORY_OBSERVATIONS")
+        self.assertIn("no rule for choosing", error.reason)
+
+    def test_an_annual_average_is_refused(self):
+        doc = document("cpi")
+        doc["Results"]["series"][0]["data"].append({
+            "year": "2026", "period": "M13", "periodName": "Annual",
+            "value": "340.000", "footnotes": [{}]})
+        error = self._refuse(doc, "CAPTURE_AGGREGATE_PERIOD")
+        self.assertIn("different statistic", error.reason)
+
+    def test_a_placeholder_value_is_refused_not_dropped(self):
+        for placeholder in ("-", "", "NA"):
+            with self.subTest(value=placeholder):
+                doc = document("cpi")
+                for row in doc["Results"]["series"][0]["data"]:
+                    if row["year"] == "2026" and row["period"] == "M12":
+                        row["value"] = placeholder
+                error = self._refuse(doc, "CAPTURE_VALUE_PLACEHOLDER")
+                self.assertIn("dropped cell is a missing cell", error.reason)
+
+    def test_a_nonpositive_or_nonfinite_level_is_refused(self):
+        for value, diagnostic in (("0.000", "CAPTURE_VALUE_NONPOSITIVE"),
+                                  ("-3.100", "CAPTURE_VALUE_NONPOSITIVE"),
+                                  ("NaN", "CAPTURE_VALUE_NOT_FINITE"),
+                                  ("Infinity", "CAPTURE_VALUE_NOT_FINITE"),
+                                  ("abc", "CAPTURE_VALUE_NOT_NUMERIC")):
+            with self.subTest(value=value):
+                doc = document("cpi")
+                for row in doc["Results"]["series"][0]["data"]:
+                    if row["year"] == "2026" and row["period"] == "M12":
+                        row["value"] = value
+                self._refuse(doc, diagnostic)
+
+    def test_an_unsuccessful_status_inside_http_200_is_refused(self):
+        doc = document("cpi")
+        doc["status"] = "REQUEST_NOT_PROCESSED"
+        doc["message"] = ["Daily threshold reached"]
+        error = self._refuse(doc, "CAPTURE_RESPONSE_NOT_SUCCESSFUL")
+        self.assertIn("a status code alone does not catch", error.reason)
+
+    def test_a_truncated_response_is_refused(self):
+        doc = document("cpi")
+        doc["Results"] = {}
+        self._refuse(doc, "CAPTURE_RESPONSE_INCOMPLETE")
+
+    def test_unparseable_bytes_are_refused(self):
+        with self.assertRaises(SelectionError) as caught:
+            select(reference_period="2026-12",
+                   cpi_payload=b'{"status": "REQUEST_SUC',
+                   u3_payload=fixture("u3"), u6_payload=fixture("u6"))
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_RESPONSE_UNPARSEABLE")
+
+    def test_no_complete_receipt_comes_from_a_bad_response(self):
+        doc = document("cpi")
+        doc["status"] = "REQUEST_NOT_PROCESSED"
+        with self.assertRaises(AcquisitionError) as caught:
+            self.capture_all(responses={"cpi": payload(doc),
+                                        "u3": fixture("u3"),
+                                        "u6": fixture("u6")})
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_RESPONSE_NOT_SUCCESSFUL")
+        # The bytes are kept as evidence, but under incomplete/, and no
+        # complete receipt exists for the CPI dataset.
+        complete = [self.archive.receipt(r) for r in self.archive.receipts()]
+        self.assertEqual([r["dataset"] for r in complete], ["u3", "u6"])
+        attempts = sorted((self.archive.root / "incomplete").glob("*.json"))
+        self.assertEqual(len(attempts), 1)
+        recorded = json.loads(attempts[0].read_text())
+        self.assertEqual(recorded["outcome"], "partial")
+        self.assertFalse(recorded["eligible_for_replay"])
+
+    def test_an_ineligible_receipt_cannot_enter_an_assembly(self):
+        receipts = self.capture_all()
+        spoiled = dict(receipts["cpi"])
+        spoiled["outcome"] = "superseded"
+        with self.assertRaises(ArchiveError) as caught:
+            assemble_module.assemble(
+                reference_period="2026-12",
+                labor_receipts={"u3": receipts["u3"], "u6": receipts["u6"]},
+                cpi_receipt=spoiled,
+                selection=self.selection_from(receipts))
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_MEMBER_INELIGIBLE")
+
+
+class TestC02CaptureHappensBeforeParsing(CaptureCase):
+    """The bytes that are archived are the ones that arrived."""
+
+    def test_the_archived_bytes_are_the_response_body_exactly(self):
+        body = fixture("cpi")
+        receipts = self.capture_all()
+        stored = self.archive.read_raw(receipts["cpi"]["raw_relative_path"])
+        self.assertEqual(stored, body)
+        self.assertEqual(receipts["cpi"]["sha256"], sha256_bytes(body))
+        self.assertEqual(receipts["cpi"]["byte_count"], len(body))
+        self.assertEqual(receipts["cpi"]["byte_boundary"], BYTE_BOUNDARY)
+
+    def test_what_the_existing_client_would_have_discarded_survives(self):
+        """Precision, footnotes, flags, revisions and extra months."""
+        receipts = self.capture_all()
+        stored = self.archive.read_raw(
+            receipts["cpi"]["raw_relative_path"]).decode("utf-8")
+        self.assertIn("Preliminary.", stored)
+        self.assertIn('"latest"', stored)
+        self.assertIn('"calculations"', stored)
+        self.assertIn('"catalog"', stored)
+        # Months this period does not use are still there.
+        self.assertIn('"M11"', stored)
+        self.assertIn('"M01"', stored)
+        # Reported precision, not a float round trip.
+        self.assertIn("345.812", stored)
+        locators = receipts["cpi"]["observation_locators"]
+        self.assertEqual(len(locators), 8 * 5)
+        values = {l["value"] for l in locators}
+        self.assertTrue(all(isinstance(v, str) for v in values))
+        self.assertIn("Preliminary.", {f for l in locators for f in l["footnotes"]})
+
+    def test_the_byte_boundary_is_after_content_decoding(self):
+        """A gzip transport and an identity transport archive the same bytes."""
+        import gzip
+        body = fixture("u3")
+        decoded = Response(200, body, content_encoding="identity")
+        # The transport is responsible for decoding; what reaches capture() is
+        # already the entity body. This asserts the contract, by showing that
+        # a transport which hands over compressed bytes archives something
+        # different — and so must decode.
+        compressed = Response(200, gzip.compress(body), content_encoding="gzip")
+        self.assertNotEqual(decoded.body, compressed.body)
+        self.assertEqual(gzip.decompress(compressed.body), decoded.body)
+
+    def test_a_locator_points_at_a_real_position_in_the_document(self):
+        receipts = self.capture_all()
+        raw = json.loads(self.archive.read_raw(
+            receipts["cpi"]["raw_relative_path"]).decode("utf-8"))
+        for entry in receipts["cpi"]["observation_locators"][:5]:
+            series_index = int(entry["locator"].split("[")[1].split("]")[0])
+            row_index = int(entry["locator"].split("[")[2].split("]")[0])
+            row = raw["Results"]["series"][series_index]["data"][row_index]
+            self.assertEqual(row["value"], entry["value"])
+            self.assertEqual(
+                raw["Results"]["series"][series_index]["seriesID"],
+                entry["series_id"])
+
+    def test_an_attempt_and_its_error_metadata_are_recorded_safely(self):
+        with self.assertRaises(AcquisitionError):
+            self.capture_all(responses={
+                "u3": Response(503, b"", reason="HTTPError: 503"),
+                "u6": fixture("u6"), "cpi": fixture("cpi")})
+        attempts = sorted((self.archive.root / "incomplete").glob("*.json"))
+        self.assertEqual(len(attempts), 1)
+        recorded = json.loads(attempts[0].read_text())
+        self.assertEqual(recorded["http_status"], 503)
+        self.assertEqual(recorded["outcome"], "rejected")
+        self.assertEqual(recorded["attempt"], 1)
+        self.assertIsNone(recorded["raw_relative_path"])
+        self.assertTrue(recorded["problems"])
+
+    def test_a_transport_exception_does_not_leak_or_crash(self):
+        with self.assertRaises(AcquisitionError) as caught:
+            self.capture_all(responses={
+                "u3": OSError("connect to api.bls.gov/publicAPI failed"),
+                "u6": fixture("u6"), "cpi": fixture("cpi")})
+        self.assertNotIn("api.bls.gov", str(caught.exception))
+        recorded = json.loads(
+            sorted((self.archive.root / "incomplete").glob("*.json"))[0].read_text())
+        # source_endpoint legitimately records the endpoint; what must not
+        # appear is the exception's own text, which quoted a URL.
+        self.assertEqual(recorded["source_endpoint"],
+                         "https://api.bls.gov/publicAPI/v2/timeseries/data/")
+        self.assertEqual(
+            recorded["problems"],
+            ["OSError: message withheld because it mentions "
+             "'api.bls.gov/publicAPI', which may carry a credential"])
+
+
+# ===========================================================================
+# C03 — labor faults, poisoned staging, replay with no key
+# ===========================================================================
+
+class TestC03LaborAndSlack(CaptureCase):
+
+    def test_u6_is_required_even_though_the_catalog_calls_it_optional(self):
+        catalog = json.loads(
+            (ROOT / "registry" / "series_catalog_v0_1.json").read_text())
+        u6 = [s for s in catalog["slack"]["national_series"]
+              if s["metric"] == "U6"][0]
+        self.assertTrue(u6.get("optional"),
+                        "the premise of this test is that the catalog says "
+                        "optional; if that changed, say so here")
+        cells = expected_cells("2026-12")
+        self.assertIn("U6@2026-12", [c["cell"] for c in cells])
+        self.assertEqual(
+            [c["series_id"] for c in cells if c["cell"] == "U6@2026-12"],
+            ["LNS13327709"])
+
+    def test_a_missing_labor_rate_is_refused(self):
+        for metric in ("u3", "u6"):
+            with self.subTest(metric=metric):
+                doc = document(metric)
+                doc["Results"]["series"][0]["data"] = [
+                    d for d in doc["Results"]["series"][0]["data"]
+                    if d["period"] != "M12"]
+                kwargs = {"u3_payload": fixture("u3"),
+                          "u6_payload": fixture("u6")}
+                kwargs[f"{metric}_payload"] = payload(doc)
+                with self.assertRaises(SelectionError) as caught:
+                    select(reference_period="2026-12",
+                           cpi_payload=fixture("cpi"), **kwargs)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_CELLS_MISSING")
+                self.assertEqual(caught.exception.detail["missing"],
+                                 [f"{metric.upper()}@2026-12"])
+
+    def test_a_stale_labor_month_does_not_satisfy_the_period(self):
+        doc = document("u6")
+        doc["Results"]["series"][0]["data"] = [
+            {"year": "2026", "period": "M11", "periodName": "November",
+             "value": "8.0", "footnotes": [{}]}]
+        with self.assertRaises(SelectionError) as caught:
+            select(reference_period="2026-12", cpi_payload=fixture("cpi"),
+                   u3_payload=fixture("u3"), u6_payload=payload(doc))
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_CELLS_MISSING")
+        self.assertEqual(caught.exception.detail["missing"], ["U6@2026-12"])
+
+    def test_a_u6_response_carrying_another_series_is_refused(self):
+        """Only the U-6 branch of the series check can catch this one.
+
+        Swapping U-3 and U-6 is caught by either branch, so it cannot show
+        that the U-6 branch works. Here U-3 is correct and the U-6 payload
+        carries a third series, so a U-6 check that had been relaxed — the
+        exact mutation the brief asks for — would let a stale or absent U-6
+        through. The refusal also says why the catalog's `optional: true` does
+        not apply.
+        """
+        doc = document("u6")
+        doc["Results"]["series"][0]["seriesID"] = "LNS12300000"
+        with self.assertRaises(SelectionError) as caught:
+            select(reference_period="2026-12", cpi_payload=fixture("cpi"),
+                   u3_payload=fixture("u3"), u6_payload=payload(doc))
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_SERIES_ID_WRONG")
+        self.assertIn("LNS13327709", caught.exception.reason)
+        self.assertIn("not optional for a released period",
+                      caught.exception.reason)
+
+    def test_a_u6_response_with_no_series_at_all_is_refused(self):
+        doc = document("u6")
+        doc["Results"]["series"] = []
+        with self.assertRaises(SelectionError) as caught:
+            select(reference_period="2026-12", cpi_payload=fixture("cpi"),
+                   u3_payload=fixture("u3"), u6_payload=payload(doc))
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_SERIES_ID_WRONG")
+
+    def test_u3_and_u6_may_not_be_swapped(self):
+        with self.assertRaises(SelectionError) as caught:
+            select(reference_period="2026-12", cpi_payload=fixture("cpi"),
+                   u3_payload=fixture("u6"), u6_payload=fixture("u3"))
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_SERIES_ID_WRONG")
+
+    def test_a_labor_rate_outside_zero_to_one_hundred_is_refused(self):
+        for value in ("143.0", "-1.0"):
+            with self.subTest(value=value):
+                doc = document("u3")
+                doc["Results"]["series"][0]["data"][0]["value"] = value
+                with self.assertRaises(SelectionError) as caught:
+                    select(reference_period="2026-12",
+                           cpi_payload=fixture("cpi"),
+                           u3_payload=payload(doc), u6_payload=fixture("u6"))
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_VALUE_OUT_OF_RANGE")
+
+    def test_a_genuine_zero_rate_is_accepted(self):
+        """0.0 is a valid rate; only the impossible range is refused."""
+        doc = document("u3")
+        doc["Results"]["series"][0]["data"][0]["value"] = "0.0"
+        selection = select(reference_period="2026-12",
+                           cpi_payload=fixture("cpi"),
+                           u3_payload=payload(doc), u6_payload=fixture("u6"))
+        self.assertEqual(selection["values"]["U3@2026-12"], 0.0)
+
+    def test_the_replay_ignores_a_poisoned_staging_tree(self):
+        """A contaminated staging file in the workdir changes nothing."""
+        from dmi_capture.replay import replay
+        _receipts, _selection, manifest = self.sealed_assembly()
+        with tempfile.TemporaryDirectory() as tmp:
+            clean = replay(archive=self.archive, log=self.log,
+                           assembly_id=manifest["assembly_id"],
+                           workdir=Path(tmp))
+        with tempfile.TemporaryDirectory() as tmp:
+            poisoned = Path(tmp) / "work"
+            poisoned.mkdir()
+            staging = poisoned / "data" / "staging"
+            staging.mkdir(parents=True)
+            (staging / "cpi_levels_2026_2027.json").write_text(json.dumps(
+                {"period": "2026-12", "CPI_HOUSING": 999999.0}))
+            (staging / "slack_u6_2026_2027.json").write_text(json.dumps(
+                [{"period": "2026-12", "value": 99.0}]))
+            # The workdir is not empty, which is itself refused.
+            with self.assertRaises(ReplayError) as caught:
+                replay(archive=self.archive, log=self.log,
+                       assembly_id=manifest["assembly_id"], workdir=poisoned)
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_REPLAY_WORKDIR_DIRTY")
+        # And a clean replay got its numbers from the archive, not staging.
+        self.assertAlmostEqual(
+            clean["results"]["slack_plus"]["summary_metrics"]["dmi_median"],
+            10.6102, places=3)
+
+    def test_the_replay_runs_with_no_api_key_and_no_network(self):
+        from dmi_capture.replay import replay, sealed_environment
+        _r, _s, manifest = self.sealed_assembly()
+        with patch.dict(os.environ, {"BLS_API_KEY": "would-have-worked"}):
+            with tempfile.TemporaryDirectory() as tmp:
+                report = replay(archive=self.archive, log=self.log,
+                                assembly_id=manifest["assembly_id"],
+                                workdir=Path(tmp))
+            # Restored afterwards.
+            self.assertEqual(os.environ["BLS_API_KEY"], "would-have-worked")
+        self.assertEqual(report["network"], "denied")
+        self.assertEqual(report["api_key"],
+                         "removed from the environment for the duration")
+
+    def test_the_sealed_environment_actually_denies_a_socket(self):
+        from dmi_capture.replay import sealed_environment
+        with tempfile.TemporaryDirectory() as tmp:
+            with sealed_environment(Path(tmp)):
+                with self.assertRaises(ReplayError) as caught:
+                    socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_REPLAY_NETWORK_ATTEMPTED")
+                self.assertNotIn("BLS_API_KEY", os.environ)
+        # Everything restored, including on the way out.
+        self.assertTrue(callable(socket.socket))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.close()
+
+    def test_the_live_u6_fallback_is_unreachable_during_a_replay(self):
+        import dmi_pipeline.agents.bls_api_client as client_module
+        from dmi_capture.replay import sealed_environment
+
+        # The fallback is reached through an import INSIDE load_slack_for_spec,
+        # so the name resolves on the client module at call time. Patching
+        # scripts.compute_dmi_release would change nothing; this test is what
+        # caught that.
+        source = (ROOT / "scripts" / "compute_dmi_release.py").read_text()
+        self.assertIn(
+            "from dmi_pipeline.agents.bls_api_client import fetch_slack_data",
+            source,
+            "the premise is that load_slack_for_spec fetches U-6 live through "
+            "a function-local import; if that changed, the patch target in "
+            "dmi_capture.replay.sealed_environment must change with it")
+        self.assertTrue(hasattr(client_module, "fetch_slack_data"))
+        original = client_module.fetch_slack_data
+        with tempfile.TemporaryDirectory() as tmp:
+            with sealed_environment(Path(tmp)):
+                self.assertIsNot(client_module.fetch_slack_data, original)
+                with self.assertRaises(ReplayError) as caught:
+                    client_module.fetch_slack_data("LNS13327709", 2026, 2026)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_REPLAY_FALLBACK_REACHED")
+                # And the real caller cannot produce slack at all. It fails
+                # before the fetch here, because the sealed workdir has no
+                # registry and no staging tree — which is the other half of
+                # the same guarantee. Were it to get as far as the fetch, the
+                # direct call above shows what it would meet.
+                from scripts.compute_dmi_release import load_slack_for_spec
+                with self.assertRaises(Exception) as reached:
+                    load_slack_for_spec("2026-12", "slack_plus", 2026, 2026)
+                self.assertNotIsInstance(reached.exception, AssertionError)
+        self.assertIs(client_module.fetch_slack_data, original)
+
+
+# ===========================================================================
+# C04 — repeat capture, revision, concurrency, interruption, exhaustion
+# ===========================================================================
+
+class TestC04AppendOnly(CaptureCase):
+
+    def test_an_identical_retry_reuses_bytes_and_writes_a_new_receipt(self):
+        first = self.capture_all()
+        transport = serve({r: fixture(r) for r in ("cpi", "u3", "u6")})
+        again = capture(dataset="u3", reference_period="2026-12",
+                        series_ids=[LABOR_SERIES["u3"]], start_year=2026,
+                        end_year=2026, archive=self.archive, log=self.log,
+                        transport=transport, attempt=2)
+        self.assertEqual(again["sha256"], first["u3"]["sha256"])
+        self.assertTrue(again["reused_existing_bytes"])
+        self.assertNotEqual(again["receipt_id"], first["u3"]["receipt_id"])
+        self.assertIn("-a002", again["receipt_id"])
+        self.assertEqual(len(list((self.archive.root / "raw").rglob("*.bin"))), 3)
+        self.assertTrue(verify(self.archive, self.log)["ok"])
+
+    def test_a_revised_value_becomes_a_different_object(self):
+        first = self.capture_all()
+        revised = document("u3")
+        revised["Results"]["series"][0]["data"][0]["value"] = "4.4"
+        transport = serve({"u3": payload(revised)})
+        again = capture(dataset="u3", reference_period="2026-12",
+                        series_ids=[LABOR_SERIES["u3"]], start_year=2026,
+                        end_year=2026, archive=self.archive, log=self.log,
+                        transport=transport, attempt=2)
+        self.assertNotEqual(again["sha256"], first["u3"]["sha256"])
+        self.assertFalse(again["reused_existing_bytes"])
+        # The original bytes are untouched.
+        self.assertEqual(
+            self.archive.read_raw(first["u3"]["raw_relative_path"]),
+            fixture("u3"))
+        self.assertTrue(verify(self.archive, self.log)["ok"])
+
+    def test_the_archive_never_overwrites(self):
+        """No code path here opens an existing object for writing."""
+        source = (ROOT / "dmi_capture" / "archive.py").read_text()
+        for forbidden in ('open(target, "w")', '.unlink(', 'os.remove(target)',
+                          'shutil.rmtree', '.replace(target', 'O_TRUNC'):
+            self.assertNotIn(forbidden, source, forbidden)
+        self.assertIn("os.O_CREAT | os.O_EXCL", source)
+
+    def test_overwriting_an_object_with_different_bytes_is_reported(self):
+        receipts = self.capture_all()
+        target = self.archive.path_for(receipts["u3"]["raw_relative_path"])
+        os.chmod(target, 0o600)
+        target.write_bytes(b"tampered")
+        with self.assertRaises(IntegrityError) as caught:
+            self.archive.put_raw(fixture("u3"))
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_ARCHIVE_WOULD_OVERWRITE")
+        self.assertIn("reported rather than repaired", caught.exception.reason)
+
+    def test_an_interrupted_write_leaves_no_object(self):
+        import dmi_capture.archive as archive_module
+        real = archive_module.sha256_file
+        calls = {"n": 0}
+
+        def interrupt(path):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise KeyboardInterrupt("interrupted before linking")
+            return real(path)
+
+        with patch.object(archive_module, "sha256_file", interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.archive.put_raw(fixture("cpi"))
+        self.assertEqual(list((self.archive.root / "raw").rglob("*.bin")), [])
+        self.assertEqual(list((self.archive.root / "tmp").glob("*")), [],
+                         "the staging file must be cleaned up")
+        # And the archive is still usable afterwards.
+        stored = self.archive.put_raw(fixture("cpi"))
+        self.assertTrue(stored["created"])
+
+    def test_concurrent_writers_produce_one_object(self):
+        barrier = threading.Barrier(6)
+        results, failures = [], []
+
+        def writer():
+            try:
+                barrier.wait(timeout=10)
+                results.append(self.archive.put_raw(fixture("cpi")))
+            except BaseException as exc:  # pragma: no cover - diagnostics
+                failures.append(exc)
+
+        threads = [threading.Thread(target=writer) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        self.assertEqual(failures, [])
+        self.assertEqual(len(results), 6)
+        self.assertEqual(len({r["sha256"] for r in results}), 1)
+        self.assertEqual(sum(1 for r in results if r["created"]), 1,
+                         "exactly one writer created the object")
+        self.assertEqual(
+            len(list((self.archive.root / "raw").rglob("*.bin"))), 1)
+        self.assertEqual(
+            self.archive.read_raw(results[0]["relative_path"]), fixture("cpi"))
+
+    def test_a_full_destination_fails_without_a_partial_object(self):
+        import dmi_capture.archive as archive_module
+        real_fdopen = os.fdopen
+
+        class FullDisk:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.stream.close()
+                return False
+
+            def write(self, data):
+                raise OSError(28, "No space left on device")
+
+            def flush(self):
+                pass
+
+            def fileno(self):
+                return self.stream.fileno()
+
+        def failing(fd, mode):
+            return FullDisk(real_fdopen(fd, mode))
+
+        with patch.object(archive_module.os, "fdopen", failing):
+            with self.assertRaises(OSError) as caught:
+                self.archive.put_raw(fixture("cpi"))
+        self.assertEqual(caught.exception.errno, 28)
+        self.assertEqual(list((self.archive.root / "raw").rglob("*.bin")), [])
+        self.assertEqual(list((self.archive.root / "tmp").glob("*")), [])
+
+    def test_only_a_complete_receipt_is_selectable(self):
+        with self.assertRaises(AcquisitionError):
+            self.capture_all(responses={
+                "u3": Response(500, b"oops"), "u6": fixture("u6"),
+                "cpi": fixture("cpi")})
+        self.assertEqual(self.archive.receipts(), [])
+        self.assertEqual(
+            len(sorted((self.archive.root / "incomplete").glob("*.json"))), 1)
+
+    def test_retry_and_supersession_history_is_retained(self):
+        first = self.capture_all()
+        revised = document("u3")
+        revised["Results"]["series"][0]["data"][0]["value"] = "4.4"
+        capture(dataset="u3", reference_period="2026-12",
+                series_ids=[LABOR_SERIES["u3"]], start_year=2026,
+                end_year=2026, archive=self.archive, log=self.log,
+                transport=serve({"u3": payload(revised)}), attempt=2)
+        ids = self.archive.receipts()
+        self.assertEqual(len([i for i in ids if i.startswith("rcpt-u3-")]), 2)
+        selection = self.selection_from(first)
+        partial = assemble_module.assemble(
+            reference_period="2026-12",
+            labor_receipts={"u3": first["u3"], "u6": first["u6"]})
+        self.archive.put_assembly(partial, self.log)
+        full = assemble_module.assemble(
+            reference_period="2026-12",
+            labor_receipts={"u3": first["u3"], "u6": first["u6"]},
+            cpi_receipt=first["cpi"], selection=selection,
+            supersedes=partial["assembly_id"])
+        self.archive.put_assembly(full, self.log)
+        self.assertEqual(len(self.archive.assemblies()), 2,
+                         "the superseded manifest is kept, not replaced")
+        self.assertEqual(
+            self.archive.assembly(full["assembly_id"])["supersedes"],
+            partial["assembly_id"])
+
+    def test_an_assembly_cannot_be_built_before_labor(self):
+        receipts = self.capture_all()
+        with self.assertRaises(ArchiveError) as caught:
+            assemble_module.assemble(
+                reference_period="2026-12",
+                labor_receipts={"u3": receipts["u3"]},
+                cpi_receipt=receipts["cpi"],
+                selection=self.selection_from(receipts))
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_LABOR_MISSING")
+        self.assertIn("the wrong order", caught.exception.reason)
+
+
+# ===========================================================================
+# C05 — tampering, against trusted evidence
+# ===========================================================================
+
+class TestC05Verification(CaptureCase):
+
+    def setUp(self):
+        super().setUp()
+        self.receipts, self.selection, self.manifest = self.sealed_assembly()
+        self.assertTrue(verify(self.archive, self.log)["ok"])
+
+    def _writable(self, path: Path) -> Path:
+        os.chmod(path, 0o600)
+        return path
+
+    def test_an_edited_raw_payload_is_caught(self):
+        target = self._writable(
+            self.archive.path_for(self.receipts["cpi"]["raw_relative_path"]))
+        doc = json.loads(target.read_text())
+        doc["Results"]["series"][0]["data"][0]["value"] = "999.999"
+        target.write_text(json.dumps(doc, indent=1) + "\n")
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("changed or substituted" in p
+                            for p in report["problems"]), report["problems"])
+
+    def test_an_edited_receipt_is_caught(self):
+        target = self._writable(
+            self.archive.root / "receipts"
+            / f"{self.receipts['u3']['receipt_id']}.json")
+        doc = json.loads(target.read_text())
+        doc["source_vintage"] = "invented"
+        target.write_text(json.dumps(doc) + "\n")
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any(self.receipts["u3"]["receipt_id"] in p
+                            for p in report["problems"]))
+
+    def test_an_edited_assembly_is_caught(self):
+        target = self._writable(
+            self.archive.root / "assemblies"
+            / f"{self.manifest['assembly_id']}.json")
+        doc = json.loads(target.read_text())
+        doc["weights_binding"]["approval_id"] = "SOMETHING_ELSE"
+        target.write_text(json.dumps(doc) + "\n")
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"])
+
+    def test_replacing_both_the_payload_and_the_local_manifest_is_caught(self):
+        """The case a digest stored beside its payload cannot catch."""
+        forged = document("u3")
+        forged["Results"]["series"][0]["data"][0]["value"] = "1.0"
+        forged_bytes = payload(forged)
+        forged_digest = sha256_bytes(forged_bytes)
+
+        old_raw = self._writable(
+            self.archive.path_for(self.receipts["u3"]["raw_relative_path"]))
+        new_raw = self.archive.root / "raw" / forged_digest[:2] / f"{forged_digest}.bin"
+        new_raw.parent.mkdir(parents=True, exist_ok=True)
+        new_raw.write_bytes(forged_bytes)
+        old_raw.unlink()
+
+        receipt_path = self._writable(
+            self.archive.root / "receipts"
+            / f"{self.receipts['u3']['receipt_id']}.json")
+        doc = json.loads(receipt_path.read_text())
+        doc["sha256"] = forged_digest
+        doc["raw_relative_path"] = (
+            f"raw/{forged_digest[:2]}/{forged_digest}.bin")
+        receipt_path.write_text(json.dumps(doc) + "\n")
+
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"],
+                         "a payload and its own manifest rewritten together "
+                         "must still be caught by the independent log")
+        joined = " ".join(report["problems"])
+        self.assertIn(self.receipts["u3"]["receipt_id"], joined)
+
+    def test_a_removed_object_is_caught(self):
+        target = self.archive.path_for(
+            self.receipts["cpi"]["raw_relative_path"])
+        os.chmod(target, 0o600)
+        target.unlink()
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("missing from the archive" in p
+                            for p in report["problems"]))
+
+    def test_an_undeclared_payload_is_caught(self):
+        stray = b'{"status": "REQUEST_SUCCEEDED"}'
+        digest = sha256_bytes(stray)
+        path = self.archive.root / "raw" / digest[:2] / f"{digest}.bin"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(stray)
+        report = verify(self.archive, self.log)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("no sealed receipt and no trusted log entry"
+                            in p for p in report["problems"]))
+
+    def test_an_empty_trusted_log_verifies_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = ReceiptLog(Path(tmp) / "none.jsonl",
+                               archive_root=self.archive.root)
+            report = verify(self.archive, empty)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("nothing trusted to verify" in p
+                            for p in report["problems"]))
+
+    def test_a_corrupt_trusted_log_is_not_a_reason_to_trust_the_archive(self):
+        with open(self.logpath, "a", encoding="utf-8") as handle:
+            handle.write("{not json\n")
+        with self.assertRaises(IntegrityError) as caught:
+            verify(self.archive, self.log)
+        self.assertEqual(caught.exception.diagnostic, "CAPTURE_LOG_CORRUPT")
+
+    def test_path_traversal_and_symlink_escape_are_refused(self):
+        for candidate in ("../outside.json", "/etc/passwd",
+                          "raw/../../escape.bin", "raw/./x.bin",
+                          "raw\\win.bin", "..",
+                          "receipts/../../../tmp/x.json"):
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(ArchiveError) as caught:
+                    self.archive.path_for(candidate)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_ARCHIVE_UNSAFE_PATH")
+
+    def test_an_unsafe_identifier_is_refused(self):
+        for bad in ("../evil", "a/b", ".hidden", "", "x" * 200, "a b"):
+            with self.subTest(identifier=bad):
+                receipt = dict(self.receipts["u3"])
+                receipt["receipt_id"] = bad
+                with self.assertRaises(ArchiveError) as caught:
+                    self.archive.put_receipt(receipt, self.log)
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_ARCHIVE_UNSAFE_ID")
+
+    def test_a_duplicate_manifest_key_cannot_be_smuggled_in(self):
+        """Canonical JSON cannot represent two values for one key."""
+        duplicated = b'{"schema_version": "dmi.capture_assembly/1", ' \
+                     b'"assembly_id": "asm-2026-12-0000000000000000", ' \
+                     b'"assembly_id": "asm-2026-12-1111111111111111"}'
+        parsed = json.loads(duplicated)
+        self.assertEqual(parsed["assembly_id"], "asm-2026-12-1111111111111111")
+        # Whatever a reader does with duplicates, what is sealed is the
+        # canonical form of the parsed object, which has one value per key.
+        self.assertEqual(
+            canonical_json(parsed).count(b'"assembly_id"'), 1)
+        # And a manifest missing its required fields cannot be sealed as a
+        # usable one: the schema rejects it, so a document smuggled in this
+        # way has nothing a replay would accept.
+        if Draft202012Validator is not None:
+            schema = json.loads(
+                (SCHEMAS / "capture_assembly.schema.json").read_text())
+            errors = list(Draft202012Validator(schema).iter_errors(parsed))
+            self.assertTrue(errors, "the duplicate-key document must not "
+                                    "validate as an assembly")
+        sealed = self.archive.put_assembly(
+            {**self.manifest, **parsed,
+             "assembly_id": parsed["assembly_id"]}, self.log)
+        stored = self.archive.read_raw(sealed["relative_path"])
+        self.assertEqual(stored.count(b'"assembly_id"'), 1,
+                         "whatever a reader does with duplicates, what is "
+                         "sealed has one value per key")
+
+    def test_no_replay_comes_out_of_a_failed_verification(self):
+        from dmi_capture.replay import replay
+        target = self._writable(
+            self.archive.path_for(self.receipts["cpi"]["raw_relative_path"]))
+        target.write_bytes(b'{"status":"REQUEST_SUCCEEDED","Results":{"series":[]}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ReplayError) as caught:
+                replay(archive=self.archive, log=self.log,
+                       assembly_id=self.manifest["assembly_id"],
+                       workdir=Path(tmp))
+            self.assertEqual(caught.exception.diagnostic,
+                             "CAPTURE_REPLAY_ARCHIVE_UNVERIFIED")
+            self.assertEqual(list(Path(tmp).iterdir()), [],
+                             "a refused replay writes nothing")
+
+
+# ===========================================================================
+# C06 — credentials
+# ===========================================================================
+
+class TestC06Credentials(CaptureCase):
+
+    SENTINEL = "SENTINEL0000CREDENTIAL0000VALUE9999"
+
+    def test_the_request_record_is_built_from_an_allowlist(self):
+        recorded = sanitized_request(["CUUR0000SAF"], 2025, 2026)
+        self.assertEqual(set(recorded), {"seriesid", "startyear", "endyear"})
+        for forbidden in REQUEST_PARAMETER_DENYLIST:
+            self.assertNotIn(forbidden, recorded)
+
+    def test_no_receipt_carries_the_key(self):
+        transport = serve({r: fixture(r) for r in ("cpi", "u3", "u6")})
+        receipt = capture(dataset="u3", reference_period="2026-12",
+                          series_ids=[LABOR_SERIES["u3"]], start_year=2026,
+                          end_year=2026, archive=self.archive, log=self.log,
+                          transport=transport, api_key=self.SENTINEL)
+        self.assertNotIn(self.SENTINEL, json.dumps(receipt))
+        self.assertNotIn(self.SENTINEL, self.logpath.read_text())
+        for path in self.archive.root.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(self.SENTINEL.encode(), path.read_bytes(),
+                                 f"{path} carries the sentinel")
+
+    def test_an_echoed_credential_blocks_archival_without_redacting(self):
+        echoing = document("u3")
+        echoing["message"] = [f"Invalid registrationkey: {self.SENTINEL}"]
+        transport = serve({"u3": payload(echoing)})
+        with self.assertRaises(CredentialLeakError) as caught:
+            capture(dataset="u3", reference_period="2026-12",
+                    series_ids=[LABOR_SERIES["u3"]], start_year=2026,
+                    end_year=2026, archive=self.archive, log=self.log,
+                    transport=transport, api_key=self.SENTINEL)
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_CREDENTIAL_IN_RESPONSE")
+        self.assertNotIn(self.SENTINEL, str(caught.exception))
+
+        # Nothing was archived, and nothing was redacted and relabelled.
+        self.assertEqual(list((self.archive.root / "raw").rglob("*.bin")), [])
+        attempts = sorted((self.archive.root / "incomplete").glob("*.json"))
+        self.assertEqual(len(attempts), 1)
+        recorded = json.loads(attempts[0].read_text())
+        self.assertEqual(recorded["outcome"], "rejected")
+        self.assertTrue(recorded["requires_operator_review"])
+        self.assertIsNone(recorded["raw_relative_path"])
+        self.assertIsNone(recorded["sha256"])
+        self.assertNotIn(self.SENTINEL, json.dumps(recorded))
+        self.assertIn("Nothing was redacted",
+                      " ".join(recorded["problems"]))
+        # Not redacted and relabelled: the body is simply not there. Scanning
+        # the receipt for the word "redacted" would match the sentence above,
+        # so the check is that no file holds the response bytes.
+        body = payload(echoing)
+        for path in self.archive.root.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(body[:200], path.read_bytes())
+
+    def test_the_scanner_reports_names_not_values(self):
+        found = scan_for_credentials(
+            f'{{"m": "{self.SENTINEL}"}}'.encode(), [self.SENTINEL])
+        self.assertEqual(len(found), 1)
+        self.assertNotIn(self.SENTINEL, found[0])
+        self.assertIn("characters", found[0])
+
+    def test_error_text_is_sanitized(self):
+        cases = [
+            OSError(f"POST https://api.bls.gov/publicAPI/v2/?key={self.SENTINEL}"),
+            ValueError(f"registrationkey {self.SENTINEL} rejected"),
+            RuntimeError(f"Authorization: Bearer {self.SENTINEL}"),
+        ]
+        for exc in cases:
+            with self.subTest(exc=type(exc).__name__):
+                message = safe_error(exc)
+                self.assertNotIn(self.SENTINEL, message)
+                self.assertIn("withheld", message)
+
+    def test_an_ordinary_error_still_says_something_useful(self):
+        message = safe_error(TimeoutError("timed out after 30s"))
+        self.assertIn("TimeoutError", message)
+        self.assertIn("timed out", message)
+
+    def test_no_debug_path_prints_a_payload(self):
+        """The existing client logs the full response body on an error."""
+        client = (ROOT / "dmi_pipeline" / "agents" / "bls_api_client.py").read_text()
+        self.assertIn("Full response", client,
+                      "the premise is that the existing client logs the body; "
+                      "if that was fixed, say so here")
+        for module in ("acquire", "archive", "select", "replay", "cli",
+                       "assemble", "destination"):
+            source = (ROOT / "dmi_capture" / f"{module}.py").read_text()
+            with self.subTest(module=module):
+                self.assertNotIn("Full response", source)
+                self.assertNotIn("logger.debug", source)
+                self.assertNotIn("print(body", source)
+                self.assertNotIn("print(raw", source)
+                self.assertNotIn("print(response", source)
+                # The key is written into the request body in exactly one
+                # place, the transport, and read back nowhere.
+                reads = source.count('["registrationkey"]')
+                writes = source.count('body["registrationkey"] = api_key')
+                self.assertEqual(reads, writes,
+                                 "registrationkey is read somewhere other "
+                                 "than where the transport sets it")
+
+    def test_the_key_reaches_only_the_transport(self):
+        seen = {}
+
+        def watching(endpoint, request, api_key):
+            seen["request"] = copy.deepcopy(request)
+            seen["key"] = api_key
+            return Response(200, fixture("u3"))
+
+        capture(dataset="u3", reference_period="2026-12",
+                series_ids=[LABOR_SERIES["u3"]], start_year=2026,
+                end_year=2026, archive=self.archive, log=self.log,
+                transport=watching, api_key=self.SENTINEL)
+        self.assertEqual(seen["key"], self.SENTINEL)
+        self.assertNotIn("registrationkey", seen["request"],
+                         "capture() must hand the key separately, so the "
+                         "recorded request can never contain it")
+
+
+# ===========================================================================
+# C07 — replay on both interpreters, wrong identity, missing input
+# ===========================================================================
+
+class TestC07Replay(CaptureCase):
+
+    def setUp(self):
+        super().setUp()
+        self.receipts, self.selection, self.manifest = self.sealed_assembly()
+
+    def _replay(self, **kwargs):
+        from dmi_capture.replay import replay
+        with tempfile.TemporaryDirectory() as tmp:
+            return replay(archive=self.archive, log=self.log,
+                          assembly_id=self.manifest["assembly_id"],
+                          workdir=Path(tmp), **kwargs)
+
+    def test_a_clean_replay_reproduces_both_specifications_exactly(self):
+        first = self._replay()
+        second = self._replay(expected=first["results"])
+        self.assertTrue(second["agrees"])
+        self.assertEqual(second["tolerance"], 0.0)
+        for spec in ("baseline", "slack_plus"):
+            comparison = second["comparisons"][spec]
+            self.assertTrue(comparison["identical"], comparison["differences"])
+            self.assertGreater(comparison["compared_leaves"], 100)
+            self.assertEqual(comparison["max_numeric_difference"], 0.0)
+
+    def test_everything_the_brief_names_is_actually_compared(self):
+        report = self._replay()
+        from dmi_capture.replay import _flatten
+        for spec in ("baseline", "slack_plus"):
+            paths = set(_flatten(report["results"][spec]))
+            joined = " ".join(sorted(paths))
+            with self.subTest(spec=spec):
+                for needle in ("inflation", "slack", "contribution", "dmi",
+                               "median", "stress", "spread", "tilt"):
+                    self.assertIn(needle, joined.lower(), needle)
+                # Group identifiers are values, not paths, and their ORDER
+                # in the flattened list is what makes rankings and ties part
+                # of the comparison.
+                values = [v for k, v in sorted(
+                    _flatten(report["results"][spec]).items())
+                    if isinstance(v, str)]
+                for quintile in ("Q1", "Q2", "Q3", "Q4", "Q5"):
+                    self.assertIn(quintile, values, quintile)
+                ranked = [v for k, v in sorted(
+                    _flatten(report["results"][spec]).items())
+                    if k.startswith("dmi_by_group[") and k.endswith("group_id")]
+                self.assertEqual(ranked, ["Q1", "Q2", "Q3", "Q4", "Q5"])
+                self.assertIn("most_pressured_group", joined)
+                self.assertIn("least_pressured_group", joined)
+
+    def test_a_single_changed_digit_is_detected(self):
+        """Non-vacuity: the comparison is not reporting agreement with itself."""
+        from dmi_capture.replay import compare
+        first = self._replay()
+        altered = copy.deepcopy(first["results"])
+        altered["baseline"]["summary_metrics"]["dmi_median"] += 1e-9
+        comparison = compare(altered["baseline"], first["results"]["baseline"])
+        self.assertFalse(comparison["identical"])
+        self.assertEqual(
+            [d["path"] for d in comparison["differences"]],
+            ["summary_metrics.dmi_median"])
+
+    def test_a_missing_quintile_is_detected(self):
+        from dmi_capture.replay import compare
+        first = self._replay()
+        altered = copy.deepcopy(first["results"]["baseline"])
+        altered["dmi_by_group"] = altered["dmi_by_group"][:-1]
+        comparison = compare(altered, first["results"]["baseline"])
+        self.assertFalse(comparison["identical"])
+
+    def test_the_replay_regenerates_inputs_rather_than_trusting_the_manifest(self):
+        report = self._replay()
+        self.assertEqual(report["selection_digest"],
+                         self.manifest["selection"]["digest"])
+        self.assertTrue(report["selection_digest_matches_assembly"])
+        self.assertEqual(report["cell_count"], 18)
+        for role in ("cpi", "u3", "u6"):
+            self.assertEqual(report["inputs"][role]["sha256"],
+                             self.receipts[role]["sha256"])
+
+    def test_a_changed_approval_identity_refuses(self):
+        """An assembly sealed against a different weight identity cannot replay.
+
+        The manifest is sealed *with* the wrong binding rather than edited
+        afterwards, so this exercises the binding check rather than the
+        tamper check — those are different guards and both are tested.
+        """
+        from dmi_capture.replay import replay
+        for field, value in (("numeric_digest", "0" * 64),
+                             ("approval_id", "SOMETHING_ELSE"),
+                             ("canonical_digest", "1" * 64),
+                             ("calculation_code_sha256", "2" * 64),
+                             ("series_catalog_sha256", "3" * 64)):
+            with self.subTest(field=field):
+                doc = copy.deepcopy(self.manifest)
+                doc["weights_binding"][field] = value
+                doc["assembly_id"] = (
+                    "asm-2026-12-"
+                    + sha256_bytes(field.encode("utf-8"))[:16])
+                self.archive.put_assembly(doc, self.log)
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(ReplayError) as caught:
+                        replay(archive=self.archive, log=self.log,
+                               assembly_id=doc["assembly_id"],
+                               workdir=Path(tmp))
+                self.assertEqual(caught.exception.diagnostic,
+                                 "CAPTURE_REPLAY_BINDING_CHANGED")
+                self.assertTrue(any(field in p for p in
+                                    caught.exception.detail["problems"]))
+
+    def test_an_edited_assembly_is_caught_by_the_tamper_check_instead(self):
+        """And editing one after sealing fails earlier, on verification."""
+        from dmi_capture.replay import replay
+        target = (self.archive.root / "assemblies"
+                  / f"{self.manifest['assembly_id']}.json")
+        doc = self.archive.assembly(self.manifest["assembly_id"])
+        doc["weights_binding"]["numeric_digest"] = "0" * 64
+        os.chmod(target, 0o600)
+        target.write_text(json.dumps(doc) + "\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ReplayError) as caught:
+                replay(archive=self.archive, log=self.log,
+                       assembly_id=self.manifest["assembly_id"],
+                       workdir=Path(tmp))
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_REPLAY_ARCHIVE_UNVERIFIED")
+
+    def test_an_incomplete_assembly_cannot_be_replayed(self):
+        from dmi_capture.replay import replay
+        partial = assemble_module.assemble(
+            reference_period="2026-12",
+            labor_receipts={"u3": self.receipts["u3"],
+                            "u6": self.receipts["u6"]})
+        self.archive.put_assembly(partial, self.log)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ReplayError) as caught:
+                replay(archive=self.archive, log=self.log,
+                       assembly_id=partial["assembly_id"], workdir=Path(tmp))
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_REPLAY_ASSEMBLY_INELIGIBLE")
+
+    def test_a_replay_from_a_restored_archive_agrees(self):
+        """Copy the archive elsewhere, verify it there, and replay from it."""
+        import shutil
+        from dmi_capture.replay import replay
+        first = self._replay()
+        with tempfile.TemporaryDirectory() as tmp:
+            restored_root = Path(tmp) / "restored" / "archive"
+            restored_root.parent.mkdir(parents=True)
+            shutil.copytree(self.archive.root, restored_root)
+            restored = Archive(restored_root)
+            restored_log = ReceiptLog(Path(tmp) / "custody" / "log.jsonl",
+                                      archive_root=restored.root)
+            import shutil as _shutil
+            restored_log.path.parent.mkdir(parents=True, exist_ok=True)
+            _shutil.copyfile(self.logpath, restored_log.path)
+            self.assertTrue(verify(restored, restored_log)["ok"])
+            with tempfile.TemporaryDirectory() as work:
+                again = replay(archive=restored, log=restored_log,
+                               assembly_id=self.manifest["assembly_id"],
+                               workdir=Path(work), expected=first["results"])
+        self.assertTrue(again["agrees"])
+
+    def test_the_replay_report_hashes_separately_from_the_archive(self):
+        import hashlib
+        report = self._replay()
+        payload_bytes = (json.dumps(report, indent=2, sort_keys=True)
+                         + "\n").encode("utf-8")
+        digest = hashlib.sha256(payload_bytes).hexdigest()
+        self.assertEqual(len(digest), 64)
+        # The report is not written into the archive by replay().
+        self.assertEqual(
+            list((self.archive.root / "replays").glob("*")), [],
+            "the replay report belongs outside the sealed archive")
+
+    def test_the_other_interpreter_reproduces_the_same_numbers(self):
+        """C07's 'both interpreters'. Skipped if 3.13 is not installed."""
+        other = os.environ.get("DMI_OTHER_PYTHON")
+        if not other or not Path(other).exists():
+            self.skipTest("DMI_OTHER_PYTHON is not set to an installed "
+                          "interpreter; tests/test_private_capture.py's "
+                          "cross-interpreter case runs in the offline matrix "
+                          "runner, which sets it")
+        first = self._replay()
+        script = (
+            "import json,sys,tempfile;"
+            "from pathlib import Path;"
+            "from dmi_capture.archive import Archive, ReceiptLog;"
+            "from dmi_capture.replay import replay, CROSS_INTERPRETER_TOLERANCE;"
+            f"a=Archive({str(self.archive.root)!r});"
+            f"l=ReceiptLog({str(self.logpath)!r}, archive_root=a.root);"
+            "d=tempfile.mkdtemp();"
+            f"r=replay(archive=a, log=l, assembly_id={self.manifest['assembly_id']!r},"
+            " workdir=Path(d), expected=json.load(sys.stdin),"
+            " tolerance=CROSS_INTERPRETER_TOLERANCE);"
+            "print(json.dumps({'agrees': r['agrees'], 'max': max("
+            "c['max_numeric_difference'] for c in r['comparisons'].values())}))"
+        )
+        completed = subprocess.run(
+            [other, "-c", script], input=json.dumps(first["results"]),
+            capture_output=True, text=True, cwd=str(ROOT),
+            env={**os.environ, "PYTHONPATH": str(ROOT)})
+        self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
+        verdict = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertTrue(verdict["agrees"], verdict)
+        self.assertLessEqual(verdict["max"], 1e-12)
+
+    def test_no_historical_file_is_modified_by_a_replay(self):
+        """Published data, the registry, deploy/ and web/ are byte-identical.
+
+        The sweep walks the directories rather than asking git, so it works in
+        a disposable copy with no .git — which is exactly where the mutation
+        testing runs, and where a git-dependent sweep would fail for the wrong
+        reason and look like a detection.
+        """
+        import hashlib
+        tracked = sorted(
+            path.relative_to(ROOT).as_posix()
+            for directory in ("data", "registry", "deploy", "web")
+            for path in (ROOT / directory).rglob("*")
+            if path.is_file() and not path.is_symlink())
+
+        def digests():
+            return {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
+                    for p in tracked}
+        before = digests()
+        self._replay()
+        self.assertEqual(before, digests())
+        self.assertGreater(len(before), 50, "the sweep must cover real files")
+
+
+# ===========================================================================
+# C08 — independent reference, and the storage verdict
+# ===========================================================================
+
+class TestC08ReferenceAndStorage(CaptureCase):
+
+    def setUp(self):
+        super().setUp()
+        self.receipts, self.selection, self.manifest = self.sealed_assembly()
+
+    def test_every_one_of_the_eighteen_cells_is_reported_independently(self):
+        report = reconciliation(self.selection)
+        self.assertEqual(report["cell_count"], 18)
+        self.assertTrue(report["all_eighteen_present"])
+        self.assertEqual(report["compared"], 0)
+        for row in report["rows"]:
+            self.assertIsNone(row["agrees"])
+            self.assertIn("no independent reference", row["note"])
+
+    def test_agreement_is_reported_when_a_reference_exists(self):
+        reference = dict(self.selection["values"])
+        report = reconciliation(self.selection, reference)
+        self.assertEqual(report["compared"], 18)
+        self.assertEqual(report["disagreements"], [])
+        self.assertTrue(all(r["agrees"] for r in report["rows"]))
+
+    def test_a_mismatch_is_named_cell_by_cell(self):
+        reference = dict(self.selection["values"])
+        reference["CPI_HOUSING@2026-12"] += 0.001
+        report = reconciliation(self.selection, reference)
+        self.assertEqual(report["disagreements"], ["CPI_HOUSING@2026-12"])
+        row = [r for r in report["rows"]
+               if r["cell"] == "CPI_HOUSING@2026-12"][0]
+        self.assertAlmostEqual(row["difference"], -0.001, places=9)
+
+    def test_absence_of_a_reference_is_not_agreement(self):
+        partial = {"U3@2026-12": self.selection["values"]["U3@2026-12"]}
+        report = reconciliation(self.selection, partial)
+        self.assertEqual(report["compared"], 1)
+        self.assertEqual(report["disagreements"], [])
+        uncompared = [r for r in report["rows"] if r["agrees"] is None]
+        self.assertEqual(len(uncompared), 17)
+
+    def test_the_storage_verdict_does_not_claim_retention(self):
+        assessment = storage_assessment(self.archive, self.log)
+        self.assertEqual(assessment["production_write_once_retention"],
+                         "unverified")
+        self.assertEqual(assessment["local_create_only"], "demonstrated")
+        joined = " ".join(assessment["not_proof_of_immutability"])
+        self.assertIn("File permissions", joined)
+        self.assertIn("Git", joined)
+
+    def test_a_log_beside_the_archive_is_not_independent_custody(self):
+        inside = ReceiptLog(self.archive.root / "x.jsonl")
+        assessment = storage_assessment(self.archive, inside)
+        self.assertEqual(assessment["independent_receipt_custody"], "absent")
+
+    def test_the_workbook_limitation_is_recorded_not_hidden(self):
+        binding = self.manifest["weights_binding"]
+        self.assertEqual(binding["source_workbook_status"], "not_in_repository")
+        self.assertIn("not independently verified",
+                      binding["source_workbook_limitation"].lower())
+        self.assertEqual(len(binding["source_workbook_sha256"]), 64)
+        self.assertFalse((ROOT / binding["source_workbook"]).exists(),
+                         "if the workbook was committed, this limitation text "
+                         "must be revisited rather than left standing")
+
+
+# ===========================================================================
+# Schemas
+# ===========================================================================
+
+@unittest.skipIf(Draft202012Validator is None, "jsonschema not available")
+class TestSchemas(CaptureCase):
+
+    def _validate(self, name, document_):
+        schema = json.loads((SCHEMAS / name).read_text())
+        Draft202012Validator.check_schema(schema)
+        errors = sorted(Draft202012Validator(schema).iter_errors(document_),
+                        key=lambda e: list(e.absolute_path))
+        self.assertEqual(
+            [f"{list(e.absolute_path)}: {e.message}" for e in errors], [])
+
+    def test_receipts_validate(self):
+        receipts = self.capture_all()
+        for receipt in receipts.values():
+            with self.subTest(receipt=receipt["receipt_id"]):
+                self._validate("capture_receipt.schema.json", receipt)
+
+    def test_assemblies_validate(self):
+        _r, _s, manifest = self.sealed_assembly()
+        self._validate("capture_assembly.schema.json", manifest)
+
+    def test_a_partial_assembly_validates(self):
+        receipts = self.capture_all()
+        partial = assemble_module.assemble(
+            reference_period="2026-12",
+            labor_receipts={"u3": receipts["u3"], "u6": receipts["u6"]})
+        self._validate("capture_assembly.schema.json", partial)
+
+    def test_a_replay_report_validates(self):
+        from dmi_capture.replay import replay
+        _r, _s, manifest = self.sealed_assembly()
+        with tempfile.TemporaryDirectory() as tmp:
+            report = replay(archive=self.archive, log=self.log,
+                            assembly_id=manifest["assembly_id"],
+                            workdir=Path(tmp))
+        self._validate("replay_report.schema.json", report)
+
+    def test_the_schema_rejects_a_complete_receipt_with_no_payload(self):
+        schema = json.loads((SCHEMAS / "capture_receipt.schema.json").read_text())
+        receipts = self.capture_all()
+        broken = dict(receipts["u3"])
+        broken["raw_relative_path"] = None
+        errors = list(Draft202012Validator(schema).iter_errors(broken))
+        self.assertTrue(errors, "a complete receipt must name its payload")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+# ===========================================================================
+# The matrix runner itself
+# ===========================================================================
+
+class TestTheOfflineMatrixRunner(unittest.TestCase):
+    """§4: one command, non-zero if any expected case is absent or skipped.
+
+    ``evaluate`` is pure, so these are direct rather than a nested pytest run.
+    """
+
+    def setUp(self):
+        from scripts import verify_hold_and_capture as runner
+        self.runner = runner
+
+    def test_every_row_names_at_least_one_selection(self):
+        for row, (what, ids) in self.runner.MATRIX.items():
+            with self.subTest(row=row):
+                self.assertTrue(ids, row)
+                self.assertTrue(what.strip(), row)
+                for nodeid in ids:
+                    self.assertTrue(nodeid.startswith("tests/"), nodeid)
+                    path = ROOT / nodeid.split("::")[0]
+                    self.assertTrue(path.exists(), f"{nodeid}: {path} is gone")
+
+    def test_every_acceptance_row_in_the_brief_is_present(self):
+        expected = {f"H0{n}" for n in range(1, 7)} | \
+                   {f"C0{n}" for n in range(1, 9)} | {"E01"}
+        self.assertEqual(set(self.runner.MATRIX), expected)
+
+    def test_an_absent_case_fails(self):
+        result = self.runner.evaluate(
+            "X", ["tests/test_private_capture.py::NoSuchClass"], {})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["counts"]["absent"], 1)
+        self.assertIn("collected no tests", result["problems"][0])
+
+    def test_a_skipped_case_fails_unless_declared_conditional(self):
+        nodeid = "tests/test_private_capture.py::T::test_x"
+        result = self.runner.evaluate("X", [nodeid], {nodeid: "SKIPPED"})
+        self.assertFalse(result["ok"])
+        self.assertIn("covers nothing", result["problems"][0])
+
+    def test_a_declared_conditional_skip_still_fails_but_says_why(self):
+        nodeid = next(iter(self.runner.CONDITIONAL))
+        result = self.runner.evaluate("C07", [nodeid], {nodeid: "SKIPPED"})
+        self.assertFalse(result["ok"])
+        self.assertIn("DMI_OTHER_PYTHON", result["problems"][0])
+
+    def test_a_failing_case_fails(self):
+        nodeid = "tests/test_private_capture.py::T::test_x"
+        for outcome in ("FAILED", "ERROR"):
+            with self.subTest(outcome=outcome):
+                result = self.runner.evaluate("X", [nodeid], {nodeid: outcome})
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["counts"]["failed"], 1)
+
+    def test_a_passing_case_passes(self):
+        nodeid = "tests/test_private_capture.py::T::test_x"
+        result = self.runner.evaluate("X", [nodeid], {nodeid: "PASSED"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["counts"]["passed"], 1)
+
+    def test_a_class_selection_matches_its_members(self):
+        result = self.runner.evaluate(
+            "X", ["tests/t.py::C"],
+            {"tests/t.py::C::test_a": "PASSED", "tests/t.py::C::test_b": "PASSED",
+             "tests/t.py::D::test_c": "PASSED"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["counts"]["passed"], 2,
+                         "a class selection must not absorb another class")
+
+    def test_the_runner_reaches_no_network_and_no_credential(self):
+        source = (ROOT / "scripts" / "verify_hold_and_capture.py").read_text()
+        for forbidden in ("requests", "urlopen", "BLS_API_KEY", "gh ",
+                          "socket"):
+            self.assertNotIn(forbidden, source, forbidden)

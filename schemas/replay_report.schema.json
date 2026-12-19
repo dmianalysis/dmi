@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dmianalysis.com/schemas/replay_report.schema.json",
+  "title": "DMI offline replay report",
+  "description": "One recomputation of both specifications from an archived assembly, in a fresh directory with the network denied, no API key, no staging tree and the live U-6 fallback replaced by a function that raises. The report's own digest is recorded separately from the archive, so a reader can tell whether the report was edited after the fact.",
+  "type": "object",
+  "required": [
+    "schema_version", "replayed_at_utc", "assembly_id", "reference_period",
+    "base_period", "archive_verified", "inputs", "selection_digest",
+    "cell_count", "weights_binding", "network", "api_key",
+    "u6_live_fallback", "staging_tree", "specifications", "results",
+    "compared", "tolerance"
+  ],
+  "properties": {
+    "schema_version": {"const": "dmi.replay_report/1"},
+    "replayed_at_utc": {"type": "string"},
+    "assembly_id": {"type": "string"},
+    "reference_period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+    "base_period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+    "workdir": {"type": "string"},
+    "archive_root": {"type": "string"},
+    "receipt_log": {"type": "string"},
+    "archive_verified": {
+      "description": "A replay against an archive that does not verify is refused before it starts, so this is always true in a report that exists.",
+      "const": true
+    },
+    "archive_checked": {"type": "object"},
+    "inputs": {
+      "type": "object",
+      "required": ["cpi", "u3", "u6"],
+      "additionalProperties": false,
+      "properties": {
+        "cpi": {"$ref": "#/$defs/input"},
+        "u3": {"$ref": "#/$defs/input"},
+        "u6": {"$ref": "#/$defs/input"}
+      }
+    },
+    "selection_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "selection_digest_matches_assembly": {"type": "boolean"},
+    "cell_count": {"const": 18},
+    "weights_binding": {"type": "object"},
+    "network": {"const": "denied"},
+    "api_key": {"const": "removed from the environment for the duration"},
+    "u6_live_fallback": {"const": "replaced with a function that raises"},
+    "staging_tree": {"const": "absent; the workdir was created empty"},
+    "specifications": {
+      "type": "array",
+      "items": {"enum": ["baseline", "slack_plus"]},
+      "minItems": 2,
+      "uniqueItems": true
+    },
+    "results": {
+      "type": "object",
+      "required": ["baseline", "slack_plus"],
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {"type": "object"},
+        "slack_plus": {"type": "object"}
+      }
+    },
+    "comparisons": {"type": ["object", "null"]},
+    "compared": {"type": "boolean"},
+    "agrees": {"type": ["boolean", "null"]},
+    "tolerance": {
+      "description": "0.0 for a same-interpreter replay, which must be bit-identical. The documented cross-interpreter tolerance applies only where two interpreters or two CPUs are compared, because contributions differ by one or two units in the last place.",
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "byte_count"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "byte_count": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

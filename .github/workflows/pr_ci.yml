@@ -194,6 +194,11 @@ jobs:
           pairs += [(qa, f) for f in sorted(glob.glob("data/outputs/qa_report_*.json"))]
           pairs += [(V("dmi_timeseries_schema.json"),
                      "data/outputs/published/dmi_timeseries.json")]
+          # The publication hold is a policy document, not published output,
+          # but it decides whether anything is published at all, so a malformed
+          # one must fail here rather than at the gate.
+          pairs += [(V("publication_hold.schema.json"),
+                     "policy/publication_hold.json")]
 
           bad = 0
           for validator, path in pairs:
@@ -207,6 +212,57 @@ jobs:
           print(f"validated {len(pairs)} instance(s); failures: {bad}")
           sys.exit(1 if bad else 0)
           PY
+
+      - name: Publication hold and private capture — acceptance matrix
+        run: |
+          # One command for the whole hold-and-capture matrix. It returns
+          # non-zero if any expected case is absent, skipped or unsuccessful,
+          # not only if a case fails: a row that silently stops covering
+          # something is the failure this guards against.
+          #
+          # Everything here is synthetic. The transport is a function the
+          # tests supply, no credential is read, and nothing is uploaded.
+          python -m scripts.verify_hold_and_capture --json "$RUNNER_TEMP/hold_capture_matrix.json"
+
+      - name: The gate answers before any dependency is installed
+        run: |
+          # The gate runs on the runner image's own python3, before
+          # actions/setup-python and before pip. Prove it stays that way by
+          # running it with site-packages and every PYTHON* variable removed.
+          set -euo pipefail
+          python3 -S -E -c "
+          import sys
+          sys.path.insert(0, '.')
+          from scripts.publication_hold import decide
+          record = decide('prepare_release', 'schedule', '2026-12')
+          assert record['publication_permitted'] is False, record
+          assert record['decision'] == 'held', record
+          print('gate decided', record['decision'], record['diagnostic'],
+                'with no site-packages')
+          "
+
+      - name: Private capture end to end, on synthetic fixtures
+        run: |
+          # The whole operator path in one run: labor first, a partial
+          # assembly, an identical retry, prices, eighteen cells, a complete
+          # assembly, verification against an independently held log, and two
+          # offline replays compared at full precision.
+          set -euo pipefail
+          git status --porcelain > "$RUNNER_TEMP/tree_before.txt"
+          ARCHIVE="$RUNNER_TEMP/capture-demo/archive"
+          LOG="$RUNNER_TEMP/capture-custody/receipts.jsonl"
+          python -m dmi_capture --archive "$ARCHIVE" --receipt-log "$LOG" demo \
+            | tail -n 40
+          # The archive must be outside the checkout. Compare the working
+          # tree before and after rather than matching path names: a name
+          # filter would both miss a file called something else and flag an
+          # unrelated one that happened to contain the word.
+          git status --porcelain > "$RUNNER_TEMP/tree_after.txt"
+          if ! diff -u "$RUNNER_TEMP/tree_before.txt" "$RUNNER_TEMP/tree_after.txt"; then
+            echo "FAIL: private capture changed the working tree"
+            exit 1
+          fi
+          echo "private capture demo completed and changed nothing in the checkout"
 
       - name: Time-series reconciliation against the release manifest
         run: |

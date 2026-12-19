@@ -68,6 +68,9 @@ MONITORING_ONLY = {
 #: standard-library only (TestMonitoringOnlyExemption checks it).
 MONITORING_IMPORTS = {"scripts.unavailable_periods", "scripts.publication_hold"}
 
+#: What makes a job a gate rather than something that merely names the module.
+GATE_INVOCATION = "scripts.publication_hold decide"
+
 #: Publication-hold gate jobs, by (workflow, job), with the one
 #: standard-library module each may run on the image's python3.
 #:
@@ -611,7 +614,13 @@ class TestPublicationHoldGateExemption(unittest.TestCase):
                 script = "\n".join(str(s.get("run", ""))
                                    for s in (job.get("steps") or []))
                 for line in _logical_lines(script):
-                    if "scripts.publication_hold" in line:
+                    # The gate is the module run as a command with `decide`.
+                    # pr_ci.yml imports the same module to check that it still
+                    # answers with no site-packages; that job is exercising the
+                    # gate, not acting as one, and installs dependencies like
+                    # any other verification job. TestTheGateDetectorIsSpecific
+                    # in tests/test_publication_hold.py holds the distinction.
+                    if GATE_INVOCATION in line:
                         observed.add((path.name, job_name))
         self.assertEqual(
             observed, set(GATE_ONLY),
