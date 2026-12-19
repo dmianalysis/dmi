@@ -48,7 +48,39 @@ env:
   PYTHON_VERSION: '3.12'
 
 jobs:
+  # PUBLICATION HOLD. This component is independently dispatchable, so a
+  # caller's decision is not enough: it asks the reviewed policy itself,
+  # before its own job starts, and before any IFASTNET_* secret is read.
+  hold:
+    name: Publication hold
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      diagnostic: ${{ steps.gate.outputs.diagnostic }}
+      publication_permitted: ${{ steps.gate.outputs.publication_permitted }}
+    steps:
+      - name: Checkout triggering commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Decide against the publication hold
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DMI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 -m scripts.publication_hold decide \
+            --action deploy_dashboard \
+            --requested-by "dispatch" \
+            --period-from latest-release \
+            --require-reviewed-source
+
   deploy-web-dashboard:
+    needs: hold
     runs-on: ubuntu-latest
 
     steps:
@@ -100,12 +132,22 @@ jobs:
           # manual choice. It is NEVER inferred from `github.event_name`,
           # which is how a push became an implicit production grant.
           CALLER_PRODUCTION: ${{ github.event.inputs.production }}
+          HOLD_PERMITTED: ${{ needs.hold.outputs.publication_permitted }}
+          HOLD_DECISION: ${{ needs.hold.outputs.decision }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
+          # The publication hold is consulted before the caller's flag, and
+          # overrides it. Fail closed: no decision at all reads as held.
+          if [ "$HOLD_PERMITTED" != "true" ]; then
+            PROD="false"
+            echo "Publication hold: decision='${HOLD_DECISION:-none}'."
+            echo "Production upload is WITHHELD; staging is built inertly."
+          else
           case "$CALLER_PRODUCTION" in
             true|True|TRUE) PROD="true" ;;
             *)              PROD="false" ;;
           esac
+          fi
           echo "production=$PROD" >> "$GITHUB_OUTPUT"
           echo "Event: $EVENT_NAME; production deployment: $PROD"
 

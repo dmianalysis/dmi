@@ -18,6 +18,31 @@
 # Two-spec pipeline (v0.1.12): Baseline (U-3, headline CPI) + Slack-Plus
 # (U-6, headline CPI). Core is intended/unimplemented and withdrawn; see
 # docs/repair/CORE_WITHDRAWAL.md.
+#
+# PUBLICATION HOLD. Preparation no longer begins on an event. The `hold` job
+# below asks scripts/publication_hold.py what the reviewed policy says about
+# the action this run is requesting, and `prepare-dmi` starts only if the
+# answer is `permitted`.
+#
+# What that changes, concretely. A scheduled run used to resolve
+# `mode=prepare_release, data_source=live` unconditionally: it fetched live
+# BLS data, let `finalize_release` rewrite data/outputs/**, web/health.json
+# and deploy/, and opened a release PR — with nothing in the repository
+# required to agree. Now a scheduled run is decided as `prepare_release`,
+# which the policy holds, so `prepare-dmi` never starts: no checkout, no
+# setup-python, no pip install, no BLS_API_KEY, no release branch and no PR.
+# The run records a receipt naming the cycle, the attempt and the reviewed
+# policy digest, which is the positive evidence the release watchdog needs to
+# classify the month as PUBLICATION_HELD rather than as a missing release.
+#
+# The workflow-level token is now `contents: read`. The write scopes moved
+# onto `prepare-release`, the job that holds every live and PR-creating step,
+# which cannot start while the hold is in force. A held path therefore
+# inherits no write permission and reads no secret.
+#
+# `mode=prepare_release` remains a selectable input on purpose: the operator
+# must be able to ask and get a specific, recorded refusal rather than find a
+# silently disabled control.
 
 name: Monthly DMI Preparation
 
@@ -71,13 +96,121 @@ env:
   # See requirements-lock/README.md.
   PYTHON_VERSION: '3.12'
 
+# Read-only at the workflow level. Only `prepare-release` — which the
+# publication hold stops before it starts — carries write scopes.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  prepare-dmi:
+  # ---------------------------------------------------------------------
+  # The gate. It runs first, holds `contents: read`, installs nothing and
+  # reads no secret, so a held cycle costs one short job and reaches no
+  # privileged step at all.
+  # ---------------------------------------------------------------------
+  hold:
+    name: Publication hold
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      diagnostic: ${{ steps.gate.outputs.diagnostic }}
+      publication_permitted: ${{ steps.gate.outputs.publication_permitted }}
+      action: ${{ steps.gate.outputs.action }}
+      period: ${{ steps.gate.outputs.period }}
+      policy_digest: ${{ steps.gate.outputs.policy_digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve the action this run is requesting
+        id: request
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          INPUT_PERIOD: ${{ github.event.inputs.reference_period }}
+        run: |
+          # The event decides what is being ASKED FOR, never what is allowed.
+          # A scheduled cycle asks to prepare a release; a manual run asks for
+          # whatever mode the operator chose.
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            ACTION="prepare_release"
+            REQUESTED_BY="schedule"
+          else
+            REQUESTED_BY="dispatch"
+            case "${INPUT_MODE:-validate}" in
+              validate)        ACTION="validate" ;;
+              prepare_release) ACTION="prepare_release" ;;
+              *)               ACTION="unrecognized_mode" ;;
+            esac
+          fi
+
+          # The cycle this run belongs to is resolved by the gate module
+          # itself (--period-from previous-month), so this job runs exactly
+          # one interpreter command. An operator-supplied period is passed
+          # through as given; the module discards anything that is not YYYY-MM.
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+          echo "requested_by=$REQUESTED_BY" >> "$GITHUB_OUTPUT"
+          echo "period=${INPUT_PERIOD:-}" >> "$GITHUB_OUTPUT"
+          echo "requesting: action=$ACTION requested_by=$REQUESTED_BY period=${INPUT_PERIOD:-<resolved by the gate>}"
+
+      - name: Decide against the publication hold
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DMI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # The runner image's own python3: the gate uses the standard library
+          # only, so a held cycle never reaches dependency installation.
+          # --require-reviewed-source refuses unless this module and the policy
+          # are byte-identical to the default branch, so a dispatch against
+          # another ref cannot bring its own gate.
+          python3 -m scripts.publication_hold decide \
+            --action "${{ steps.request.outputs.action }}" \
+            --requested-by "${{ steps.request.outputs.requested_by }}" \
+            --period "${{ steps.request.outputs.period }}" \
+            --period-from previous-month \
+            --require-reviewed-source
+
+      - name: Report acquisition status separately from the hold
+        if: steps.gate.outputs.held == 'true'
+        run: |
+          # A held cycle is a decision about PUBLICATION. It says nothing about
+          # whether the month's source data were collected, and it must never
+          # be allowed to read as if it did.
+          PERIOD="${{ steps.gate.outputs.period }}"
+          {
+            echo "### Acquisition status for $PERIOD"
+            echo
+            echo "| item | status |"
+            echo "| --- | --- |"
+            echo "| publication | HELD (${{ steps.gate.outputs.diagnostic }}) |"
+            echo "| live BLS acquisition in Actions | not attempted |"
+            echo "| private capture outside Actions | UNVERIFIED HERE |"
+            echo
+            echo "No BLS request was made and no staging file was written, so"
+            echo "this run is not evidence that $PERIOD was captured, and not"
+            echo "evidence that it was missed. Capture happens privately,"
+            echo "outside Actions; its completeness is checked with"
+            echo "'dmi-capture due', which Actions cannot see. Treat the"
+            echo "acquisition state of $PERIOD as unknown from this run alone."
+            echo
+            echo "A held month is NOT an unavailable period. Nothing here"
+            echo "licenses an entry in registry/unavailable_periods.json."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+
+  prepare-dmi:
+    needs: hold
+    # Offline validation only, and only when the reviewed gate says so.
+    # `decision` is `permitted` for `validate` and nothing else, so a
+    # scheduled or explicit release request never starts this job.
+    if: needs.hold.outputs.decision == 'permitted'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       # §1: use the default checkout behavior. Scheduled runs execute
@@ -127,9 +260,29 @@ jobs:
           INPUT_MODE: ${{ github.event.inputs.mode }}
           INPUT_DATA_SOURCE: ${{ github.event.inputs.data_source }}
           EVENT_NAME: ${{ github.event_name }}
+          HOLD_DECISION: ${{ needs.hold.outputs.decision }}
+          HOLD_ACTION: ${{ needs.hold.outputs.action }}
         run: |
+          # The publication hold decided this already. Re-check it here so the
+          # resolver cannot be reached with a decision it does not match: the
+          # condition on the job and this guard must agree, or the run stops.
+          if [ "$HOLD_DECISION" != "permitted" ] || [ "$HOLD_ACTION" != "validate" ]; then
+            echo "ERROR: the publication hold decided '$HOLD_DECISION' for"
+            echo "  action '$HOLD_ACTION'. Only a permitted 'validate' run may"
+            echo "  reach this step. Nothing was computed, staged or published."
+            exit 1
+          fi
+
           # Scheduled runs always execute prepare_release + live data.
           # Manual runs default to validate + fixture (safe/offline).
+          #
+          # SUPERSEDED WHILE THE HOLD IS IN FORCE. The schedule branch below is
+          # unreachable: a scheduled run is decided as `prepare_release`, which
+          # the hold denies, so this job never starts for it. The branch is
+          # kept, and still pinned by tests/test_monthly_workflow_safety.py, so
+          # the contract a future lift restores stays reviewed rather than
+          # rewritten from memory. The guard above is what makes it
+          # unreachable; it is not left to the condition on the job alone.
           if [ "$EVENT_NAME" = "schedule" ]; then
             MODE="prepare_release"
             DATA_SOURCE="live"
@@ -182,7 +335,9 @@ jobs:
       # -------- LIVE-ONLY steps: skipped entirely in fixture/validate mode --------
 
       - name: Fetch CPI data (live only)
-        if: steps.mode.outputs.data_source == 'live'
+        if: >-
+          needs.hold.outputs.publication_permitted == 'true'
+          && steps.mode.outputs.data_source == 'live'
         env:
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
         run: |
@@ -193,7 +348,9 @@ jobs:
             --reference-period "${{ steps.period.outputs.period }}"
 
       - name: Compute DMI Baseline (live only)
-        if: steps.mode.outputs.data_source == 'live'
+        if: >-
+          needs.hold.outputs.publication_permitted == 'true'
+          && steps.mode.outputs.data_source == 'live'
         env:
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
         run: |
@@ -204,7 +361,9 @@ jobs:
           python -m scripts.compute_dmi_release ${{ steps.period.outputs.period }} --spec baseline --weights-year "$WEIGHTS_YEAR"
 
       - name: Compute DMI Slack+ (live only)
-        if: steps.mode.outputs.data_source == 'live'
+        if: >-
+          needs.hold.outputs.publication_permitted == 'true'
+          && steps.mode.outputs.data_source == 'live'
         env:
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
         run: |
@@ -220,7 +379,9 @@ jobs:
       # -------- Finalization: gates first, publication second --------
 
       - name: Finalize release (gates, then publish) — live only
-        if: steps.mode.outputs.data_source == 'live'
+        if: >-
+          needs.hold.outputs.publication_permitted == 'true'
+          && steps.mode.outputs.data_source == 'live'
         run: |
           # §1: runs, in order — validate both raw outputs against their
           # schema; validate both QA reports against theirs; enforce QA
@@ -439,13 +600,17 @@ jobs:
       # -------- PR creation: prepare_release mode only, no auto-merge --------
 
       - name: Ensure workflow files are not included in release PR
-        if: steps.mode.outputs.mode == 'prepare_release'
+        if: >-
+          needs.hold.outputs.publication_permitted == 'true'
+          && steps.mode.outputs.mode == 'prepare_release'
         run: |
           git restore --source=HEAD --staged --worktree .github/workflows || true
 
       - name: Create Release PR (no deployment)
         id: create-pr      
-        if: steps.mode.outputs.mode == 'prepare_release'
+        if: >-
+          needs.hold.outputs.publication_permitted == 'true'
+          && steps.mode.outputs.mode == 'prepare_release'
         uses: peter-evans/create-pull-request@v8
         with:
           assignees: tcwilliams79

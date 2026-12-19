@@ -1,0 +1,156 @@
+# The publication hold
+
+A publication hold is in force. This document says what that means
+mechanically, what it does **not** cover, and how to operate the repository
+while it lasts.
+
+The policy itself is [`policy/publication_hold.json`](../../policy/publication_hold.json),
+validated by [`schemas/publication_hold.schema.json`](../../schemas/publication_hold.schema.json)
+and enforced by [`scripts/publication_hold.py`](../../scripts/publication_hold.py).
+
+## What it replaced
+
+Publication authority used to come from an event.
+
+| Workflow | Before | Now |
+| --- | --- | --- |
+| `monthly_dmi.yml` | a `schedule` event resolved `mode=prepare_release, data_source=live` unconditionally: live BLS fetch, `finalize_release` rewriting `data/outputs/**`, `web/health.json` and `deploy/`, and a release PR | the `hold` job decides first. The scheduled cycle asks for `prepare_release`, which the policy holds, so `prepare-dmi` never starts |
+| `deploy_production.yml` | any `push` to `main` matching the deployment paths meant `production=true` | the gate runs inside `authorize`, before any credential exists, and withholds authorization |
+| `deploy_web_dashboard.yml`, `deploy_wp_plugins.yml` | a caller's `production` input, or an operator's dispatch | each asks the policy itself, because each is independently dispatchable |
+| `release_gate_reminder.yml` | commented daily on open release PRs: "either merge it or close it" | the `remind` job does not start; the gate job lists open release PRs without inviting a merge |
+
+Nothing in that table was deleted. The superseded branches are still in the
+workflows, marked `SUPERSEDED`, and still pinned by tests — so the contract a
+future lift restores stays reviewed rather than rewritten from memory.
+
+## The decision
+
+One command, consulted identically everywhere:
+
+```bash
+python3 -m scripts.publication_hold decide \
+  --action prepare_release --requested-by schedule --period 2026-12 \
+  --require-reviewed-source
+```
+
+| Exit | Decision | Meaning |
+| ---: | --- | --- |
+| 0 | `held` | An automatic event (`schedule`, `push`) asked for a held action. Recorded with a receipt; the run continues only to work the hold permits. |
+| 0 | `permitted` | An offline action the hold allows. Confers no publication authority. |
+| 2 | `refused` | Somebody asked explicitly for a held action, or asked for something the gate cannot interpret. **Fails.** A forbidden request must not finish looking like a successful publication. |
+| 3 | `policy_error` | The policy is absent, unreadable, malformed, ambiguous or unsupported. Refuses, with its own diagnostic, so a configuration fault is never mistaken for a decision — in either direction. |
+
+Held: `deploy_dashboard`, `deploy_production`, `deploy_wp_plugins`,
+`prepare_release`. Permitted: `build_staging`, `capture`, `monitor`, `replay`,
+`validate`.
+
+The gate runs on the runner image's own `python3`, before `actions/setup-python`
+and before any `pip install`. That is deliberate twice over: a held job must not
+reach dependency installation, and the gate must still answer when that setup is
+itself what has broken — which is exactly what happened to the 2026-11-15 run.
+
+### There is no unlock path
+
+`publication_permitted` is assigned once, to `False`, and never reassigned. No
+action, request kind, policy field, repository variable, environment default,
+branch name, event or flag produces any other value, and a test sweeps the whole
+argument space to show it. The policy supports exactly one `state`, `"held"`;
+any other value — and any key this version does not recognise, such as an added
+`expires_at` or `override` — is a configuration error that **still refuses**.
+
+Lifting the hold is therefore not a policy edit. It needs a separate, separately
+reviewed change to `scripts/publication_hold.py`, under separate owner
+authorization.
+
+### A dispatch cannot bring its own gate
+
+`workflow_dispatch` runs the workflow, scripts and policy of whichever ref the
+operator selected. So before deciding anything, the gate hashes
+`policy/publication_hold.json` and `scripts/publication_hold.py` in its own
+checkout and compares both with the same paths on the default branch. A
+mismatch is `HOLD_SOURCE_NOT_REVIEWED`; a comparison that cannot be made at all
+is `HOLD_SOURCE_UNVERIFIED`. Both refuse. An unverified gate has proved nothing.
+
+## Monitoring
+
+The missing-release watchdog gained two dispositions.
+
+**`PUBLICATION_HELD`** — not an alert. It is reached only from evidence the run
+itself recorded: a scheduled run, on the default branch, whose gate step
+succeeded and whose job log carries exactly one receipt naming this cycle's
+period, this run, this attempt, `status=complete`, and a policy digest equal to
+the reviewed policy on `main`, with no release PR opened. Remove any one of
+those and the month is classified by the ordinary rules — a successful
+scheduled run with no release PR and no verified receipt stays
+`RUN_SUCCEEDED_NO_RELEASE_PR`, which **is** an alert.
+
+Two consequences worth stating plainly:
+
+* **Today's policy excuses nothing in the past.** A hold declared now does not
+  retroactively explain a release that went missing last month.
+* **A receipt pasted into a workflow script is not evidence.** Only lines the
+  gate printed are read, never the script it was handed.
+
+**`UNEXPECTED_RELEASE_DURING_HOLD`** — always an alert, and it outranks every
+quieter verdict including `RELEASE_MERGED`. A release existing for a month the
+hold denied means something reached the public path from outside the gate.
+
+### What a held month is not
+
+A held month is **not** missing official data and **not** a new unavailable
+period. Nothing about a hold licenses an entry in
+`registry/unavailable_periods.json`. The October 2025 and October 2026 gaps and
+the January 2026 restoration are unaffected, and the issue #42 behaviour is
+unchanged: a failure during Python setup, before CPI retrieval, is still a
+scheduled-run failure even for an approved gap.
+
+### Acquisition is reported separately
+
+A held cycle makes no BLS request and writes no staging file, so it is evidence
+neither that the month was captured nor that it was missed. The run says so, in
+as many words, in its own step summary. Capture happens privately, outside
+Actions; completeness is checked with `dmi-capture due`, which Actions cannot
+see. Treat the acquisition status of a held month as unknown from a run alone.
+
+## What the hold does not cover
+
+Reviewed code cannot protect what reviewed code does not run.
+
+* **Today's `main`.** An unmerged pull request protects nothing.
+* **Older workflow revisions.** A dispatch against a ref that predates the hold
+  runs that ref's workflow. The reviewed-source check refuses when the *gate* on
+  that ref differs — but a ref with no gate at all has nothing to refuse.
+* **GitHub's workflow registry.** It outlives the file:
+  `.github/workflows/diag_fp_origin.yml` is still registered `active` though it
+  exists on no ref.
+* **Administrators, and anyone who can push to `main`.**
+* **The live host.** The deploy key still works.
+
+Each of those needs an independent control — disabling the workflow, a ruleset
+on `main`, moving the `IFASTNET_*` secrets behind a required reviewer, or
+revoking the key at the host. See the owner containment checklist in the private
+evidence packet. **An unverified external block is a merge blocker**, not a
+residual note.
+
+## Operating while held
+
+Everything offline still works, unchanged:
+
+```bash
+# Offline validation of the release path against committed artifacts
+python -m scripts.finalize_release <period> --dry-run
+
+# Build and verify a deployment candidate locally; nothing is uploaded
+python -m scripts.prepare_deployment --output-dir "$TMPDIR/candidate" --verify
+
+# Manual validate run in Actions (mode=validate, data_source=fixture)
+#   -> the gate decides `validate`, which is permitted
+```
+
+Private capture and offline replay are described in
+`docs/operations/PRIVATE_CAPTURE.md`, added by the second group of commits in
+this change.
+
+Asking for a held action is not an error on your part and will not break
+anything — you will get a specific, recorded refusal naming the policy and the
+reason. That is the intended way to find out.

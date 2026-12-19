@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -64,6 +65,10 @@ from scripts.unavailable_periods import (  # noqa: E402
     month_index,
     release_id_for,
 )
+from scripts.publication_hold import (  # noqa: E402
+    POLICY_RELATIVE_PATH as HOLD_POLICY_PATH,
+    parse_receipt,
+)
 
 WORKFLOW_PATH = ".github/workflows/monthly_dmi.yml"
 MANIFEST_PATH = "data/outputs/releases.json"
@@ -82,6 +87,10 @@ STALL_AFTER = timedelta(hours=24)
 #: Step names in monthly_dmi.yml that the classification relies on.
 FETCH_STEP = "Fetch CPI data (live only)"
 CREATE_PR_STEP = "Create Release PR (no deployment)"
+#: The gate step and the job that holds it. A held cycle is recognised from
+#: these plus the receipt in the job's log, never from today's policy alone.
+HOLD_STEP = "Decide against the publication hold"
+HOLD_JOB = "Publication hold"
 #: The command that step runs, as it appears in the job log.
 FETCH_COMMAND = "python -m scripts.test_bls_api"
 #: Job logs larger than this are not read.
@@ -98,6 +107,13 @@ MERGED_BUT_NOT_IN_MANIFEST = "MERGED_BUT_NOT_IN_MANIFEST"
 SCHEDULED_TRIGGER_MISSING = "SCHEDULED_TRIGGER_MISSING"
 RELEASE_PR_PENDING_REVIEW = "RELEASE_PR_PENDING_REVIEW"
 RELEASE_MERGED = "RELEASE_MERGED"
+#: The cycle ran, the publication hold denied preparation, and the run proved
+#: it: no release output, and a receipt naming this cycle, this run and this
+#: attempt, written by a gate whose policy matches the reviewed one. Not an
+#: alert — but it is only reached on that evidence, never on the policy alone.
+PUBLICATION_HELD = "PUBLICATION_HELD"
+#: A release exists for a cycle the hold denied. Always an alert.
+UNEXPECTED_RELEASE_DURING_HOLD = "UNEXPECTED_RELEASE_DURING_HOLD"
 APPROVED_SOURCE_UNAVAILABLE = "APPROVED_SOURCE_UNAVAILABLE"
 RUN_IN_PROGRESS = "RUN_IN_PROGRESS"
 NOT_YET_DUE = "NOT_YET_DUE"
@@ -109,6 +125,7 @@ ALERTS = {
     RUN_SUCCEEDED_NO_RELEASE_PR,
     MERGED_BUT_NOT_IN_MANIFEST,
     SCHEDULED_TRIGGER_MISSING,
+    UNEXPECTED_RELEASE_DURING_HOLD,
 }
 
 ACTIONS = {
@@ -143,6 +160,15 @@ ACTIONS = {
         "A release PR for {period} exists, so the release itself is not blocked, "
         "but no scheduled run of monthly_dmi.yml started this cycle. Check that "
         "the schedule is intact and Actions is enabled before next month."),
+    UNEXPECTED_RELEASE_DURING_HOLD: (
+        "A release for {period} exists while the publication hold denied "
+        "preparing one. Do not merge or deploy it. Find out which route "
+        "produced it: a dispatch against a ref that predates the hold, a "
+        "workflow revision GitHub still has registered, or a direct push. "
+        "Then apply the independent controls in the containment checklist "
+        "(disable the workflow, restrict dispatch, move the deployment "
+        "secrets behind a required reviewer). The hold in reviewed code "
+        "cannot stop any of those on its own."),
 }
 
 _PERIOD = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
@@ -342,6 +368,17 @@ class GitHubClient:
         message = payload.get("message") if isinstance(payload, dict) else payload
         raise WatchdogError(f"GET {path} returned HTTP {status}: {message}")
 
+    def raw_file_on_main(self, path: str) -> Optional[bytes]:
+        """Exact bytes of a file on the default branch, or None if absent."""
+        api_path = self._path(f"/contents/{path}", {"ref": DEFAULT_BRANCH})
+        status, payload = self._send("GET", api_path, None)
+        if status == 404:
+            return None
+        if status != 200 or not isinstance(payload, dict) or payload.get("encoding") != "base64":
+            message = payload.get("message") if isinstance(payload, dict) else payload
+            raise WatchdogError(f"GET {api_path} returned HTTP {status}: {message}")
+        return base64.b64decode(payload["content"])
+
     def file_on_main(self, path: str):
         """Parsed JSON of a file on the default branch, or None if absent."""
         api_path = self._path(f"/contents/{path}", {"ref": DEFAULT_BRANCH})
@@ -381,6 +418,18 @@ class RunEvidence:
     #: Set only for a fetch failure in an approved period, from the job log.
     source_explained: bool = False
     source_evidence: Optional[str] = None
+    #: Which attempt of this run GitHub last recorded.
+    attempt: int = 0
+    #: Publication-hold evidence, from the gate job's steps and its log.
+    hold_step_conclusion: Optional[str] = None
+    hold_job_id: Optional[int] = None
+    hold_receipt: Optional[dict] = None
+    hold_problems: list = field(default_factory=list)
+
+    @property
+    def held(self) -> bool:
+        """The run carries a complete, verified publication-hold receipt."""
+        return self.hold_receipt is not None and not self.hold_problems
 
     def describe(self) -> str:
         state = self.conclusion or self.status
@@ -393,6 +442,13 @@ class RunEvidence:
                     "(not release preparation)"}.get(self.data_source, "mode unknown")
             text += f"; {kind}"
         text += f" — {self.url}"
+        if self.hold_receipt is not None:
+            text += ("\n    - publication hold: receipt for "
+                     f"{self.hold_receipt['period']} attempt "
+                     f"{self.hold_receipt['attempt']}"
+                     + (" (verified)" if self.held else " (NOT verified)"))
+        for problem in self.hold_problems:
+            text += f"\n    - publication hold: {problem}"
         if self.source_evidence:
             text += f"\n    - job log: {self.source_evidence}"
         return text
@@ -430,6 +486,11 @@ class Evidence:
     manifest_found: bool = False
     registry_entry: Optional[dict] = None
     registry_problems: list = field(default_factory=list)
+    #: SHA-256 of policy/publication_hold.json on the default branch, or None
+    #: when the file is absent there. A receipt is trusted only if the gate
+    #: that wrote it was reading this same document.
+    hold_policy_digest: Optional[str] = None
+    hold_policy_problem: Optional[str] = None
 
     @property
     def approved_unavailable(self) -> bool:
@@ -456,6 +517,9 @@ def _run_details(gh: GitHubClient, run: RunEvidence) -> None:
             run.data_source = {"skipped": "fixture", None: None}.get(by_name[FETCH_STEP], "live")
         if by_name.get(CREATE_PR_STEP) == "success":
             run.opened_pr = True
+        if HOLD_STEP in by_name:
+            run.hold_step_conclusion = by_name[HOLD_STEP]
+            run.hold_job_id = job.get("id")
         if job.get("conclusion") == "failure" and run.failed_job is None:
             run.failed_job = job.get("name")
             run.failed_job_id = job.get("id")
@@ -487,7 +551,8 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
         run = RunEvidence(
             id=raw["id"], url=raw.get("html_url", ""), event=raw.get("event", ""),
             status=raw.get("status", ""), conclusion=raw.get("conclusion"),
-            created_at=created, branch=raw.get("head_branch") or "")
+            created_at=created, branch=raw.get("head_branch") or "",
+            attempt=int(raw.get("run_attempt") or 1))
         if run.event == "schedule" and created >= scheduled_at(as_of) - timedelta(hours=12):
             ev.scheduled_runs.append(run)
         elif run.event == "workflow_dispatch":
@@ -538,11 +603,142 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
         ev.registry_problems = problems + [
             f"{period} is listed as unavailable but is published"]
 
+    try:
+        policy_bytes = gh.raw_file_on_main(HOLD_POLICY_PATH.as_posix())
+    except WatchdogError as exc:
+        policy_bytes = None
+        ev.hold_policy_problem = str(exc)
+    if policy_bytes is None:
+        if ev.hold_policy_problem is None:
+            ev.hold_policy_problem = (
+                f"{HOLD_POLICY_PATH.as_posix()} is absent on {DEFAULT_BRANCH}")
+    else:
+        ev.hold_policy_digest = hashlib.sha256(policy_bytes).hexdigest()
+
+    for run in ev.scheduled_runs:
+        if run.status != "completed":
+            continue
+        if run.hold_step_conclusion is not None:
+            _read_hold_log(gh, run)
+        check_hold_receipt(run, ev)
+
     if ev.approved_unavailable:
         for run in ev.scheduled_runs:
             if _failed_at_fetch(run):
                 _read_fetch_log(gh, run, ev)
     return ev
+
+
+def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
+    """Decide whether this run proves the cycle was held, and say why not.
+
+    Every requirement here is a piece of positive evidence. The point is that
+    the current policy, on its own, proves nothing about a past run: a hold
+    declared today must not retrospectively excuse last month's missing
+    release. So a held classification is reached only from what the run itself
+    recorded.
+
+    Required, all of them:
+
+    1. the run was started by the schedule — a manual run is not the cycle;
+    2. it ran on the default branch — a dispatch against another ref decides
+       nothing about the reviewed pipeline;
+    3. the gate step is present and concluded ``success`` — an attempt that
+       reached the gate and finished it;
+    4. its job log carries exactly one receipt line;
+    5. the receipt names this cycle's reference period;
+    6. it names this run — not a stale marker copied from another;
+    7. it names this run's current attempt — not an earlier one;
+    8. it records ``status=complete``;
+    9. its policy digest equals ``policy/publication_hold.json`` on the
+       default branch — the gate was reading the reviewed document;
+    10. the run opened no release PR.
+
+    Anything missing leaves ``run.hold_problems`` non-empty, and the run is
+    then classified by the ordinary rules: a successful scheduled run with no
+    release PR and no verified receipt stays ``RUN_SUCCEEDED_NO_RELEASE_PR``,
+    which is an alert. A successful run with no release PR proves nothing by
+    itself, and never has.
+    """
+    problems = run.hold_problems
+    if run.event != "schedule":
+        problems.append(f"run {run.id} was started by {run.event!r}, not the "
+                        "schedule; a manual run is not this cycle")
+    if run.branch != DEFAULT_BRANCH:
+        problems.append(f"run {run.id} ran on branch {run.branch!r}, not "
+                        f"{DEFAULT_BRANCH!r}")
+    if run.hold_step_conclusion is None:
+        problems.append(f"run {run.id} has no {HOLD_STEP!r} step, so no hold "
+                        "decision was taken in it")
+        return
+    if run.hold_step_conclusion != "success":
+        problems.append(f"run {run.id}: {HOLD_STEP!r} concluded "
+                        f"{run.hold_step_conclusion!r}, so the hold decision "
+                        "did not complete")
+        return
+    if run.hold_receipt is None:
+        problems.append(f"run {run.id}: the gate step succeeded but its job log "
+                        "carries no publication-hold receipt")
+        return
+
+    receipt = run.hold_receipt
+    if receipt.get("period") != ev.period:
+        problems.append(f"run {run.id}: the receipt names period "
+                        f"{receipt.get('period')!r}, not {ev.period!r}")
+    if receipt.get("run") != str(run.id):
+        problems.append(f"run {run.id}: the receipt names run "
+                        f"{receipt.get('run')!r}; a marker from another run is "
+                        "not evidence about this one")
+    if receipt.get("attempt") != str(run.attempt):
+        problems.append(f"run {run.id}: the receipt names attempt "
+                        f"{receipt.get('attempt')!r}, but attempt "
+                        f"{run.attempt} is the one recorded; a marker from an "
+                        "earlier attempt is stale")
+    if receipt.get("status") != "complete":
+        problems.append(f"run {run.id}: the receipt records status "
+                        f"{receipt.get('status')!r}, not 'complete'")
+    if ev.hold_policy_digest is None:
+        problems.append(f"the reviewed hold policy could not be read on "
+                        f"{DEFAULT_BRANCH}"
+                        + (f" ({ev.hold_policy_problem})" if ev.hold_policy_problem
+                           else "") + ", so no receipt can be trusted")
+    elif receipt.get("policy_digest") != ev.hold_policy_digest:
+        problems.append(f"run {run.id}: the receipt was written against policy "
+                        f"digest {receipt.get('policy_digest')!r}, but "
+                        f"{HOLD_POLICY_PATH.as_posix()} on {DEFAULT_BRANCH} "
+                        f"hashes to {ev.hold_policy_digest!r}")
+    if run.opened_pr:
+        problems.append(f"run {run.id} reports that {CREATE_PR_STEP!r} "
+                        "succeeded, which a held cycle must never do")
+
+
+def _read_hold_log(gh: GitHubClient, run: RunEvidence) -> None:
+    """Pull the one receipt line out of the gate job's log."""
+    if run.hold_job_id is None:
+        run.hold_problems.append(
+            f"run {run.id}: the gate job has no id, so its log could not be read")
+        return
+    try:
+        log = gh.job_log(run.hold_job_id)
+    except WatchdogError as exc:
+        run.hold_problems.append(
+            f"run {run.id}: the gate job log could not be read ({exc}), so the "
+            "hold decision is unverified")
+        return
+    receipts = []
+    for line in _step_output_lines(log):
+        parsed = parse_receipt(line)
+        if parsed is not None and parsed not in receipts:
+            receipts.append(parsed)
+    if not receipts:
+        return
+    if len(receipts) > 1:
+        run.hold_problems.append(
+            f"run {run.id}: the gate job log carries {len(receipts)} different "
+            "publication-hold receipts; which one describes this run is not "
+            "determined")
+        return
+    run.hold_receipt = receipts[0]
 
 
 def _failed_at_fetch(run: RunEvidence) -> bool:
@@ -583,13 +779,40 @@ def base_month(period: str) -> str:
     return release_id_for(month_index(period) - 12)
 
 
+def _clean_log(log_text: str) -> list:
+    """Log lines with timestamps and ANSI escapes removed."""
+    return [_ANSI.sub("", _STAMP.sub("", line)) for line in log_text.splitlines()]
+
+
+def _step_output_lines(log_text: str) -> list:
+    """Only the lines a step PRINTED, never the script it was given.
+
+    Each step opens with ``##[group]Run <script>`` and closes the echo of its
+    own script with ``##[endgroup]``. A line inside that block is text somebody
+    wrote into the workflow; a line after it is something the step produced. A
+    publication-hold receipt is only evidence if the gate printed it, so a
+    receipt pasted into a workflow script is deliberately not read here.
+    """
+    out, in_script = [], False
+    for line in _clean_log(log_text):
+        if line.startswith("##[group]Run "):
+            in_script = True
+            continue
+        if line == "##[endgroup]":
+            in_script = False
+            continue
+        if not in_script:
+            out.append(line)
+    return out
+
+
 def _fetch_output(log_text: str, period: str) -> Optional[list]:
     """Output lines of the fetch step for ``period``, or None if not found once.
 
     Each step in a job log opens with ``##[group]Run <first script line>``,
     lists its script until ``##[endgroup]``, then prints its output.
     """
-    lines = [_ANSI.sub("", _STAMP.sub("", line)) for line in log_text.splitlines()]
+    lines = _clean_log(log_text)
     sections, current = [], None
     for line in lines:
         if line.startswith("##[group]Run "):
@@ -729,6 +952,34 @@ def classify(ev: Evidence) -> Verdict:
     else:
         verdict = None
 
+    held_run = next((r for r in ev.scheduled_runs if r.held), None)
+    if held_run is not None:
+        notes.append(
+            f"publication hold receipt: period={held_run.hold_receipt['period']} "
+            f"action={held_run.hold_receipt['action']} "
+            f"requested_by={held_run.hold_receipt['requested_by']} "
+            f"attempt={held_run.hold_receipt['attempt']} "
+            f"policy_digest={held_run.hold_receipt['policy_digest'][:16]}…")
+    for other in ev.scheduled_runs:
+        if other.hold_problems:
+            notes.append("publication hold not verified for run "
+                         f"{other.id}: " + "; ".join(other.hold_problems))
+
+    if held_run is not None and (p in ev.manifest_ids or ev.release_prs):
+        # The hold denied preparing a release and one exists anyway. The hold
+        # must never hide that, so this outranks every quieter verdict,
+        # including RELEASE_MERGED and RELEASE_PR_PENDING_REVIEW.
+        where = []
+        if p in ev.manifest_ids:
+            where.append(f"{p} is published in {MANIFEST_PATH} on {DEFAULT_BRANCH}")
+        where += [pr.describe() for pr in ev.release_prs]
+        return Verdict(
+            UNEXPECTED_RELEASE_DURING_HOLD,
+            f"run {held_run.id} recorded a completed publication hold for {p}, "
+            "and a release for it exists anyway: " + "; ".join(where)
+            + ". Something outside the gated path produced it.",
+            held_run, merged or open_pr, notes)
+
     if verdict is not None:
         # A release PR exists: preparation is done, by schedule or by hand.
         if run is None:
@@ -755,6 +1006,28 @@ def classify(ev: Evidence) -> Verdict:
         return Verdict(RUN_IN_PROGRESS, f"run {run.id} is {run.status}", run, None, notes)
 
     if run.conclusion == "success":
+        if run.held:
+            reason = (f"run {run.id} ran the {p} cycle and the publication hold "
+                      f"denied preparing a release ({run.hold_receipt['action']} "
+                      f"requested by {run.hold_receipt['requested_by']}). No "
+                      "release branch, release PR or publishable artifact was "
+                      "produced, and the run recorded a complete receipt for "
+                      "this cycle and attempt.")
+            held_notes = notes + [
+                f"{p} is held, which is neither missing official data nor a "
+                "new unavailable period. Nothing here licenses an entry in "
+                f"{REGISTRY_RELATIVE_PATH.as_posix()}.",
+                "Whether the month's source data were captured is not visible "
+                "to this watchdog: capture happens privately, outside Actions. "
+                "Treat its acquisition status as unverified here.",
+            ]
+            if ev.approved_unavailable:
+                held_notes.append(
+                    f"{p} is also an approved unavailable period "
+                    f"({ev.registry_entry['approved_in']}). The hold and the "
+                    "approved gap are separate facts; neither establishes the "
+                    "other.")
+            return Verdict(PUBLICATION_HELD, reason, run, None, held_notes)
         return Verdict(RUN_SUCCEEDED_NO_RELEASE_PR, f"run {run.id} succeeded but no open or "
                        f"merged release PR for {p} exists", run, None, notes)
 
@@ -820,6 +1093,12 @@ def render(ev: Evidence, verdict: Verdict) -> str:
                      f"approved in {ev.registry_entry.get('approved_in')}")
     else:
         lines.append(f"- {REGISTRY_RELATIVE_PATH.as_posix()}: {ev.period} not listed")
+    if ev.hold_policy_digest:
+        lines.append(f"- {HOLD_POLICY_PATH.as_posix()} on {DEFAULT_BRANCH}: "
+                     f"sha256 {ev.hold_policy_digest[:16]}…")
+    else:
+        lines.append(f"- {HOLD_POLICY_PATH.as_posix()} on {DEFAULT_BRANCH}: "
+                     f"not read ({ev.hold_policy_problem or 'reason unrecorded'})")
     lines += [f"- Note: {n}" for n in verdict.notes]
     action = ACTIONS.get(verdict.classification)
     if action:

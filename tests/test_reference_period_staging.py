@@ -371,7 +371,17 @@ class TestWorkflowForwarding(unittest.TestCase):
     def test_fetch_forwards_the_resolved_period(self):
         self.assertEqual(fetch_invocation_violations(self.doc), [])
         step = self.steps[self._index("Fetch CPI data (live only)")]
-        self.assertEqual(step["if"], "steps.mode.outputs.data_source == 'live'")
+        # The live-data condition is unchanged. The publication hold added a
+        # second conjunct in front of it, so the fetch now needs BOTH a live
+        # data source AND publication authority the hold never grants. The
+        # original condition is still asserted, as a conjunct, so weakening it
+        # still fails here; tests/test_publication_hold.py owns the other half.
+        condition = " ".join(str(step["if"]).split())
+        self.assertEqual(
+            condition,
+            "needs.hold.outputs.publication_permitted == 'true' "
+            "&& steps.mode.outputs.data_source == 'live'")
+        self.assertIn("steps.mode.outputs.data_source == 'live'", condition)
         self.assertIn("BLS_API_KEY", step["env"])
 
     def test_period_is_resolved_before_fetch_and_fetch_precedes_compute(self):

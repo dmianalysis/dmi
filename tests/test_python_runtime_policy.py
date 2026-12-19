@@ -64,9 +64,32 @@ OPERATIONAL = (
 MONITORING_ONLY = {
     "monthly_release_watchdog.yml": "scripts.monthly_release_watchdog",
 }
-#: Repository modules a monitoring-only module may import. Both must stay
+#: Repository modules a monitoring-only module may import. All must stay
 #: standard-library only (TestMonitoringOnlyExemption checks it).
-MONITORING_IMPORTS = {"scripts.unavailable_periods"}
+MONITORING_IMPORTS = {"scripts.unavailable_periods", "scripts.publication_hold"}
+
+#: Publication-hold gate jobs, by (workflow, job), with the one
+#: standard-library module each may run on the image's python3.
+#:
+#: Why these are exempt, and why the exemption is narrow. The gate has to
+#: answer BEFORE `actions/setup-python` and before any dependency is
+#: installed, for two reasons. A held job must not reach dependency
+#: installation at all — that is the point of holding it. And the gate must
+#: still answer when that setup is itself what has broken: the November 15,
+#: 2026 run died in `actions/setup-python` before any DMI code ran, and a gate
+#: that depended on it would have left the hold undecided on exactly the kind
+#: of day it matters most.
+#:
+#: This is the same justification as the missing-release watchdog's, and it
+#: carries the same restrictions: checkout only, no package installation, and
+#: one named standard-library module and nothing else.
+GATE_ONLY = {
+    ("monthly_dmi.yml", "hold"): "scripts.publication_hold",
+    ("deploy_production.yml", "authorize"): "scripts.publication_hold",
+    ("deploy_web_dashboard.yml", "hold"): "scripts.publication_hold",
+    ("deploy_wp_plugins.yml", "hold"): "scripts.publication_hold",
+    ("release_gate_reminder.yml", "hold"): "scripts.publication_hold",
+}
 PR_CI = "pr_ci.yml"
 
 SETUP_PYTHON = "actions/setup-python@"
@@ -171,6 +194,11 @@ def runtime_violations(name: str, doc: dict, lock_dir: Path = LOCKS) -> list[str
 
         if name in MONITORING_ONLY:
             found += monitoring_violations(where, steps, MONITORING_ONLY[name])
+            continue
+
+        if (name, job_name) in GATE_ONLY:
+            found += monitoring_violations(where, steps,
+                                           GATE_ONLY[(name, job_name)])
             continue
 
         setup_idx = [i for i, s in enumerate(steps)
@@ -539,6 +567,107 @@ class TestMonitoringOnlyExemption(unittest.TestCase):
             "v = wd.classify(ev)\n"
             "assert v.classification == wd.SCHEDULED_RUN_MISSING, v\n"
             "wd.render(ev, v)\n"
+            "print('ok', sorted(m for m in sys.modules if m.split('.')[0] in "
+            "('numpy', 'pandas', 'yaml', 'requests', 'jsonschema')))\n"
+        )
+        out = subprocess.run([sys.executable, "-S", "-E", "-c", code], cwd=ROOT,
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), "ok []")
+
+
+@unittest.skipIf(yaml is None, "PyYAML not available")
+class TestPublicationHoldGateExemption(unittest.TestCase):
+    """The gate's exemption is as narrow as the watchdog's, and not stale."""
+
+    GOOD = {"jobs": {"hold": {"runs-on": "ubuntu-latest", "steps": [
+        {"uses": "actions/checkout@v6", "with": {"persist-credentials": False}},
+        {"run": "python3 -m scripts.publication_hold decide \\\n"
+                "  --action prepare_release \\\n"
+                "  --requested-by schedule \\\n"
+                "  --require-reviewed-source\n"},
+    ]}}}
+    NAME = "monthly_dmi.yml"
+
+    def _mutate(self, fn, name=NAME, job="hold"):
+        import copy
+        doc = copy.deepcopy(self.GOOD)
+        if job != "hold":
+            doc["jobs"][job] = doc["jobs"].pop("hold")
+        fn(doc["jobs"][job]["steps"])
+        return runtime_violations(name, doc)
+
+    def test_the_exemption_list_is_not_stale(self):
+        """Guard the guards: every job that runs the gate must be listed.
+
+        An exempt job that nothing checks would be a hole, and an entry for a
+        job that no longer runs the gate would hide a gate that was deleted.
+        So the list is checked against the workflows themselves, both ways.
+        """
+        observed = set()
+        for path in _workflow_files():
+            doc = _load(path)
+            for job_name, job in (doc.get("jobs") or {}).items():
+                script = "\n".join(str(s.get("run", ""))
+                                   for s in (job.get("steps") or []))
+                for line in _logical_lines(script):
+                    if "scripts.publication_hold" in line:
+                        observed.add((path.name, job_name))
+        self.assertEqual(
+            observed, set(GATE_ONLY),
+            "GATE_ONLY must name exactly the jobs that run the publication "
+            f"hold gate. Running it: {sorted(observed)}; "
+            f"listed: {sorted(GATE_ONLY)}",
+        )
+
+    def test_the_exemption_names_only_gate_jobs(self):
+        for (_workflow, job_name), module in GATE_ONLY.items():
+            with self.subTest(job=job_name):
+                self.assertEqual(module, "scripts.publication_hold")
+
+    def test_a_clean_gate_job_passes(self):
+        self.assertEqual(runtime_violations(self.NAME, self.GOOD), [])
+
+    def test_the_same_shape_is_rejected_for_an_unlisted_job(self):
+        """Non-vacuity: the exemption is per job, not a general licence."""
+        found = self._mutate(lambda steps: None, job="sneaky")
+        self.assertTrue(found, "an unlisted job must not inherit the exemption")
+        self.assertIn("runner image's interpreter", found[0])
+
+    def test_a_gate_job_may_not_install_packages(self):
+        found = self._mutate(lambda steps: steps.append(
+            {"run": 'python -m pip install --require-hashes -r '
+                    '"requirements-lock/python${PYTHON_VERSION}.txt"\n'}))
+        self.assertTrue(any("must not install packages" in f for f in found), found)
+
+    def test_a_gate_job_may_not_set_up_python(self):
+        found = self._mutate(lambda steps: steps.insert(
+            1, {"uses": "actions/setup-python@v6",
+                "with": {"python-version": "${{ env.PYTHON_VERSION }}"}}))
+        self.assertTrue(any("may use only actions/checkout" in f for f in found), found)
+
+    def test_a_gate_job_may_not_run_anything_else(self):
+        found = self._mutate(lambda steps: steps.append(
+            {"run": "python3 -m scripts.finalize_release 2026-12\n"}))
+        self.assertTrue(any("may run only" in f for f in found), found)
+
+    def test_a_gate_job_that_stopped_running_the_gate_is_flagged(self):
+        found = self._mutate(lambda steps: steps.pop())
+        self.assertTrue(any("does not run" in f for f in found), found)
+
+    def test_the_gate_module_runs_without_site_packages(self):
+        """The gate must decide on the runner image's bare interpreter."""
+        import subprocess
+        import sys
+        code = (
+            "import sys\n"
+            "assert not any('site-packages' in p for p in sys.path), sys.path\n"
+            "from scripts import publication_hold as ph\n"
+            "r = ph.decide('prepare_release', 'schedule', '2026-12', run_id='1',"
+            " run_attempt='1', workflow='w', ref='main')\n"
+            "assert r['decision'] == ph.HELD, r\n"
+            "assert r['publication_permitted'] is False, r\n"
+            "ph.receipt_line(r)\n"
             "print('ok', sorted(m for m in sys.modules if m.split('.')[0] in "
             "('numpy', 'pandas', 'yaml', 'requests', 'jsonschema')))\n"
         )

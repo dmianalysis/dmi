@@ -28,6 +28,7 @@ import contextlib
 import copy
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -90,6 +91,70 @@ def registry_doc(*entries):
 
 
 # -- The registry ------------------------------------------------------------
+
+
+def workflow_registry_violations(text: str) -> list:
+    """Lines in a workflow that could READ OR WRITE the reviewed registry.
+
+    A workflow must not reach the registry at all: entries are added by hand in
+    a reviewed pull request, and a workflow that could touch one — even to read
+    it — would be a second author of the contract.
+
+    But a workflow may NAME it. The publication hold's acquisition report has
+    to tell the operator, in as many words, that a held month is not an
+    unavailable period and that nothing in the run licenses an entry in
+    `registry/unavailable_periods.json`. A scan that forbade the words would
+    make the workflow pass by deleting the sentence that prevents the mistake,
+    which is the wrong direction. So this checks what a line could EXECUTE: a
+    comment or an `echo` is text, anything else is a reach.
+    """
+    problems = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if "unavailable_periods" not in line:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if re.match(r"^echo\b", stripped) and not re.search(r"[<>|`$(]", stripped):
+            continue
+        problems.append(f"line {number}: {stripped}")
+    return problems
+
+
+class TestWorkflowsCannotReachTheRegistry(unittest.TestCase):
+    """Non-vacuity for the sweep above: each reach is caught, text is not."""
+
+    def test_an_echo_that_names_the_registry_is_allowed(self):
+        self.assertEqual(workflow_registry_violations(
+            '            echo "not an entry in registry/unavailable_periods.json"'), [])
+
+    def test_a_comment_that_names_the_registry_is_allowed(self):
+        self.assertEqual(workflow_registry_violations(
+            "      # see registry/unavailable_periods.json"), [])
+
+    def test_a_write_is_caught(self):
+        for line in (
+            '          python -c "json.dump(d, open(\'registry/unavailable_periods.json\',\'w\'))"',
+            "          cp /tmp/x registry/unavailable_periods.json",
+            '          echo "{}" > registry/unavailable_periods.json',
+            "          python -m scripts.unavailable_periods --add 2026-12",
+            '          echo "$(cat registry/unavailable_periods.json)"',
+            "          cat registry/unavailable_periods.json | jq .",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(workflow_registry_violations(line), line)
+
+    def test_the_real_workflows_are_clean(self):
+        for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
+            with self.subTest(workflow=workflow.name):
+                self.assertEqual(
+                    workflow_registry_violations(workflow.read_text()), [])
+
+    def test_the_hold_still_says_a_held_month_is_not_an_unavailable_period(self):
+        """The sentence the sweep exists to permit must actually be there."""
+        text = (ROOT / ".github" / "workflows" / "monthly_dmi.yml").read_text()
+        self.assertIn("registry/unavailable_periods.json", text)
+        self.assertIn("NOT an unavailable period", text)
 
 
 class TestRegistry(unittest.TestCase):
@@ -264,7 +329,9 @@ class TestRegistry(unittest.TestCase):
         self.assertFalse(reconcile_calls & writers, reconcile_calls & writers)
         for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
             with self.subTest(workflow=workflow.name):
-                self.assertNotIn("unavailable_periods", workflow.read_text())
+                self.assertEqual(
+                    workflow_registry_violations(workflow.read_text()), [],
+                    f"{workflow.name} reaches the registry operationally")
 
     def test_the_simulator_can_only_write_a_synthetic_tree(self):
         """``synthetic_release`` writes registries, so prove where it can.

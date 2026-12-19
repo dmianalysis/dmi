@@ -53,6 +53,52 @@ def monthly_step_names() -> list[str]:
     return [s["name"] for s in doc["jobs"]["prepare-dmi"]["steps"]]
 
 
+def hold_step_names() -> list[str]:
+    doc = yaml.safe_load((WORKFLOWS / "monthly_dmi.yml").read_text())
+    return [s["name"] for s in doc["jobs"]["hold"]["steps"]]
+
+
+def hold_log(period, run_id, attempt, *, action="prepare_release",
+             requested_by="schedule", policy=None, ref="main"):
+    """A gate-job log whose receipt line the real gate module wrote.
+
+    Nothing here hand-writes a receipt. The line in the log is whatever
+    ``scripts.publication_hold`` prints, so a change to the receipt format
+    breaks these tests rather than quietly changing the classification.
+    """
+    from scripts import publication_hold as ph
+    argv = ["decide", "--action", action, "--requested-by", requested_by,
+            "--period", period, "--run-id", str(run_id),
+            "--run-attempt", str(attempt), "--workflow",
+            "dmianalysis/dmi/.github/workflows/monthly_dmi.yml@refs/heads/main",
+            "--ref", ref]
+    if policy is not None:
+        argv += ["--policy", str(policy)]
+    out = io.StringIO()
+    env = dict(os.environ)
+    for key in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
+        env.pop(key, None)
+    with patch.dict(os.environ, env, clear=True), redirect_stdout(out), \
+            redirect_stderr(io.StringIO()):
+        code = ph.main(argv)
+    doc = yaml.safe_load((WORKFLOWS / "monthly_dmi.yml").read_text())
+    step = next(s for s in doc["jobs"]["hold"]["steps"]
+                if s["name"] == wd.HOLD_STEP)
+    script = step["run"].splitlines()
+    lines = ["##[group]Run actions/checkout@v6", "with:", "##[endgroup]",
+             "Syncing repository: dmianalysis/dmi",
+             "##[group]Run " + script[0]]
+    lines += [f"\x1b[36;1m{line}\x1b[0m" for line in script]
+    lines += ["shell: /usr/bin/bash -e {0}", "env:",
+              "  GITHUB_TOKEN: ***", "##[endgroup]"]
+    lines += out.getvalue().splitlines()
+    if code:
+        lines.append(f"##[error]Process completed with exit code {code}.")
+    lines.append("Post job cleanup.")
+    return "\n".join(f"2026-12-15T10:18:0{i % 10}.{i:07d}Z {line}"
+                     for i, line in enumerate(lines))
+
+
 LIVE_ONLY = {"Fetch CPI data (live only)", "Compute DMI Baseline (live only)",
              "Compute DMI Slack+ (live only)",
              "Finalize release (gates, then publish) — live only"}
@@ -158,17 +204,59 @@ class FakeGitHub:
         self.issues, self.comments = [], {}
         self.manifest_ids = ["2026-09", "2026-08"]
         self.registry = REAL_REGISTRY
+        #: The reviewed hold policy, exactly as committed. A test that wants a
+        #: receipt written against a different document replaces these bytes.
+        self.hold_policy = (ROOT / "policy" / "publication_hold.json").read_bytes()
         self.requests = []
         self.fail = {}  # path prefix -> (status, message)
 
     # -- builders --------------------------------------------------------
     def run(self, run_id, created, event="schedule", conclusion="success",
-            failed_step=None, data_source="live", status="completed", branch="main"):
+            failed_step=None, data_source="live", status="completed", branch="main",
+            attempt=1, hold=None, hold_step_conclusion="success", prepared=None):
+        """One workflow run.
+
+        ``hold`` is the gate job's log, or ``None`` for a run that predates the
+        hold. When a gate job is present the preparation job is reported
+        skipped, which is what GitHub records for a job whose `if:` was false,
+        unless ``prepared`` says otherwise.
+        """
         self.runs.append({"id": run_id, "event": event, "status": status,
                           "conclusion": conclusion if status == "completed" else None,
                           "created_at": created, "head_branch": branch,
+                          "run_attempt": attempt,
                           "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}"})
-        self.jobs[run_id] = [{**job_record(failed_step, data_source), "id": run_id * 10}]
+        jobs = []
+        if hold is not None or hold_step_conclusion != "success":
+            jobs.append(self._hold_job(run_id, hold, hold_step_conclusion))
+        if prepared is None:
+            prepared = hold is None and hold_step_conclusion == "success"
+        if prepared:
+            jobs.append({**job_record(failed_step, data_source), "id": run_id * 10})
+        else:
+            # A skipped job has no steps at all.
+            jobs.append({"name": "prepare-dmi", "conclusion": "skipped",
+                         "steps": [], "id": run_id * 10})
+        self.jobs[run_id] = jobs
+
+    def _hold_job(self, run_id, log, step_conclusion):
+        job_id = run_id * 10 + 1
+        steps = [{"name": "Set up job", "conclusion": "success"}]
+        state = "success"
+        for name in hold_step_names():
+            if state != "success":
+                steps.append({"name": name, "conclusion": "skipped"})
+                continue
+            if name == wd.HOLD_STEP and step_conclusion != "success":
+                state = step_conclusion
+                steps.append({"name": name, "conclusion": step_conclusion})
+                continue
+            steps.append({"name": name, "conclusion": "success"})
+        if log is not None:
+            self.logs[job_id] = log
+        return {"name": wd.HOLD_JOB,
+                "conclusion": "success" if state == "success" else state,
+                "steps": steps, "id": job_id}
 
     def pr(self, number, period, created, merged_at=None, state="open", closed_at=None,
            title=None, labels=("automated", "release", "not-deployed"), branch=None):
@@ -224,6 +312,11 @@ class FakeGitHub:
             return 200, sorted(self.pulls, key=lambda p: p["created_at"], reverse=True)
         if route == "/contents/data/outputs/releases.json":
             return 200, self._file({"releases": [{"release_id": r} for r in self.manifest_ids]})
+        if route == "/contents/policy/publication_hold.json":
+            if self.hold_policy is None:
+                return 404, {"message": "Not Found"}
+            return 200, {"encoding": "base64",
+                         "content": base64.b64encode(self.hold_policy).decode()}
         if route == "/contents/registry/unavailable_periods.json":
             if self.registry is None:
                 return 404, {"message": "Not Found"}
@@ -927,6 +1020,18 @@ class TestNoPublicationAuthority(unittest.TestCase):
         self.assertIn("GITHUB_STEP_SUMMARY", ast.get_source_segment(MODULE.read_text(),
                                                                    _enclosing(tree, opens[0])))
 
+    #: The only repository modules the watchdog may import. Both are
+    #: standard-library-only policy modules, not pipeline code: the watchdog
+    #: exists to report failures of the pipeline and its Python setup, so it
+    #: must not depend on either.
+    #:
+    #: `scripts.publication_hold` was added with the hold. The watchdog needs
+    #: its receipt format and the policy path to recognise a held cycle, and
+    #: re-implementing either here would mean two definitions of the same
+    #: evidence that could drift apart. tests/test_python_runtime_policy.py
+    #: keeps it dependency-free, by the same rule that keeps this module so.
+    ALLOWED_REPO_IMPORTS = {"scripts.unavailable_periods", "scripts.publication_hold"}
+
     def test_module_is_independent_of_the_pipeline(self):
         imported = set()
         for node in ast.walk(ast.parse(MODULE.read_text())):
@@ -936,7 +1041,29 @@ class TestNoPublicationAuthority(unittest.TestCase):
                 imported |= {a.name for a in node.names}
         repo_modules = {m for m in imported if m and m.split(".")[0] in ("scripts", "dmi_pipeline",
                                                                        "dmi_calculator")}
-        self.assertEqual(repo_modules, {"scripts.unavailable_periods"})
+        self.assertEqual(repo_modules, self.ALLOWED_REPO_IMPORTS)
+
+    def test_the_allowed_imports_are_themselves_dependency_free(self):
+        """Non-vacuity: the allowance must not smuggle in a dependency."""
+        import sys
+        for module in self.ALLOWED_REPO_IMPORTS:
+            path = ROOT / (module.replace(".", "/") + ".py")
+            with self.subTest(module=module):
+                self.assertTrue(path.is_file(), f"{module} does not exist")
+                for node in ast.walk(ast.parse(path.read_text())):
+                    names = []
+                    if isinstance(node, ast.ImportFrom) and node.module:
+                        names = [node.module]
+                    elif isinstance(node, ast.Import):
+                        names = [a.name for a in node.names]
+                    for name in names:
+                        top = name.split(".")[0]
+                        if name in self.ALLOWED_REPO_IMPORTS:
+                            continue
+                        self.assertIn(
+                            top, sys.stdlib_module_names,
+                            f"{module} imports {name}; a module the watchdog "
+                            "imports must stay standard-library only")
 
     def test_workflow_permissions_and_triggers(self):
         doc = yaml.safe_load(WATCHDOG_WORKFLOW.read_text())
@@ -1043,3 +1170,267 @@ def _enclosing(tree, target):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# H05 / H06: the publication hold, as the watchdog sees it.
+#
+# The question these answer is not "is there a hold?" — the watchdog can read
+# today's policy and would always say yes. It is "did THIS cycle's run take a
+# hold decision, and can it prove it?" A hold declared today must not
+# retrospectively excuse a release that went missing last month, and a
+# successful run with no release PR must not become a pass just because a
+# policy file exists. So every held classification is reached from evidence
+# the run itself recorded, and each requirement below has a case that removes
+# exactly that evidence and shows the classification change.
+# ---------------------------------------------------------------------------
+
+def held_december(fake, *, period="2026-11", run_id=511, attempt=1,
+                  created=None, **kwargs):
+    """A December cycle in which the hold denied preparing November."""
+    if created is None:
+        year, month = (int(x) for x in period.split("-"))
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+        created = f"{year:04d}-{month:02d}-15T10:20:00Z"
+    fake.run(run_id, created,
+             hold=hold_log(period, run_id, attempt, **kwargs), attempt=attempt)
+    return run_id
+
+
+class TestPublicationHeldClassification(unittest.TestCase):
+    """H05: a held cycle is recognised, and only on positive evidence."""
+
+    def test_a_held_cycle_is_classified_and_is_not_an_alert(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.PUBLICATION_HELD, verdict.reason)
+        self.assertFalse(verdict.alert)
+        self.assertIn("denied preparing a release", verdict.reason)
+
+    def test_the_receipt_is_reported_with_the_cycle_it_names(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        ev, verdict = check(fake)
+        report = wd.render(ev, verdict)
+        self.assertIn("publication hold receipt: period=2026-11", report)
+        self.assertIn("action=prepare_release", report)
+        self.assertIn("policy/publication_hold.json on main", report)
+
+    def test_a_held_month_is_not_an_unavailable_period(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        ev, verdict = check(fake)
+        report = wd.render(ev, verdict)
+        self.assertIn("neither missing official data nor a new unavailable "
+                      "period", report)
+        self.assertIn("registry/unavailable_periods.json", report)
+
+    def test_capture_status_is_reported_as_unverified_not_as_fine(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        ev, verdict = check(fake)
+        report = wd.render(ev, verdict)
+        self.assertIn("capture happens privately, outside Actions", report)
+        self.assertIn("unverified here", report)
+
+    def test_a_hold_and_an_approved_gap_are_separate_facts(self):
+        """H06: October 2026 is an approved gap; a hold does not absorb it."""
+        fake = FakeGitHub()
+        held_december(fake, period="2026-10", run_id=512)
+        ev, verdict = check(fake, as_of=NOV)
+        self.assertEqual(verdict.classification, wd.PUBLICATION_HELD, verdict.reason)
+        report = wd.render(ev, verdict)
+        self.assertIn("approved unavailable period", report)
+        self.assertIn("neither establishes the other", report)
+
+    def test_a_held_run_makes_no_write(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        code, out, err, summary = run_main(fake, "--notify")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(fake.writes, [], "a held cycle needs no Issue")
+        self.assertIn(wd.PUBLICATION_HELD, summary)
+
+
+class TestAHeldClassificationNeedsEachPieceOfEvidence(unittest.TestCase):
+    """H05: remove one requirement at a time and watch the verdict change."""
+
+    def _verdict(self, **kwargs):
+        fake = FakeGitHub()
+        held_december(fake, **kwargs)
+        return check(fake)
+
+    def test_a_stale_marker_from_another_run_is_rejected(self):
+        fake = FakeGitHub()
+        # The gate's receipt names run 999; the run it sits in is 511.
+        fake.run(511, "2026-12-15T10:20:00Z",
+                 hold=hold_log("2026-11", 999, 1))
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertTrue(verdict.alert)
+        self.assertIn("the receipt names run '999'", wd.render(ev, verdict))
+
+    def test_a_marker_from_an_earlier_attempt_is_rejected(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z", attempt=2,
+                 hold=hold_log("2026-11", 511, 1))
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("from an earlier attempt is stale", wd.render(ev, verdict))
+
+    def test_a_receipt_for_another_period_is_rejected(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z",
+                 hold=hold_log("2026-07", 511, 1))
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("names period '2026-07', not '2026-11'", wd.render(ev, verdict))
+
+    def test_a_manual_run_does_not_stand_in_for_the_schedule(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z", event="workflow_dispatch",
+                 hold=hold_log("2026-11", 511, 1, requested_by="dispatch"))
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.SCHEDULED_RUN_MISSING)
+        self.assertTrue(verdict.alert)
+
+    def test_a_gate_that_did_not_finish_is_rejected(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z", conclusion="failure",
+                 hold_step_conclusion="failure", hold=None)
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.SCHEDULED_RUN_FAILED)
+        self.assertIn("the hold decision did not complete", wd.render(ev, verdict))
+
+    def test_a_gate_whose_log_carries_no_receipt_is_rejected(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z",
+                 hold="2026-12-15T10:18:00.0000000Z nothing to see here")
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("carries no publication-hold receipt", wd.render(ev, verdict))
+
+    def test_a_receipt_pasted_into_a_workflow_script_is_not_evidence(self):
+        """Only what the gate PRINTED counts, never what a script contains."""
+        fake = FakeGitHub()
+        genuine = hold_log("2026-11", 511, 1)
+        from scripts.publication_hold import RECEIPT_PREFIX
+        receipt = next(line for line in genuine.splitlines()
+                       if RECEIPT_PREFIX in line and "##[" not in line)
+        bare = receipt.split("Z ", 1)[1]
+        forged = "\n".join([
+            "2026-12-15T10:18:00.0000000Z ##[group]Run echo " + bare,
+            "2026-12-15T10:18:01.0000000Z \x1b[36;1mecho " + bare + "\x1b[0m",
+            "2026-12-15T10:18:02.0000000Z ##[endgroup]",
+            "2026-12-15T10:18:03.0000000Z Post job cleanup.",
+        ])
+        fake.run(511, "2026-12-15T10:20:00Z", hold=forged)
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("carries no publication-hold receipt", wd.render(ev, verdict))
+
+    def test_a_receipt_written_against_another_policy_is_rejected(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.hold_policy = fake.hold_policy + b"\n"
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("hashes to", wd.render(ev, verdict))
+
+    def test_an_unreadable_policy_leaves_the_receipt_untrusted(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.hold_policy = None
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("no receipt can be trusted", wd.render(ev, verdict))
+
+    def test_a_gate_log_that_cannot_be_read_leaves_it_unverified(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.download_error = "signed URL expired"
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
+        self.assertIn("unverified", wd.render(ev, verdict))
+
+    def test_a_run_that_opened_a_pr_is_not_held(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z", hold=hold_log("2026-11", 511, 1),
+                 prepared=True)
+        ev, verdict = check(fake)
+        self.assertNotEqual(verdict.classification, wd.PUBLICATION_HELD)
+
+
+class TestAHoldNeverHidesARelease(unittest.TestCase):
+    """H06: a release during the hold outranks every quieter verdict."""
+
+    def test_an_open_release_pr_during_a_hold_is_an_alert(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.pr(77, "2026-11", "2026-12-16T09:00:00Z")
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.UNEXPECTED_RELEASE_DURING_HOLD)
+        self.assertTrue(verdict.alert)
+        self.assertIn("#77", wd.render(ev, verdict))
+
+    def test_a_published_period_during_a_hold_is_an_alert(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.manifest_ids = ["2026-11", "2026-09"]
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.UNEXPECTED_RELEASE_DURING_HOLD)
+        self.assertIn("is published in data/outputs/releases.json", verdict.reason)
+
+    def test_the_alert_names_the_routes_the_hold_cannot_reach(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.pr(77, "2026-11", "2026-12-16T09:00:00Z")
+        ev, verdict = check(fake)
+        report = wd.render(ev, verdict)
+        self.assertIn("Do not merge or deploy it", report)
+        self.assertIn("predates the hold", report)
+        self.assertIn("cannot stop any of those on its own", report)
+
+    def test_it_opens_an_issue(self):
+        fake = FakeGitHub()
+        held_december(fake)
+        fake.pr(77, "2026-11", "2026-12-16T09:00:00Z")
+        code, out, err, summary = run_main(fake, "--notify")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([m for m, _ in fake.writes], ["POST"])
+        self.assertEqual(len(fake.issues), 1)
+        self.assertIn(wd.UNEXPECTED_RELEASE_DURING_HOLD, summary)
+        self.assertIn(wd.UNEXPECTED_RELEASE_DURING_HOLD, fake.issues[0]["body"])
+
+
+class TestTheHoldDoesNotRewriteHistory(unittest.TestCase):
+    """H05/H06: a policy that exists today changes no past classification."""
+
+    def test_a_failed_run_from_before_the_hold_stays_failed(self):
+        fake = FakeGitHub()
+        fake.run(511, "2026-12-15T10:20:00Z", conclusion="failure",
+                 failed_step="Set up Python")
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.SCHEDULED_RUN_FAILED)
+        self.assertTrue(verdict.alert)
+        self.assertIn("Set up Python", verdict.reason)
+
+    def test_a_missing_run_from_before_the_hold_stays_missing(self):
+        fake = FakeGitHub()
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.SCHEDULED_RUN_MISSING)
+        self.assertTrue(verdict.alert)
+
+    def test_issue_42_regression_survives_the_hold(self):
+        """A setup failure before CPI retrieval stays a failure for a gap month."""
+        fake = FakeGitHub()
+        fake.run(511, "2026-11-15T10:20:00Z", conclusion="failure",
+                 failed_step="Set up Python")
+        ev, verdict = check(fake, as_of=NOV)
+        self.assertEqual(ev.period, "2026-10")
+        self.assertTrue(ev.approved_unavailable)
+        self.assertEqual(verdict.classification, wd.SCHEDULED_RUN_FAILED)
+        self.assertIn("does not show the run reaching", verdict.reason)
