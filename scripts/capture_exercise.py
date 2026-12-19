@@ -158,7 +158,12 @@ class Exercise:
                  "--today", "2027-01-20", expect=2)
         (held / payload.name).rename(payload)
 
-        self.run("N5 supersedes naming another month", "assemble",
+        # Names an assembly that is neither in this archive nor for this
+        # period. UNKNOWN fires first, which is the right order: there is
+        # nothing to compare periods against until the object is found. The
+        # wrong-period case is covered separately in the suite, against a
+        # predecessor that does exist.
+        self.run("N5 supersedes naming no assembly in this archive", "assemble",
                  "--period", "2026-12",
                  "--supersedes", "asm-2025-04-0000000000000000", expect=2)
         self.run("N6 reference that does not exist", "assemble",

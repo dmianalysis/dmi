@@ -364,6 +364,19 @@ def evaluate(row: str, node_ids, outcomes, *, excluded=()) -> dict:
     }
 
 
+def _interpreter_version(executable) -> "str | None":
+    """The version of the comparison interpreter, as it reports itself."""
+    if not executable:
+        return None
+    try:
+        done = subprocess.run([executable, "-c",
+                               "import sys; print(sys.version.split()[0])"],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() or None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Run the publication-hold and private-capture acceptance "
@@ -471,6 +484,13 @@ def main(argv=None) -> int:
             __import__("datetime").timezone.utc).isoformat(),
         "interpreter": sys.version.split()[0],
         "platform": sys.platform,
+        # The second interpreter this run compared against, if any. The
+        # review asked for the second-interpreter configuration to be
+        # recorded with the cases; without it a reader cannot tell a
+        # cross-version run from a single-interpreter one.
+        "other_python": args.other_python or None,
+        "other_python_version": _interpreter_version(args.other_python),
+        "single_interpreter": bool(getattr(args, "single_interpreter", False)),
         "rows": results,
         "excluded_by_name": sorted(excluded),
         "total_cases_collected": raw["collected"],
