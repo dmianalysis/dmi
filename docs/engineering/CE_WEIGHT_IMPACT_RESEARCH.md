@@ -31,6 +31,17 @@ snapshot and the development base are the same commit.
   [CE tables](https://www.bls.gov/opub/reports/consumer-expenditures/2023/home.htm).
 - U.S. Bureau of Labor Statistics, CPI relative importance, 2023 —
   [CPI classification](https://www.bls.gov/cpi/tables/relative-importance/2023.htm).
+- U.S. Bureau of Labor Statistics, Consumer Price Index for All Urban
+  Consumers, news release archive —
+  [CPI releases](https://www.bls.gov/bls/news-release/cpi.htm). The twelve
+  releases cited row by row in
+  [`research/inputs/`](../../research/inputs/) settle which series each
+  preserved CPI file carries.
+- The independent review of this pull request at
+  `204f7f5536a276cf71ca935454e85fd0383266ca`, which established the category
+  substitution, transcribed the attributed source rows and raised the eight
+  evidence controls. Its findings were reproduced before anything here was
+  changed.
 
 **C and A use the same combined price series as P**: the eight weighted CPI-U
 major-group indexes. A changes expenditure *coverage*. It does not estimate
