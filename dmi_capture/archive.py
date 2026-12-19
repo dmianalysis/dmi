@@ -62,6 +62,10 @@ ARCHIVE_SCHEMA = "dmi.capture_archive/1"
 RECEIPT_SCHEMA = "dmi.capture_receipt/1"
 ASSEMBLY_SCHEMA = "dmi.capture_assembly/1"
 
+#: Log kinds that describe the archive from outside it, so `verify` records
+#: their digests without expecting to find a file in the tree.
+EXTERNAL_KINDS = frozenset({"replay_report"})
+
 RAW_DIR = "raw"
 RECEIPT_DIR = "receipts"
 INCOMPLETE_DIR = "incomplete"
@@ -457,7 +461,8 @@ def verify(archive: Archive, log: ReceiptLog,
     independently held digest notices.
     """
     problems = []
-    checked = {"receipts": 0, "attempts": 0, "assemblies": 0, "raw": 0}
+    checked = {"receipts": 0, "attempts": 0, "assemblies": 0, "raw": 0,
+               "external_records": 0}
     entries = log.entries()
     if not entries:
         problems.append("the receipt log is empty; there is nothing trusted to "
@@ -469,6 +474,13 @@ def verify(archive: Archive, log: ReceiptLog,
         identifier = entry.get("id")
         expected = entry.get("sha256")
         relative = entry.get("relative_path")
+        if kind in EXTERNAL_KINDS:
+            # A replay report is deliberately NOT in the archive: it describes
+            # the archive, so sealing it inside would make it self-certifying.
+            # Its digest is still recorded here, which is the point — but it is
+            # not an archive object and must not be looked for as one.
+            checked["external_records"] += 1
+            continue
         if kind == "raw":
             relative = relative or str(archive.raw_relpath(expected))
         if not relative:

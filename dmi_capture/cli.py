@@ -448,8 +448,19 @@ def build_parser() -> argparse.ArgumentParser:
                         help="serve synthetic responses from this directory "
                              "instead of contacting BLS")
     parser.add_argument("--endpoint", default=BLS_ENDPOINT)
-    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--json", action="store_true",
+                        help="emit the result as JSON (accepted before or "
+                             "after the subcommand)")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    # --json reads naturally in either position. Without this it is a
+    # top-level flag only, and `verify --json` is a usage error — which is
+    # exactly the mistake an operator makes first.
+    shared = argparse.ArgumentParser(add_help=False)
+    # SUPPRESS, not None: a subparser default would be applied AFTER the
+    # top-level one and would silently overwrite `--json verify` with False.
+    shared.add_argument("--json", action="store_true",
+                        default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     def period_args(p, *, many=False):
         if many:
@@ -483,10 +494,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write an independent 18-cell report here")
     joined.set_defaults(func=cmd_assemble)
 
-    checked = sub.add_parser("verify", help="check against the trusted log")
+    checked = sub.add_parser("verify", parents=[shared], help="check against the trusted log")
     checked.set_defaults(func=cmd_verify)
 
-    outstanding = sub.add_parser("due", help="what is outstanding, privately")
+    outstanding = sub.add_parser("due", parents=[shared], help="what is outstanding, privately")
     period_args(outstanding, many=True)
     outstanding.add_argument("--today", help="YYYY-MM-DD, for testing")
     outstanding.set_defaults(func=cmd_due)

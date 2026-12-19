@@ -1777,3 +1777,53 @@ class TestTheOfflineMatrixRunner(unittest.TestCase):
         for forbidden in ("requests", "urlopen", "BLS_API_KEY", "gh ",
                           "socket"):
             self.assertNotIn(forbidden, source, forbidden)
+
+
+class TestAnExternalRecordIsNotAnArchiveObject(CaptureCase):
+    """A replay report is recorded in the log but lives outside the archive.
+
+    Sealing it inside would make it self-certifying: a report that attests to
+    an archive cannot also be one of the things it attests to. So the log
+    carries its digest and `verify` must not then look for a file in the tree
+    — which is what it used to do, reporting a healthy archive as broken.
+    """
+
+    def test_a_replay_report_entry_does_not_break_verification(self):
+        _r, _s, manifest = self.sealed_assembly()
+        self.assertTrue(verify(self.archive, self.log)["ok"])
+        self.log.append("replay_report", manifest["assembly_id"], "f" * 64,
+                        path="/somewhere/outside/report.json")
+        report = verify(self.archive, self.log)
+        self.assertTrue(report["ok"], report["problems"])
+        self.assertEqual(report["checked"]["external_records"], 1)
+
+    def test_the_cli_records_the_report_digest_outside_the_archive(self):
+        from dmi_capture.cli import main as cli_main
+        _r, _s, manifest = self.sealed_assembly()
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "replay.json"
+            code = cli_main([
+                "--archive", str(self.archive.root),
+                "--receipt-log", str(self.logpath), "replay",
+                "--assembly", manifest["assembly_id"],
+                "--output", str(destination)])
+            self.assertEqual(code, 0)
+            self.assertTrue(destination.exists())
+            import hashlib
+            digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+        recorded = self.log.digest_for("replay_report", manifest["assembly_id"])
+        self.assertEqual(recorded, digest)
+        self.assertEqual(list((self.archive.root / "replays").glob("*")), [],
+                         "the report must not be sealed inside the archive")
+        self.assertTrue(verify(self.archive, self.log)["ok"])
+
+    def test_json_is_accepted_before_or_after_the_subcommand(self):
+        from dmi_capture.cli import build_parser
+        for argv in (["--archive", "/x", "--json", "verify"],
+                     ["--archive", "/x", "verify", "--json"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(build_parser().parse_args(argv).json)
+        plain = build_parser().parse_args(["--archive", "/x", "verify"])
+        self.assertFalse(plain.json,
+                         "a subparser default must not overwrite the "
+                         "top-level flag, in either direction")
