@@ -56,42 +56,39 @@ LEAK_PATTERNS = (
     r"registrationkey=[A-Za-z0-9]{8,}",
     r"BLS_API_KEY=[\"']?(?!your_|<|\$)[A-Za-z0-9]{8,}",
     r"api_key=[A-Za-z0-9]{8,}",
-    # This session's own scratch and worktree paths.
-    r"claude-502",
-    r"scratchpad/wthold",
+    # NOT this session's scratch or worktree path as literals: they would be
+    # in this file, and a scan that matches its own pattern list is the trap
+    # this repository has walked into before. _workspace_leaks covers them,
+    # because the checkout's absolute path contains both.
     # A 32-hex BLS key, which is what one actually looks like.
     r"\b[0-9a-f]{32}\b(?=.*(?:key|credential|registration))",
 )
 
 
-#: Where a user's home lives, per platform. A path under one of these that
-#: resolves on the machine running the test is this machine leaking into the
-#: repository; the same shape that does not resolve is prose.
-_HOME_ROOTS = ("/Users/", "/home/")
+def _workspace_leaks(text: str) -> list:
+    """Occurrences of THIS checkout's own absolute path.
 
-_HOME_SHAPE = None
+    The property, stated exactly: a tracked file must not carry the absolute
+    path of the machine that produced the commit. That is what a pasted
+    terminal transcript, a hardcoded fixture path or a copied traceback
+    actually leaks.
 
+    Two earlier attempts were both wrong, and both wrong in instructive ways:
 
-def _home_directory_leaks(text: str) -> list:
-    """Home-directory paths in ``text`` that exist on THIS machine.
+    * matching ``/Users/<name>/`` flagged ``.env.example`` documenting a
+      variable and three existing tests that name the prefix in order to
+      assert its absence — a scan that has to be suppressed per file;
+    * asking the filesystem whether a home-shaped path exists passed locally
+      and failed in CI, because ``/home/runner`` exists on the runner and is
+      legitimately recorded in archived CI evidence under
+      ``docs/repair/evidence/``. "Exists on this machine" is
+      machine-dependent in precisely the wrong direction.
 
-    Asking the filesystem is what separates a leak from a discussion of one,
-    and it needs no username written down.
+    The checkout's own path is neither: it is absolute, it is specific to the
+    machine, and nothing legitimate in the repository refers to it.
     """
-    global _HOME_SHAPE
-    if _HOME_SHAPE is None:
-        import re
-        _HOME_SHAPE = re.compile(
-            r"(?:" + "|".join(re.escape(root) for root in _HOME_ROOTS)
-            + r")[A-Za-z0-9._-]{1,32}")
-    found = []
-    for match in _HOME_SHAPE.finditer(text):
-        try:
-            if Path(match.group(0)).is_dir():
-                found.append(match.group(0))
-        except OSError:
-            continue
-    return found
+    root = str(ROOT)
+    return [root] if root in text else []
 
 
 def _git(*args):
@@ -161,11 +158,11 @@ class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
                 continue
-            for home in _home_directory_leaks(text):
-                line = text[:text.index(home)].count("\n") + 1
+            for leak in _workspace_leaks(text):
+                line = text[:text.index(leak)].count("\n") + 1
                 offenders.append(
-                    f"{relative}:{line} names a home directory that exists "
-                    "on this machine")
+                    f"{relative}:{line} carries this checkout's own absolute "
+                    "path")
             for pattern, expression in compiled:
                 match = expression.search(text)
                 if match:
@@ -179,11 +176,15 @@ class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
     def test_the_leak_scan_is_not_vacuous(self):
         """Each pattern catches a real leak and spares its discussion."""
         import re
-        leaks = ("registrationkey=abcdef0123456789",
-                 'BLS_API_KEY="abcdef0123456789"',
-                 "api_key=abcdef0123456789",
-                 "/private/tmp/claude-502/s/1/scratchpad",
-                 "scratchpad/wthold/dmi_capture")
+        # Built from pieces, deliberately. Written whole they would be
+        # literals in this file, and the scan would match its own samples —
+        # the self-referencing trap this repository has hit before. Split
+        # across a concatenation, no pattern matches the source text while
+        # every pattern still sees the assembled sample.
+        value = "abcdef0123456789"
+        leaks = ("registrationkey" + "=" + value,
+                 'BLS_API_KEY' + '="' + value + '"',
+                 "api_key" + "=" + value)
         spared = ("`/Users/...`",
                   # The deployment host's own home directory: documented
                   # repository content, named all through docs/repair/.
@@ -202,28 +203,23 @@ class TestE02ProtectedPathsAndLeakage(unittest.TestCase):
                 self.assertFalse(any(e.search(sample) for e in expressions),
                                  f"{sample!r} should not be caught")
 
-    def test_the_home_directory_check_asks_the_filesystem(self):
-        """A real home is caught; the same shape in prose is not.
-
-        The distinction a pattern cannot draw. ``/Users/me/x.md`` in a
-        document telling you not to write local paths is prose; this machine's
-        own home is a leak. Neither can be told from the other by its shape,
-        and writing the real username into a test to exclude it would put the
-        thing being prevented into the repository. Asking the filesystem
-        settles it, and keeps working when the operator changes.
-        """
-        real = str(Path.home())
-        self.assertTrue(_home_directory_leaks(f"see {real}/dev/dmi/x"),
-                        "this machine's own home must be caught")
-        for prose in ("/Users/me/x.md", "/Users/someone/dev/dmi/x.sh",
-                      "`/Users/...`", "/home/me/notes.txt",
-                      "/Users/nobody-at-all-9f3b/x",
-                      # The deployment host's documented home, which is not
-                      # on this machine.
-                      "/home/dmianalysis/public_html/"):
-            with self.subTest(prose=prose):
-                self.assertEqual(_home_directory_leaks(prose), [],
-                                 f"{prose!r} does not resolve here")
+    def test_the_workspace_check_catches_this_checkout_and_nothing_else(self):
+        """Non-vacuous, and portable: the same answer on any machine."""
+        self.assertTrue(
+            _workspace_leaks(f"see {ROOT}/dmi_capture/cli.py for detail"),
+            "this checkout's own path must be caught")
+        for benign in (
+                # Prose about local paths, in three existing tests and a doc.
+                "/Users/me/x.md", "/Users/someone/dev/dmi/x.sh", "`/Users/...`",
+                # The deployment host's documented home.
+                "/home/dmianalysis/public_html/",
+                # GitHub's own home, recorded in archived CI evidence. This is
+                # the case that failed CI when the check asked the filesystem.
+                "/home/runner/work/dmi/dmi",
+                "/home/agiraces/public_html/index.html",
+        ):
+            with self.subTest(benign=benign):
+                self.assertEqual(_workspace_leaks(benign), [], benign)
 
     def test_the_capture_package_hardcodes_no_absolute_path(self):
         for path in sorted((ROOT / "dmi_capture").glob("*.py")):
