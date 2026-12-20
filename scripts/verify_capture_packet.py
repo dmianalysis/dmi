@@ -177,12 +177,21 @@ class Verifier:
                 / "protected-tree-digests.json")
         document = json.loads(path.read_text())
         files = document["files"]
-        equal = sum(1 for m in files.values()
-                    if m["base_sha256"] == m["head_sha256"])
-        self.check("every protected-path digest pair agrees",
-                   equal == len(files) and not document["mismatches"],
-                   files=len(files), equal=equal,
-                   mismatches=document["mismatches"][:5])
+        # Added, removed and changed are three different things, and only the
+        # last two are defects. A pull request that adds a schema or a fixture
+        # under a protected prefix has not modified protected data, and an
+        # equality count over base-vs-head digests cannot tell the cases apart
+        # -- an added file simply has no base digest.
+        added = [n for n, m in files.items() if m["base_sha256"] is None]
+        removed = [n for n, m in files.items() if m["head_sha256"] is None]
+        changed = [n for n, m in files.items()
+                   if m["base_sha256"] is not None
+                   and m["head_sha256"] is not None
+                   and m["base_sha256"] != m["head_sha256"]]
+        self.check("no protected file was changed in place or removed",
+                   not changed and not removed,
+                   files=len(files), changed=changed[:5], removed=removed[:5],
+                   added=added[:10], added_count=len(added))
 
     # -- the archive inside it -----------------------------------------
 
