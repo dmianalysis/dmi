@@ -210,7 +210,7 @@ class ReceiptLog:
             if not line:
                 continue
             try:
-                out.append(json.loads(line))
+                record = json.loads(line)
             except ValueError as exc:
                 raise IntegrityError(
                     f"{self.path}: line {number} is not valid JSON ({exc}). A "
@@ -218,6 +218,21 @@ class ReceiptLog:
                     "archive instead.",
                     "CAPTURE_LOG_CORRUPT",
                 ) from exc
+            if not isinstance(record, dict):
+                # Valid JSON is not yet a record. A bare `null` parsed
+                # cleanly and travelled as far as `.get()`, where every
+                # consumer died with an AttributeError instead of refusing.
+                # Shape is checked here, once, so verify, due, assemble,
+                # supersession and replay all refuse the same way.
+                raise IntegrityError(
+                    f"{self.path}: line {number} is a JSON "
+                    f"{type(record).__name__}, not a record. A line that is "
+                    "not an object cannot say what it vouches for, and "
+                    "guessing what it meant would be the silent repair this "
+                    "log exists to prevent.",
+                    "CAPTURE_LOG_CORRUPT",
+                )
+            out.append(record)
         return out
 
     def digest_for(self, kind: str, identifier: str) -> Optional[str]:
