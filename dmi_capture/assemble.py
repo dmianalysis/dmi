@@ -351,15 +351,35 @@ def _revision_basis(*, supersedes, predecessor, members, selection,
     was, now = old_rec.get("status"), (reconciliation or {}).get("status")
     compared_before = old_rec.get("compared") or 0
     compared_now = (reconciliation or {}).get("compared") or 0
+    # The human sentence is generated from the SAME provenance the
+    # confirmation fields use. It used to say "attributed published
+    # reference" whatever the reference was, so the successor ending
+    # 10d3ad4d0e386091 described a published reference in its revision reason
+    # while its own structured provenance correctly said the values came from
+    # the capture itself. A reader who trusts the sentence and a reader who
+    # trusts the field reached opposite conclusions from one manifest.
+    provenance = (reconciliation or {}).get("reference_provenance") \
+        or "unstated"
+    described = {
+        "published_release": "an attributed published reference",
+        "synthetic": "an explicitly synthetic reference, which establishes "
+                     "agreement and not independence",
+        "derived_from_capture": "a reference derived from this capture, which "
+                                "is the capture compared with itself and "
+                                "establishes no independence",
+        "unstated": "a reference of unstated provenance, which cannot "
+                    "establish independence",
+    }.get(provenance, f"a reference of provenance {provenance!r}")
+
     if predecessor.get("reconciliation_identity") != reconciliation_identity:
         if compared_now and not compared_before:
-            changes.append("a reconciliation against an attributed published "
-                           f"reference was added (status {now!r})")
+            changes.append(f"a reconciliation against {described} was added "
+                           f"(status {now!r})")
         elif compared_before and not compared_now:
             changes.append("the reconciliation was removed")
         elif reconciliation_identity:
-            changes.append("the reference it is compared against changed "
-                           f"(status {was!r} -> {now!r})")
+            changes.append(f"the reference it is compared against changed to "
+                           f"{described} (status {was!r} -> {now!r})")
 
     if not changes:
         return (f"supersedes {supersedes}; no difference in members, selected "
