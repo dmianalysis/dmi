@@ -495,10 +495,20 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
             writer.writerows(rows)
 
     def _write_protected(self, extra):
-        files = {"schemas/capture_receipt.schema.json":
-                 {"base_sha256": None, "head_sha256": "a" * 64},
-                 "data/outputs/latest.json":
-                 {"base_sha256": "b" * 64, "head_sha256": "b" * 64}}
+        """A COMPLETE inventory, built from this checkout's own tracked tree.
+
+        A two-entry fixture would now fail the completeness check, and
+        rightly: the fifth review emptied the inventory and every other check
+        passed vacuously, so the stage asks whether the inventory describes
+        the tree before it asks whether anything in it is wrong. A fixture
+        that cannot satisfy that check cannot exercise the stage.
+        """
+        from scripts.verify_capture_packet import _protected_paths
+        files = {name: {"base_sha256": "b" * 64, "head_sha256": "b" * 64}
+                 for name in _protected_paths(ROOT)}
+        self.assertTrue(files, "no protected paths found in this checkout")
+        files["schemas/capture_receipt.schema.json"] = {
+            "base_sha256": None, "head_sha256": "a" * 64}
         files.update(extra)
         (self.root / "packet" / "01-baseline-and-scope"
          / "protected-tree-digests.json").write_text(json.dumps({
@@ -630,12 +640,19 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
         report.update(overrides)
         return report
 
-    def _verdicts_on(self, report):
+    def _verdicts_on(self, report, *, expected=...):
         verifier = self._verifier()
         manifest = {"assembly_id": report["assembly_id"],
                     "members": [{"role": role, "receipt_id": f"rcpt-{role}",
                                  "source_mode": "synthetic_fixture"}
                                 for role in ("u3", "u6", "cpi")]}
+        # Expected results for this assembly, as the packet now has to carry
+        # for every complete one. Default: exactly what the report claims, so
+        # a case that changes nothing agrees and a case that changes a value
+        # is caught by the comparison rather than by the fixture.
+        verifier._expected_cache = (
+            {report["assembly_id"]: json.loads(json.dumps(report["results"]))}
+            if expected is ... else expected)
         with patch.object(verifier, "run",
                           return_value=(0, json.dumps(report), "")):
             verifier._replay_verdicts("python", "test", self.root, manifest)
@@ -741,3 +758,277 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
         before = list(verifier.problems)
         verifier.matrix(self.root)
         self.assertEqual(verifier.problems, before)
+
+
+class TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow(unittest.TestCase):
+    """E02, C07-C08: five more stage inputs that the verifier accepted.
+
+    SUPERSEDED CONTRACT. The fifth independent review repeated round four's
+    four controls -- all four were detected -- and then made five further
+    single changes, each of which passed:
+
+    * **every 3.13 row relabelled `3.12.99`.** "At least two interpreters"
+      counted distinct version strings, so one interpreter reported twice
+      under two labels satisfied a check about cross-interpreter evidence.
+    * **one row marked PASSED while its own columns recorded exit 1, a
+      traceback and a protected write.** The outcome column was read; the
+      columns contradicting it were not.
+    * **an empty protected inventory.** Every protected check asked whether
+      any listed entry was bad, and none asked whether the inventory
+      described the tree, so listing nothing passed them all.
+    * **a Q1 of 99 substituted into the successor assembly**, and
+    * **the successor's results removed entirely.** The comparison ran only
+      when a single discovered shipped report named the assembly being
+      checked, so the successor was never compared with anything. The same
+      change to the *pending* assembly was detected -- which is what made
+      this look covered.
+
+    Each gap is exercised against a valid control of the same shape, so a
+    stage cannot satisfy these by refusing everything.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="dmi-verifier-r5-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "packet" / "03-test-matrix").mkdir(parents=True)
+        (self.root / "packet" / "01-baseline-and-scope").mkdir(parents=True)
+        shutil.copyfile(ROOT / "tests" / "acceptance_cases.json",
+                        self.root / "packet" / "03-test-matrix"
+                        / "acceptance_cases.json")
+        self.pinned = json.loads(
+            (ROOT / "tests" / "acceptance_cases.json").read_text())
+        self._write_cases(self._rows())
+
+    def _rows(self, interpreters=("3.12.16", "3.13.18")):
+        return [{"row": row, "node_id": node, "interpreter": version,
+                 "pinned": "yes", "actual_outcome": "PASSED",
+                 "expected_exit": "0", "actual_exit": "0", "tracebacks": "0",
+                 "protected_writes": "0", "attempted_network_calls": "0"}
+                for version in interpreters
+                for row, nodes in sorted(self.pinned["rows"].items())
+                for node in nodes]
+
+    def _write_cases(self, rows):
+        path = self.root / "packet" / "03-test-matrix" / "cases.csv"
+        with path.open("w", newline="") as handle:
+            writer = csv.DictWriter(
+                handle, ["row", "node_id", "interpreter", "pinned",
+                         "actual_outcome", "expected_exit", "actual_exit",
+                         "tracebacks", "protected_writes",
+                         "attempted_network_calls"])
+            writer.writeheader()
+            writer.writerows(rows)
+
+    def _verifier(self):
+        from scripts.verify_capture_packet import Verifier
+        return Verifier(self.root / "nonexistent.zip", self.root, [])
+
+    def _matrix(self, rows):
+        self._write_cases(rows)
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        return verifier
+
+    # -- interpreter families ---------------------------------------------
+
+    def test_two_real_interpreters_pass(self):
+        verifier = self._matrix(self._rows())
+        self.assertEqual([p for p in verifier.problems
+                          if "interpreter" in p or "famil" in p], [])
+
+    def test_relabelling_the_second_interpreter_is_detected(self):
+        """The review's exact change: every 3.13 row becomes 3.12.99."""
+        rows = [dict(r, interpreter="3.12.99")
+                if r["interpreter"].startswith("3.13") else r
+                for r in self._rows()]
+        verifier = self._matrix(rows)
+        self.assertTrue(
+            any("required interpreter families" in p
+                for p in verifier.problems), verifier.problems)
+
+    def test_two_patch_versions_of_one_family_are_detected(self):
+        rows = [dict(r, interpreter="3.12.7")
+                if r["interpreter"].startswith("3.13") else r
+                for r in self._rows()]
+        verifier = self._matrix(rows)
+        self.assertTrue(any("exactly one 3.12 interpreter" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_a_third_interpreter_family_is_detected(self):
+        verifier = self._matrix(
+            self._rows(("3.12.16", "3.13.18", "3.14.0")))
+        self.assertTrue(
+            any("required interpreter families" in p
+                for p in verifier.problems), verifier.problems)
+
+    # -- a row that contradicts itself ------------------------------------
+
+    def test_a_row_marked_passed_with_a_failing_exit_is_detected(self):
+        rows = self._rows()
+        rows[0] = dict(rows[0], actual_exit="1", tracebacks="1",
+                       protected_writes="1")
+        verifier = self._matrix(rows)
+        self.assertTrue(
+            any("agrees with its own diagnostics" in p
+                for p in verifier.problems), verifier.problems)
+
+    def test_each_contradicting_column_is_detected_on_its_own(self):
+        for field in ("actual_exit", "tracebacks", "protected_writes",
+                      "attempted_network_calls"):
+            with self.subTest(field=field):
+                rows = self._rows()
+                rows[0] = dict(rows[0], **{field: "1"})
+                verifier = self._matrix(rows)
+                self.assertTrue(
+                    any("agrees with its own diagnostics" in p
+                        for p in verifier.problems),
+                    (field, verifier.problems))
+
+    def test_a_row_whose_actual_exit_misses_its_expected_exit_is_detected(self):
+        rows = self._rows()
+        rows[0] = dict(rows[0], expected_exit="2", actual_exit="0")
+        verifier = self._matrix(rows)
+        self.assertTrue(
+            any("agrees with its own diagnostics" in p
+                for p in verifier.problems), verifier.problems)
+
+    def test_a_row_expected_to_refuse_and_refusing_still_passes(self):
+        """The positive control: a nonzero exit is not itself a defect.
+
+        A case whose operation is *expected* to refuse reports exit 2 and
+        passes; it is the disagreement between the columns that is reported,
+        not the exit.
+        """
+        rows = self._rows()
+        rows[0] = dict(rows[0], expected_exit="2", actual_exit="2")
+        verifier = self._matrix(rows)
+        self.assertEqual([p for p in verifier.problems
+                          if "agrees with its own diagnostics" in p], [])
+
+    # -- the protected inventory ------------------------------------------
+
+    def _write_protected(self, files, **document):
+        payload = {"base": "0" * 40, "head": "1" * 40,
+                   "file_count": len(files), "files": files,
+                   "mismatches": [n for n, m in files.items()
+                                  if m["base_sha256"] != m["head_sha256"]]}
+        payload.update(document)
+        (self.root / "packet" / "01-baseline-and-scope"
+         / "protected-tree-digests.json").write_text(json.dumps(payload))
+
+    def _complete(self):
+        from scripts.verify_capture_packet import _protected_paths
+        return {name: {"base_sha256": "b" * 64, "head_sha256": "b" * 64}
+                for name in _protected_paths(ROOT)}
+
+    def test_a_complete_inventory_passes(self):
+        self._write_protected(self._complete())
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertEqual(verifier.problems, [])
+
+    def test_an_empty_inventory_is_detected(self):
+        self._write_protected({})
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertIn("the protected inventory is not empty",
+                      verifier.problems)
+
+    def test_an_inventory_missing_protected_paths_is_detected(self):
+        files = self._complete()
+        files.pop(sorted(files)[0])
+        self._write_protected(files)
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertTrue(
+            any("covers every protected path" in p
+                for p in verifier.problems), verifier.problems)
+
+    def test_an_inventory_that_miscounts_itself_is_detected(self):
+        self._write_protected(self._complete(), file_count=3)
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertTrue(any("agrees with its own count" in p
+                            for p in verifier.problems), verifier.problems)
+
+    # -- expected results, for every assembly -----------------------------
+
+    def _results(self, q1=6.9):
+        return {spec: {"dmi_by_group":
+                       [{"group_id": f"Q{n}", "dmi": q1 if n == 1 else 6.8}
+                        for n in range(1, 6)],
+                       "inflation_contributions": [{"contribution": 2.6}]}
+                for spec in ("baseline", "slack_plus")}
+
+    def _report(self, identifier, results):
+        return {"assembly_id": identifier,
+                "specifications": ["baseline", "slack_plus"],
+                "simulated": True, "archive_verified": True,
+                "environment_verified": True,
+                "agrees_with_reference": False, "reference_independent": False,
+                "independently_confirmed": False,
+                "eligible_for_publication": False, "cell_count": 18,
+                "selected_receipts": {
+                    role: {"receipt_id": f"rcpt-{role}",
+                           "source_mode": "synthetic_fixture"}
+                    for role in ("u3", "u6", "cpi")},
+                "reconciliation": {"status": "pending_no_reference",
+                                   "reference_establishes_independence": False,
+                                   "reference_provenance": None},
+                "results": results}
+
+    def _check(self, identifier, reported, expected_map):
+        verifier = self._verifier()
+        verifier._expected_cache = expected_map
+        manifest = {"assembly_id": identifier,
+                    "members": [{"role": role, "receipt_id": f"rcpt-{role}",
+                                 "source_mode": "synthetic_fixture"}
+                                for role in ("u3", "u6", "cpi")]}
+        report = self._report(identifier, reported)
+        with patch.object(verifier, "run",
+                          return_value=(0, json.dumps(report), "")):
+            verifier._replay_verdicts("python", "test", self.root, manifest)
+        return verifier
+
+    def test_each_assembly_is_compared_against_its_own_expected_results(self):
+        """The successor, not only the assembly a shipped report names."""
+        for identifier in ("asm-pending", "asm-successor"):
+            with self.subTest(assembly=identifier):
+                expected = {"asm-pending": self._results(),
+                            "asm-successor": self._results()}
+                verifier = self._check(identifier, self._results(q1=99),
+                                       expected)
+                self.assertTrue(
+                    any("matches its expected results" in p
+                        for p in verifier.problems),
+                    (identifier, verifier.problems))
+
+    def test_a_successor_with_no_results_at_all_is_detected(self):
+        expected = {"asm-successor": self._results()}
+        verifier = self._check("asm-successor", {}, expected)
+        self.assertTrue(verifier.problems)
+        self.assertTrue(
+            any("reports every expected group" in p or "both specifications"
+                in p or "matches its expected results" in p
+                for p in verifier.problems), verifier.problems)
+
+    def test_an_assembly_with_no_expected_results_is_detected(self):
+        verifier = self._check("asm-successor", self._results(), {})
+        self.assertTrue(
+            any("carries expected results" in p for p in verifier.problems),
+            verifier.problems)
+
+    def test_matching_results_pass_for_every_assembly(self):
+        """The positive control, for both."""
+        for identifier in ("asm-pending", "asm-successor"):
+            with self.subTest(assembly=identifier):
+                expected = {identifier: self._results()}
+                verifier = self._check(identifier, self._results(), expected)
+                self.assertEqual(verifier.problems, [], identifier)
+
+    def test_expected_results_missing_a_specification_are_detected(self):
+        expected = {"asm-successor": {"baseline": self._results()["baseline"]}}
+        verifier = self._check("asm-successor", self._results(), expected)
+        self.assertTrue(any("both specifications" in p
+                            for p in verifier.problems), verifier.problems)

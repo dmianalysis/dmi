@@ -59,7 +59,8 @@ def hold_step_names() -> list[str]:
 
 
 def hold_log(period, run_id, attempt, *, action="prepare_release",
-             requested_by="schedule", policy=None, ref="main"):
+             requested_by="schedule", policy=None, ref="main",
+             revision="c" * 40):
     """A gate-job log whose receipt line the real gate module wrote.
 
     Nothing here hand-writes a receipt. The line in the log is whatever
@@ -71,7 +72,7 @@ def hold_log(period, run_id, attempt, *, action="prepare_release",
             "--period", period, "--run-id", str(run_id),
             "--run-attempt", str(attempt), "--workflow",
             "dmianalysis/dmi/.github/workflows/monthly_dmi.yml@refs/heads/main",
-            "--ref", ref]
+            "--ref", ref, "--revision", revision]
     if policy is not None:
         argv += ["--policy", str(policy)]
     out = io.StringIO()
@@ -217,7 +218,8 @@ class FakeGitHub:
             failed_step=None, data_source="live", status="completed", branch="main",
             attempt=1, hold=None, hold_step_conclusion="success", prepared=None,
             path=None, head_sha=None, job_head_sha=None, job_status="completed",
-            job_conclusion=None, hold_steps=1):
+            job_conclusion=None, hold_steps=1, job_run_id=...,
+            job_run_attempt=None, step_status="completed"):
         """One workflow run.
 
         ``hold`` is the gate job's log, or ``None`` for a run that predates the
@@ -243,7 +245,10 @@ class FakeGitHub:
                 run_id, hold, hold_step_conclusion,
                 head_sha=sha if job_head_sha is None else job_head_sha,
                 status=job_status, conclusion=job_conclusion,
-                hold_steps=hold_steps))
+                hold_steps=hold_steps, job_run_id=job_run_id,
+                job_run_attempt=(attempt if job_run_attempt is None
+                                 else job_run_attempt),
+                step_status=step_status))
         if prepared is None:
             prepared = hold is None and hold_step_conclusion == "success"
         if prepared:
@@ -255,31 +260,51 @@ class FakeGitHub:
         self.jobs[run_id] = jobs
 
     def _hold_job(self, run_id, log, step_conclusion, *, head_sha="c" * 40,
-                  status="completed", conclusion=None, hold_steps=1):
+                  status="completed", conclusion=None, hold_steps=1,
+                  job_run_id=..., job_run_attempt=1, step_status="completed"):
+        """One gate job, shaped as the jobs API actually sends one.
+
+        The real API carries `run_id` and `run_attempt` on every job, and a
+        `status` on every step. This fake omitted all three, so the watchdog's
+        checks on them never ran against it -- the fifth independent review
+        had to set them itself before its probes could even reach the code
+        under test. A fixture that omits what the source always sends tests
+        the fixture, not the watchdog.
+        """
         job_id = run_id * 10 + 1
-        steps = [{"name": "Set up job", "conclusion": "success"}]
+        steps = [{"name": "Set up job", "conclusion": "success",
+                  "status": "completed"}]
         state = "success"
         for name in hold_step_names():
             if state != "success":
-                steps.append({"name": name, "conclusion": "skipped"})
+                steps.append({"name": name, "conclusion": "skipped",
+                              "status": "completed"})
                 continue
             if name == wd.HOLD_STEP and step_conclusion != "success":
                 state = step_conclusion
-                steps.append({"name": name, "conclusion": step_conclusion})
+                steps.append({"name": name, "conclusion": step_conclusion,
+                              "status": step_status})
                 continue
-            steps.append({"name": name, "conclusion": "success"})
+            steps.append({"name": name, "conclusion": "success",
+                          "status": step_status if name == wd.HOLD_STEP
+                          else "completed"})
             if name == wd.HOLD_STEP:
                 # A job that declares the gate step more than once, which is
                 # contradictory evidence rather than a stronger claim.
                 for _ in range(hold_steps - 1):
-                    steps.append({"name": name, "conclusion": "skipped"})
+                    steps.append({"name": name, "conclusion": "skipped",
+                                  "status": "completed"})
         if log is not None:
             self.logs[job_id] = log
-        return {"name": wd.HOLD_JOB,
-                "conclusion": conclusion if conclusion is not None
-                else ("success" if state == "success" else state),
-                "status": status, "head_sha": head_sha,
-                "steps": steps, "id": job_id}
+        job = {"name": wd.HOLD_JOB,
+               "conclusion": conclusion if conclusion is not None
+               else ("success" if state == "success" else state),
+               "status": status, "head_sha": head_sha,
+               "run_id": run_id if job_run_id is ... else job_run_id,
+               "run_attempt": job_run_attempt,
+               "steps": steps, "id": job_id}
+        return {k: v for k, v in job.items() if v is not None
+                or k not in ("run_id", "run_attempt")}
 
     def pr(self, number, period, created, merged_at=None, state="open", closed_at=None,
            title=None, labels=("automated", "release", "not-deployed"), branch=None):
@@ -1231,6 +1256,10 @@ def held_december(fake, *, period="2026-11", run_id=511, attempt=1,
     run_keys = ("path", "head_sha", "job_head_sha", "job_status",
                 "job_conclusion", "hold_steps", "event", "branch")
     run_kw = {k: kwargs.pop(k) for k in run_keys if k in kwargs}
+    # The gate writes its receipt at GITHUB_SHA, which is the revision the run
+    # itself ran at, so the fixture follows the run rather than pinning a
+    # constant. A test that wants them to disagree says so explicitly.
+    kwargs.setdefault("revision", run_kw.get("head_sha") or "c" * 40)
     fake.run(run_id, created,
              hold=hold_log(period, run_id, attempt, **kwargs),
              attempt=attempt, **run_kw)
@@ -1314,7 +1343,7 @@ class TestAHeldClassificationNeedsEachPieceOfEvidence(unittest.TestCase):
     def test_a_marker_from_an_earlier_attempt_is_rejected(self):
         fake = FakeGitHub()
         fake.run(511, "2026-12-15T10:20:00Z", attempt=2,
-                 hold=hold_log("2026-11", 511, 1))
+                 hold=hold_log("2026-11", 511, 1), job_run_attempt=2)
         ev, verdict = check(fake)
         self.assertEqual(verdict.classification, wd.RUN_SUCCEEDED_NO_RELEASE_PR)
         self.assertIn("from an earlier attempt is stale", wd.render(ev, verdict))
@@ -1891,20 +1920,130 @@ class TestR4MonitoringNeedsCompleteAndConsistentEvidence(unittest.TestCase):
         job["head_sha"] = "1" * 40
         self.assertTrue(self._verdict(fake).alert)
 
-    def test_a_job_that_omits_run_metadata_entirely_is_not_penalised(self):
-        """GitHub always sends these; an older cached payload may not.
+    def test_a_job_that_omits_run_metadata_is_not_evidence_of_a_hold(self):
+        """REVERSED IN ROUND 6, on the fifth review's finding.
 
-        An absent run_id is not a contradicting run_id, and inventing an
-        alert from a field the API simply did not send would make the
-        watchdog cry wolf. The revision, which decides what ran, is still
-        required.
+        Round four wrote the opposite of this test: GitHub always sends
+        `run_id` and `run_attempt`, so an alert invented from an unsent field
+        would make the watchdog cry wolf. The reasoning was wrong in a way
+        worth keeping on the record. "The API always sends it" is an
+        assumption about the source, and a watchdog whose job is to notice
+        that the evidence does not add up cannot grant the source the benefit
+        of the doubt about the very fields the evidence rests on. An absent
+        `run_id` is indeed not a contradicting `run_id` -- it is no evidence
+        at all, and a hold asserted on no evidence is the thing being
+        watched for.
+
+        The review removed each identifier in turn and got a clean hold every
+        time. Each is now required, separately, with its own sentence.
         """
-        fake, _, job = self._held()
-        job.pop("run_id")
-        job.pop("run_attempt")
+        for field in ("run_id", "run_attempt"):
+            with self.subTest(field=field):
+                fake, _, job = self._held()
+                job.pop(field)
+                verdict = self._verdict(fake)
+                self.assertTrue(verdict.alert, verdict.notes)
+                self.assertNotEqual(verdict.classification, "PUBLICATION_HELD")
+                self.assertTrue(
+                    any(f"records no {field}" in note for note in verdict.notes),
+                    verdict.notes)
+
+    def test_a_run_that_omits_its_own_attempt_is_not_evidence_of_a_hold(self):
+        fake, _, _ = self._held()
+        fake.runs[0].pop("run_attempt")
         verdict = self._verdict(fake)
-        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
-        self.assertFalse(verdict.alert, verdict.notes)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("records no attempt number" in n
+                            for n in verdict.notes), verdict.notes)
+
+    def test_a_gate_step_still_running_cannot_have_concluded(self):
+        fake, _, job = self._held()
+        step = next(s for s in job["steps"] if s["name"] == wd.HOLD_STEP)
+        step["status"] = "in_progress"
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("has not completed has not decided" in n
+                            for n in verdict.notes), verdict.notes)
+
+    def test_a_mutable_revision_is_refused_before_any_lookup(self):
+        fake, _, job = self._held()
+        job["head_sha"] = fake.runs[0]["head_sha"] = "main"
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("branch name and not a commit" in n
+                            for n in verdict.notes), verdict.notes)
+
+    def test_empty_workflow_bytes_are_not_the_gate(self):
+        fake, _, _ = self._held()
+        fake.hold_workflow = b""
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("is empty" in n for n in verdict.notes),
+                        verdict.notes)
+
+    def test_an_unrelated_workflow_is_not_the_gate(self):
+        fake, _, _ = self._held()
+        fake.hold_workflow = b"name: unrelated\non: workflow_dispatch\njobs: {}\n"
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("does not declare" in n for n in verdict.notes),
+                        verdict.notes)
+
+    def test_a_gate_without_a_schedule_is_not_the_monthly_gate(self):
+        fake, _, _ = self._held()
+        fake.hold_workflow = (
+            f"name: x\non: workflow_dispatch\njobs:\n  hold:\n"
+            f"    name: {wd.HOLD_JOB}\n    steps:\n"
+            f"      - name: {wd.HOLD_STEP}\n".encode())
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("declares no schedule" in n for n in verdict.notes),
+                        verdict.notes)
+
+    def test_the_real_gate_yaml_is_accepted_as_the_gate(self):
+        """The positive control for all four content checks above.
+
+        The bytes are the repository's own workflow file, so a check that
+        rejected everything would fail here.
+        """
+        from scripts import monthly_release_watchdog as m
+        payload = (ROOT / wd.WORKFLOW_PATH).read_bytes()
+        self.assertIsNone(m._hold_workflow_fault(payload))
+
+    def test_a_receipt_without_an_immutable_revision_is_refused(self):
+        fake, _, _ = self._held()
+        fake.logs[5111] = fake.logs[5111].replace(
+            " revision=" + "c" * 40, "").replace(
+            "DMI-PUBLICATION-HELD v2", "DMI-PUBLICATION-HELD v1")
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("no immutable revision" in n
+                            for n in verdict.notes), verdict.notes)
+
+    def test_a_receipt_naming_a_branch_instead_of_a_commit_is_refused(self):
+        """A receipt must name a commit, not a moving reference."""
+        fake, _, _ = self._held()
+        fake.logs[5111] = fake.logs[5111].replace(
+            "revision=" + "c" * 40, "revision=main")
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("is not a commit" in n for n in verdict.notes),
+                        verdict.notes)
+
+    def test_a_receipt_naming_a_revision_whose_gate_is_absent_is_refused(self):
+        fake, _, _ = self._held()
+        fake.hold_workflow = None
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+
+    def test_a_receipt_written_against_another_policy_is_refused(self):
+        """Neighbouring case: the digest must match the bytes at that ref."""
+        fake, _, _ = self._held()
+        fake.hold_policy = json.dumps({"hold": True, "changed": True}).encode()
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("hashes to" in n for n in verdict.notes),
+                        verdict.notes)
 
     def test_a_missing_schedule_is_still_reported_as_one(self):
         fake = FakeGitHub()

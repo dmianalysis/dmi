@@ -231,7 +231,7 @@ class TestTheDecisionMatrix(unittest.TestCase):
                 code, out, err, outputs = decide_cli(
                     "--action", action, "--requested-by", by,
                     "--period", "2026-12", "--run-id", "1", "--run-attempt", "1",
-                    "--workflow", "w", "--ref", "main")
+                    "--workflow", "w", "--ref", "main", "--revision", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
                 self.assertEqual(code, status)
                 self.assertEqual(outputs["decision"], decision)
                 self.assertEqual(outputs["diagnostic"], diagnostic)
@@ -242,7 +242,7 @@ class TestTheDecisionMatrix(unittest.TestCase):
         code, out, err, outputs = decide_cli(
             "--action", "prepare_release", "--requested-by", "dispatch",
             "--period", "2026-12", "--run-id", "1", "--run-attempt", "1",
-            "--workflow", "w", "--ref", "main")
+            "--workflow", "w", "--ref", "main", "--revision", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertNotEqual(code, 0)
         self.assertIn("REFUSED", err)
         self.assertEqual(outputs["held"], "false")
@@ -253,7 +253,7 @@ class TestTheDecisionMatrix(unittest.TestCase):
         code, out, err, outputs = decide_cli(
             "--action", "prepare_release", "--requested-by", "schedule",
             "--period", "2026-12", "--run-id", "42", "--run-attempt", "1",
-            "--workflow", "w", "--ref", "main")
+            "--workflow", "w", "--ref", "main", "--revision", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertEqual(code, 0)
         self.assertEqual(outputs["held"], "true")
         self.assertIn(ph.RECEIPT_PREFIX, out)
@@ -264,7 +264,7 @@ class TestTheDecisionMatrix(unittest.TestCase):
             code, out, err, outputs = decide_cli(
                 "--action", "prepare_release", "--requested-by", "schedule",
                 "--period", "2026-12", "--run-id", "1", "--run-attempt", "1",
-                "--workflow", "w", "--ref", "main", policy=missing)
+                "--workflow", "w", "--ref", "main", "--revision", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", policy=missing)
         self.assertEqual(code, 3, "a policy fault must not share the hold's status")
         self.assertEqual(outputs["decision"], ph.POLICY_ERROR)
         self.assertEqual(outputs["diagnostic"], ph.HOLD_POLICY_ABSENT)
@@ -421,7 +421,8 @@ class TestTheReceipt(unittest.TestCase):
     """H05's evidence is produced here; this is its contract."""
 
     def _held(self, **kwargs):
-        base = dict(run_id="7", run_attempt="2", workflow="wf", ref="main")
+        base = dict(run_id="7", run_attempt="2", workflow="wf", ref="main",
+                    revision="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         base.update(kwargs)
         return ph.decide("prepare_release", "schedule", "2026-12", **base)
 
@@ -438,7 +439,8 @@ class TestTheReceipt(unittest.TestCase):
         for action, by in (("prepare_release", "dispatch"), ("validate", "dispatch")):
             with self.subTest(action=action, by=by):
                 record = ph.decide(action, by, "2026-12", run_id="7",
-                                   run_attempt="1", workflow="w", ref="main")
+                                   run_attempt="1", workflow="w", ref="main",
+                                   revision="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
                 with self.assertRaises(ValueError):
                     ph.receipt_line(record)
 
@@ -464,6 +466,7 @@ class TestTheReceipt(unittest.TestCase):
         code, out, err, outputs = decide_cli(
             "--action", "deploy_production", "--requested-by", "push",
             "--run-id", "7", "--run-attempt", "1", "--workflow", "w",
+            "--revision", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "--ref", "main", "--period", "not-a-period")
         self.assertEqual(code, 0)
         self.assertEqual(outputs["period"], ph.PERIOD_UNRESOLVED)
@@ -480,6 +483,7 @@ class TestTheReceipt(unittest.TestCase):
         code, out, err, outputs = decide_cli(
             "--action", "deploy_production", "--requested-by", "push",
             "--run-id", "", "--run-attempt", "1", "--workflow", "w",
+            "--revision", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "--ref", "main", "--period", "2026-11")
         self.assertEqual(code, 3)
         self.assertIn("no receipt could be written", err)

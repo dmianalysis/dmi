@@ -1515,9 +1515,12 @@ class TestC07Replay(CaptureCase):
 
     def test_everything_the_brief_names_is_actually_compared(self):
         report = self._replay()
-        from dmi_capture.replay import _flatten
+        from dmi_capture.replay import _flatten, render_path
         for spec in ("baseline", "slack_plus"):
-            paths = set(_flatten(report["results"][spec]))
+            # Keys are structural tuples since round six, so that a literal
+            # field name cannot collide with a nested leaf. Rendered here to
+            # ask exactly the question this test has always asked.
+            paths = {render_path(k) for k in _flatten(report["results"][spec])}
             joined = " ".join(sorted(paths))
             with self.subTest(spec=spec):
                 for needle in ("inflation", "slack", "contribution", "dmi",
@@ -1526,14 +1529,14 @@ class TestC07Replay(CaptureCase):
                 # Group identifiers are values, not paths, and their ORDER
                 # in the flattened list is what makes rankings and ties part
                 # of the comparison.
-                values = [v for k, v in sorted(
-                    _flatten(report["results"][spec]).items())
-                    if isinstance(v, str)]
+                flat = _flatten(report["results"][spec])
+                ordered = sorted(flat.items(), key=lambda kv: render_path(kv[0]))
+                values = [v for _, v in ordered if isinstance(v, str)]
                 for quintile in ("Q1", "Q2", "Q3", "Q4", "Q5"):
                     self.assertIn(quintile, values, quintile)
-                ranked = [v for k, v in sorted(
-                    _flatten(report["results"][spec]).items())
-                    if k.startswith("dmi_by_group[") and k.endswith("group_id")]
+                ranked = [v for k, v in ordered
+                          if k[:1] == ("dmi_by_group",)
+                          and k[-1:] == ("group_id",)]
                 self.assertEqual(ranked, ["Q1", "Q2", "Q3", "Q4", "Q5"])
                 self.assertIn("most_pressured_group", joined)
                 self.assertIn("least_pressured_group", joined)
@@ -2069,8 +2072,20 @@ class TestAnExternalRecordIsNotAnArchiveObject(CaptureCase):
             self.assertTrue(destination.exists())
             import hashlib
             digest = hashlib.sha256(destination.read_bytes()).hexdigest()
-        recorded = self.log.digest_for("replay_report", manifest["assembly_id"])
+        # Since round six a report is logged under its own identity --
+        # `<assembly>#<digest>` -- so that two legitimate reports of one
+        # assembly are two records rather than a contradiction. The assembly
+        # it describes is still recorded, in `assembly_id`, and the record
+        # still vouches for the report's exact bytes.
+        from dmi_capture.select import report_identity, report_subject
+        recorded = self.log.digest_for(
+            "replay_report",
+            report_identity(manifest["assembly_id"], digest))
         self.assertEqual(recorded, digest)
+        entry = next(e for e in self.log.entries()
+                     if e.get("kind") == "replay_report")
+        self.assertEqual(report_subject(entry), manifest["assembly_id"])
+        self.assertEqual(entry["assembly_id"], manifest["assembly_id"])
         self.assertEqual(list((self.archive.root / "replays").glob("*")), [],
                          "the report must not be sealed inside the archive")
         self.assertTrue(verify(self.archive, self.log)["ok"])
@@ -4242,8 +4257,15 @@ class TestR4OneValidatedLedgerIndexForEveryDecision(R2Case):
 
         index, contradictions = ledger_index(Log())
         self.assertEqual(contradictions, [])
+        # The assembly keys by its own identity. The report keys by content,
+        # as every external report has since round six, so that two reports
+        # of one assembly are two records; what matters here is that neither
+        # displaces the other, which was the finding this pins.
         self.assertEqual(index[("assembly", "shared")]["sha256"], "a" * 64)
-        self.assertEqual(index[("replay_report", "shared")]["sha256"], "b" * 64)
+        self.assertEqual(index[("replay_report", "b" * 64)]["sha256"],
+                         "b" * 64)
+        self.assertEqual(index[("replay_report", "b" * 64)]["id"], "shared")
+        self.assertEqual(len(index), 2)
 
 
 class TestR4StructureIsCheckedBeforeCrediting(R2Case):
@@ -4780,3 +4802,511 @@ class TestR4ExpectedResultsAreValidatedBeforeAnythingRuns(R2Case):
                          {"spec": {"dmi": 1.0 + 1e-15}}, tolerance=1e-12)
         self.assertTrue(result["identical"])
         self.assertEqual(result["nonfinite_paths"], [])
+
+
+class TestR5ASecondReportIsNotACustodyFailure(R2Case):
+    """C04-C05, C07, H06: a legitimate replay invalidated the archive.
+
+    SUPERSEDED CONTRACT, and a regression this round introduced. Round five
+    gave every custody decision one validated ledger index keyed by
+    ``(kind, id)``, so that two disagreeing records about one immutable
+    object could not be resolved by whichever line came last. That is right
+    for an archive object, which is written once.
+
+    It is wrong for an external report. A replay report is logged under the
+    id of the assembly it describes, so a second saved report -- an ordinary
+    one and a cross-interpreter one, or the same report copied elsewhere --
+    read as two competing claims about one object. The fifth independent
+    review needed no corrupted input at all: on a clean restored archive it
+    saved one more report and then got **verify 3, due 2 and replay 2**, and
+    a valid month lost its calendar credit. At ``b5d7c02``, before the index
+    existed, all three returned 0.
+
+    Reports now carry their own identity, ``<assembly>#<digest>``, and the
+    index keys external reports by content. Two different reports are two
+    records; the same report recorded twice is one. Nothing about the
+    strictness for raw objects, receipts, attempts and assemblies changes,
+    and no ledger line is ever removed to make an archive verify.
+    """
+
+    def _archive(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self.only_assembly().read_bytes())["assembly_id"]
+
+    def _ledger(self):
+        return [json.loads(line) for line in
+                (self.base / "custody" / "log").read_text().splitlines()]
+
+    def _save(self, assembly, name, *extra):
+        target = self.base / name
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  "--output", str(target), *extra,
+                                  fixtures=False)
+        return code, text, target
+
+    def _healthy(self, assembly):
+        """Verify, due and replay all still answer yes."""
+        verify = self.run_cli("verify", fixtures=False)[0]
+        due, row = self.due_row()
+        replay = self.run_cli("replay", "--assembly", assembly,
+                              fixtures=False)[0]
+        return {"verify": verify, "due": due,
+                "complete": row.get("complete"), "replay": replay}
+
+    def test_two_reports_for_one_assembly_leave_the_archive_usable(self):
+        assembly = self._archive()
+        self.assertEqual(self._healthy(assembly),
+                         {"verify": 0, "due": 0, "complete": True,
+                          "replay": 0})
+        before = self._ledger()
+        code, text, first = self._save(assembly, "first.json")
+        self.assertEqual(code, 0, text)
+        after_first = self._ledger()
+        self.assertEqual(after_first[:len(before)], before,
+                         "an existing ledger line was altered")
+        self.assertEqual(len(after_first), len(before) + 1)
+        self.assertEqual(self._healthy(assembly),
+                         {"verify": 0, "due": 0, "complete": True,
+                          "replay": 0}, text)
+
+        code, text, second = self._save(assembly, "second.json",
+                                        "--cross-interpreter")
+        self.assertEqual(code, 0, text)
+        after = self._ledger()
+        self.assertEqual(after[:len(after_first)], after_first,
+                         "an existing ledger line was altered")
+        self.assertEqual(len(after), len(after_first) + 1,
+                         "a second report should append exactly one line")
+        self.assertEqual(self._healthy(assembly),
+                         {"verify": 0, "due": 0, "complete": True,
+                          "replay": 0}, text)
+        self.assertTrue(first.exists() and second.exists())
+
+    def test_both_report_digests_are_recorded_and_match_their_bytes(self):
+        import hashlib
+        assembly = self._archive()
+        self._save(assembly, "first.json")
+        self._save(assembly, "second.json", "--cross-interpreter")
+        records = [e for e in self._ledger() if e["kind"] == "replay_report"]
+        self.assertEqual(len(records), 2, records)
+        for entry in records:
+            with self.subTest(entry=entry["id"]):
+                digest = hashlib.sha256(
+                    Path(entry["path"]).read_bytes()).hexdigest()
+                self.assertEqual(entry["sha256"], digest)
+                self.assertEqual(entry["assembly_id"], assembly)
+                self.assertTrue(entry["id"].startswith(assembly + "#"))
+        self.assertNotEqual(records[0]["id"], records[1]["id"])
+
+    def test_one_report_recorded_twice_is_an_identical_retry(self):
+        """The same bytes, logged twice, are one statement and not a conflict.
+
+        Two separate replays are two different reports -- each records when
+        it ran -- so an identical retry is constructed by repeating the
+        record itself, which is what a re-run of the logging step would do.
+        """
+        assembly = self._archive()
+        self._save(assembly, "a.json")
+        log = self.base / "custody" / "log"
+        lines = log.read_text().splitlines()
+        report_line = next(x for x in lines
+                           if json.loads(x)["kind"] == "replay_report")
+        log.write_text("\n".join(lines + [report_line]) + "\n")
+        records = [e for e in self._ledger() if e["kind"] == "replay_report"]
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["sha256"], records[1]["sha256"])
+        self.assertEqual(self._healthy(assembly),
+                         {"verify": 0, "due": 0, "complete": True,
+                          "replay": 0})
+
+    def test_two_separate_replays_are_two_distinct_records(self):
+        assembly = self._archive()
+        self._save(assembly, "a.json")
+        self._save(assembly, "b.json")
+        records = [e for e in self._ledger() if e["kind"] == "replay_report"]
+        self.assertEqual(len(records), 2)
+        self.assertNotEqual(records[0]["sha256"], records[1]["sha256"],
+                            "each replay records when it ran")
+        self.assertNotEqual(records[0]["id"], records[1]["id"])
+        self.assertEqual(self._healthy(assembly),
+                         {"verify": 0, "due": 0, "complete": True,
+                          "replay": 0})
+
+    def test_a_conflicting_assembly_record_is_still_fatal_in_either_order(self):
+        """The strictness that round five added is not relaxed.
+
+        An assembly is an immutable object: two records naming it with
+        different digests remain fatal whichever line comes first.
+        """
+        assembly = self._archive()
+        log = self.base / "custody" / "log"
+        lines = log.read_text().splitlines()
+        entry = next(json.loads(x) for x in lines
+                     if json.loads(x)["kind"] == "assembly")
+        conflict = json.dumps(dict(entry, sha256="f" * 64))
+        for position, label in ((0, "before"), (len(lines), "after")):
+            with self.subTest(order=label):
+                rewritten = list(lines)
+                rewritten.insert(position, conflict)
+                log.write_text("\n".join(rewritten) + "\n")
+                code, text = self.run_cli("verify", fixtures=False)
+                self.assertEqual(code, 3, text)
+                self.assertIn("contradicts itself", text)
+                due, row = self.due_row()
+                self.assertNotEqual(row.get("complete"), True)
+
+    def test_a_report_for_an_assembly_is_not_mistaken_for_the_assembly(self):
+        assembly = self._archive()
+        self._save(assembly, "first.json")
+        from dmi_capture.archive import Archive, ReceiptLog
+        from dmi_capture.select import ledger_index
+        archive = Archive(self.base / "archive")
+        index, contradictions = ledger_index(
+            ReceiptLog(self.base / "custody" / "log"), archive)
+        self.assertEqual(contradictions, [])
+        self.assertIn(("assembly", assembly), index)
+        self.assertEqual(index[("assembly", assembly)]["kind"], "assembly")
+
+    def test_a_simulated_archive_still_fails_the_operational_calendar(self):
+        """Nothing here loosens what a fixture capture may claim.
+
+        A fixture capture is a simulation, and `due` refuses to credit one
+        however many valid reports sit beside it.
+        """
+        self.assertEqual(self.run_cli("capture-labor", "--period", "2026-12",
+                                      create=True)[0], 0)
+        self.assertEqual(self.run_cli("capture-prices",
+                                      "--period", "2026-12")[0], 0)
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertNotEqual(row.get("complete"), True)
+
+
+class TestR5ADamagedLedgerRefusesRatherThanCrashes(R2Case):
+    """H06, C04-C05: a damaged ledger crashed instead of refusing.
+
+    SUPERSEDED CONTRACT, and a regression this round introduced. A truncated
+    final line used to give a controlled `due` refusal. After round five it
+    exited 1 with ``UnboundLocalError: cannot access local variable
+    'contradictions'``: the read raised, the handler bound ``trusted`` and
+    not ``contradictions``, and the branch below reached a name that was
+    never assigned. A JSON ``null`` row was worse -- it parses cleanly, so it
+    travelled as far as ``.get()`` and killed verify and replay with an
+    ``AttributeError``.
+
+    Record shape is now checked at the reader, once, and an unreadable
+    ledger is handled before the index is consulted. Every consumer refuses
+    in its own voice, names the damaged line, writes nothing, and repairs
+    nothing.
+    """
+
+    def _archive(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self.only_assembly().read_bytes())["assembly_id"]
+
+    def _damage(self, suffix):
+        log = self.base / "custody" / "log"
+        with log.open("a") as handle:
+            handle.write(suffix + "\n")
+        return log
+
+    def _consumers(self, assembly):
+        return {
+            "verify": lambda: self.run_cli("verify", fixtures=False),
+            "due_human": lambda: self.run_cli(
+                "due", "--period", "2026-12", "--today", "2027-01-20",
+                fixtures=False),
+            "due_json": lambda: self.run_cli(
+                "due", "--period", "2026-12", "--today", "2027-01-20",
+                "--json", fixtures=False),
+            "assemble": lambda: self.run_cli(
+                "assemble", "--period", "2026-12", fixtures=False),
+            "supersede": lambda: self.run_cli(
+                "assemble", "--period", "2026-12", "--supersedes", assembly,
+                fixtures=False),
+            "replay": lambda: self.run_cli(
+                "replay", "--assembly", assembly, fixtures=False),
+        }
+
+    def _each_consumer_refuses(self, damage):
+        assembly = self._archive()
+        log = self._damage(damage)
+        before = log.read_bytes()
+        archive_before = sorted(
+            p.name for p in (self.base / "archive").rglob("*") if p.is_file())
+        for name, call in self._consumers(assembly).items():
+            with self.subTest(consumer=name):
+                code, text = call()
+                self.assertIn(code, (2, 3), f"{name}: {text}")
+                self.assertNotIn("Traceback (most recent call last)", text)
+                self.assertNotIn("UnboundLocalError", text)
+                self.assertNotIn("AttributeError", text)
+                self.assertEqual(log.read_bytes(), before,
+                                 f"{name} rewrote the ledger")
+                self.assertEqual(
+                    sorted(p.name for p in (self.base / "archive").rglob("*")
+                           if p.is_file()),
+                    archive_before, f"{name} wrote to the archive")
+
+    def test_a_truncated_final_line_is_a_controlled_refusal(self):
+        self._each_consumer_refuses("{")
+
+    def test_a_json_null_row_is_a_controlled_refusal(self):
+        self._each_consumer_refuses("null")
+
+    def test_a_json_list_row_is_a_controlled_refusal(self):
+        self._each_consumer_refuses('["kind", "receipt"]')
+
+    def test_a_bare_string_row_is_a_controlled_refusal(self):
+        self._each_consumer_refuses('"receipt"')
+
+    def test_a_record_missing_its_fields_is_a_controlled_refusal(self):
+        self._each_consumer_refuses('{"recorded_at_utc": "2027-01-20T00:00:00Z"}')
+
+    def test_the_damaged_line_is_named(self):
+        self._archive()
+        self._damage("null")
+        code, text = self.run_cli("verify", fixtures=False)
+        self.assertEqual(code, 2, text)
+        self.assertIn("not a record", text)
+        self.assertIn("line ", text)
+
+    def test_the_human_due_table_says_why(self):
+        self._archive()
+        self._damage("{")
+        code, text = self.run_cli("due", "--period", "2026-12",
+                                  "--today", "2027-01-20", fixtures=False)
+        self.assertNotEqual(code, 0, text)
+        self.assertIn("custody ledger cannot be read", text)
+        self.assertIn("not valid JSON", text)
+
+    def test_the_json_due_output_says_why(self):
+        self._archive()
+        self._damage("{")
+        code, row = self.due_row()
+        self.assertNotEqual(code, 0)
+        self.assertNotEqual(row.get("complete"), True)
+        detail = json.dumps(row)
+        self.assertIn("custody ledger cannot be read", detail)
+
+    def test_an_intact_ledger_still_answers_yes(self):
+        """The positive control: nothing here refuses a sound archive."""
+        assembly = self._archive()
+        for name, call in self._consumers(assembly).items():
+            if name in ("assemble", "supersede"):
+                continue
+            with self.subTest(consumer=name):
+                code, text = call()
+                self.assertEqual(code, 0, f"{name}: {text}")
+
+    def test_a_blank_line_is_not_damage(self):
+        """Neighbouring case: an empty line has always been skipped."""
+        assembly = self._archive()
+        self._damage("")
+        self.assertEqual(self.run_cli("verify", fixtures=False)[0], 0)
+        self.assertEqual(
+            self.run_cli("replay", "--assembly", assembly,
+                         fixtures=False)[0], 0)
+
+
+class TestR5TheComparisonCannotAgreeAboutAValueItNeverSaw(R2Case):
+    """C07: invalid comparison data produced false agreement.
+
+    SUPERSEDED CONTRACT. The flattened comparison keyed leaves by their
+    rendered path, so a dict key spelled
+    ``inflation_contributions[0].contribution`` produced exactly the text
+    that the real nested leaf produces. One overwrote the other. The fifth
+    independent review changed a baseline contribution to 99, put the old
+    value under that literal key, and got **exit 0 with agrees: true** --
+    agreement about a number the comparison had never looked at.
+
+    Three further documents were answered rather than refused: a missing
+    ``slack_plus``, a null contribution, and a baseline replaced by one
+    unrelated field. Each exited 3, wrote a report and appended to the
+    ledger -- reporting a finding about results when the fault was in the
+    question. And an integer ``10**400`` is perfectly finite as an integer,
+    so it passed the finite check and died inside ``float()`` with an
+    OverflowError traceback at exit 1.
+
+    Paths are now structural tuples, which cannot collide however they
+    print, and the whole document is validated -- both specifications, the
+    shape of each, every nested number convertible and finite, and no field
+    name that reads as a path to somewhere else -- before any calculation
+    runs or anything is written.
+    """
+
+    def _archive(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self.only_assembly().read_bytes())["assembly_id"]
+
+    def _results(self, assembly):
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        report = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        return report["results"]
+
+    def _compare(self, assembly, results):
+        expected = self.base / "expected.json"
+        expected.write_text(json.dumps(results))
+        output = self.base / "report.json"
+        log = self.base / "custody" / "log"
+        before = log.read_bytes()
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  "--expected", str(expected),
+                                  "--output", str(output), fixtures=False)
+        return {"exit": code, "text": text, "wrote_report": output.exists(),
+                "ledger_changed": log.read_bytes() != before,
+                "tracebacks": text.count("Traceback (most recent call last)")}
+
+    def _refused(self, results, *, diagnostic):
+        assembly = self._archive()
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 2, facts["text"])
+        self.assertEqual(facts["tracebacks"], 0, facts["text"])
+        self.assertFalse(facts["wrote_report"], "a refusal wrote a report")
+        self.assertFalse(facts["ledger_changed"], "a refusal touched the log")
+        self.assertIn(diagnostic, facts["text"])
+        return facts
+
+    def test_a_field_named_like_a_nested_path_is_refused(self):
+        """The review's exact document."""
+        assembly = self._archive()
+        results = self._results(assembly)
+        leaf = results["baseline"]["inflation_contributions"][0]
+        results["baseline"]["inflation_contributions[0].contribution"] = \
+            leaf["contribution"]
+        leaf["contribution"] = 99
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 2, facts["text"])
+        self.assertEqual(facts["tracebacks"], 0)
+        self.assertFalse(facts["wrote_report"])
+        self.assertFalse(facts["ledger_changed"])
+        self.assertIn("CAPTURE_EXPECTED_AMBIGUOUS_FIELD", facts["text"])
+
+    def test_the_two_locations_no_longer_share_a_comparison_key(self):
+        """The comparator itself, independently of the CLI's validation."""
+        from dmi_capture.replay import _flatten, render_path
+        document = {"inflation_contributions": [{"contribution": 99}],
+                    "inflation_contributions[0].contribution": 2.6}
+        flat = _flatten(document)
+        self.assertEqual(len(flat), 2, flat)
+        self.assertEqual(
+            sorted(render_path(k) for k in flat),
+            ["inflation_contributions[0].contribution"] * 2,
+            "the two paths still render alike, which is the point")
+        self.assertEqual(sorted(flat.values()), [2.6, 99])
+
+    def test_a_missing_specification_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results.pop("slack_plus")
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 2, facts["text"])
+        self.assertFalse(facts["wrote_report"])
+        self.assertFalse(facts["ledger_changed"])
+        self.assertIn("CAPTURE_EXPECTED_SPECIFICATIONS", facts["text"])
+
+    def test_a_null_contribution_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["inflation_contributions"][0]["contribution"] = None
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 2, facts["text"])
+        self.assertEqual(facts["tracebacks"], 0)
+        self.assertFalse(facts["wrote_report"])
+        self.assertFalse(facts["ledger_changed"])
+        self.assertIn("CAPTURE_EXPECTED_STRUCTURE", facts["text"])
+
+    def test_a_specification_replaced_by_one_unrelated_field_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"] = {"something": 1}
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 2, facts["text"])
+        self.assertFalse(facts["wrote_report"])
+        self.assertFalse(facts["ledger_changed"])
+        self.assertIn("CAPTURE_EXPECTED_STRUCTURE", facts["text"])
+
+    def test_an_integer_with_no_float_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["inflation_contributions"][0]["contribution"] = \
+            10 ** 400
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 2, facts["text"])
+        self.assertEqual(facts["tracebacks"], 0, facts["text"])
+        self.assertNotIn("OverflowError", facts["text"])
+        self.assertFalse(facts["wrote_report"])
+        self.assertFalse(facts["ledger_changed"])
+        self.assertIn("CAPTURE_EXPECTED_NOT_FINITE", facts["text"])
+
+    def test_nan_and_both_infinities_are_still_refused(self):
+        """The fourth review's cases, unchanged by this round's work."""
+        assembly = self._archive()
+        results = self._results(assembly)
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(value=literal):
+                raw = json.dumps(results).replace(
+                    json.dumps(
+                        results["baseline"]["inflation_contributions"][0]
+                        ["contribution"]),
+                    literal, 1)
+                expected = self.base / "expected.json"
+                expected.write_text(raw)
+                output = self.base / f"report-{literal}.json"
+                code, text = self.run_cli(
+                    "replay", "--assembly", assembly, "--expected",
+                    str(expected), "--output", str(output), fixtures=False)
+                self.assertEqual(code, 2, text)
+                self.assertFalse(output.exists())
+
+    def test_a_matching_document_still_agrees(self):
+        """Positive control: exit 0, a written report, agrees true."""
+        assembly = self._archive()
+        facts = self._compare(assembly, self._results(assembly))
+        self.assertEqual(facts["exit"], 0, facts["text"])
+        self.assertTrue(facts["wrote_report"])
+        report = json.loads((self.base / "report.json").read_bytes())
+        self.assertIs(report["agrees"], True)
+
+    def test_a_genuine_disagreement_is_still_reported_as_one(self):
+        """Positive control: exit 3, a written report, agrees false.
+
+        A disagreement and a refusal must stay distinguishable: 3 writes its
+        finding, 2 writes nothing at all.
+        """
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["inflation_contributions"][0]["contribution"] += 1
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 3, facts["text"])
+        self.assertTrue(facts["wrote_report"])
+        report = json.loads((self.base / "report.json").read_bytes())
+        self.assertIs(report["agrees"], False)
+        paths = [d["path"] for d in
+                 report["comparisons"]["baseline"]["differences"]]
+        self.assertIn("inflation_contributions[0].contribution", paths)
+
+    def test_the_displayed_values_and_ranking_are_still_compared(self):
+        """Neighbouring case: a sub-tolerance change a reader would see."""
+        assembly = self._archive()
+        results = self._results(assembly)
+        groups = results["baseline"]["dmi_by_group"]
+        groups[0]["dmi"], groups[1]["dmi"] = groups[1]["dmi"], groups[0]["dmi"]
+        facts = self._compare(assembly, results)
+        self.assertEqual(facts["exit"], 3, facts["text"])
+
+    def test_the_comparator_independently_refuses_a_nonfinite_operand(self):
+        """One guard in the caller is one guard."""
+        from dmi_capture.replay import compare
+        left = {"baseline": {"inflation_contributions": [{"contribution": 2.6}]}}
+        right = {"baseline": {"inflation_contributions":
+                              [{"contribution": float("nan")}]}}
+        result = compare(left, right, tolerance=1e-12)
+        self.assertFalse(result["identical"])
+        self.assertEqual(result["nonfinite_paths"],
+                         ["baseline.inflation_contributions[0].contribution"])
