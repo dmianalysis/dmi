@@ -16,6 +16,27 @@ first capture into a new archive also needs `--create-archive`: an absent
 destination is refused rather than invented, because the commonest way to lose
 a month is to capture it into a directory you mistyped.
 
+### What has and has not been exercised
+
+This is a runbook, not a report of work done. **No live acquisition has been
+performed.** Everything evidenced for this change ran on synthetic fixtures,
+or on the operational code path with its transport replaced — which the archive
+records as a simulation, and which `due` refuses to credit against the real
+calendar.
+
+So four claims stay separate, and only the first two are evidenced:
+
+| claim | status |
+| --- | --- |
+| the proposed code is tested | evidenced, offline, on both interpreters |
+| live publication is blocked | evidenced; the hold is in force |
+| archive retention is enforced | **not** evidenced — see the custody note below |
+| live acquisition is demonstrated | **not** evidenced — never attempted |
+
+Running a command from this file against the real API is a decision for the
+operator, on a date of their choosing. Nothing here says to do it now, and this
+change does not do it.
+
 ## Why the pipeline cannot do this
 
 `dmi_pipeline.agents.bls_api_client.fetch_cpi_data` parses first. It calls
@@ -352,6 +373,24 @@ replacement and deletion shown to be refused and one restoration exercised.
 What the separation *does* buy, today, is the tamper check: the suite rewrites
 a payload together with its own manifest, and only the independently held log
 notices. That is real and it is not retention.
+
+### This requirement is open, and no local test can close it
+
+Proving independent custody needs a backend whose write access is held by
+someone other than the process under test: routine-writer replacement refused,
+deletion refused, one restoration exercised. No such backend is available to
+this work, so the requirement is recorded **open** rather than approximated.
+
+A test that sets permissions and then observes them is not the proof. Whatever
+this process can set, it can unset. Two directories under one account,
+writable with one set of credentials, demonstrate the *shape* of custody and
+none of its substance — **same-account permissions prove only simulation**. A
+local test that passed would be measuring its own setup.
+
+So `verify` reports `independent_receipt_custody: unverified` and
+`production_write_once_retention: unverified`, and will keep reporting both
+until an owner provisions the backend. Neither is a defect in this change, and
+neither is closed by it.
 
 One provenance limitation is recorded in every assembly rather than papered
 over: `data/raw/` in this repository holds only `.gitkeep`, so the CE workbook

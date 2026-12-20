@@ -161,16 +161,56 @@ Reviewed code cannot protect what reviewed code does not run.
   runs that ref's workflow. The reviewed-source check refuses when the *gate* on
   that ref differs — but a ref with no gate at all has nothing to refuse.
 * **GitHub's workflow registry.** It outlives the file:
-  `.github/workflows/diag_fp_origin.yml` is still registered `active` though it
-  exists on no ref.
+  `.github/workflows/diag_fp_origin.yml` is still *registered* though it exists
+  on no ref. Registration and enablement are separate — see the observation
+  below.
 * **Administrators, and anyone who can push to `main`.**
-* **The live host.** The deploy key still works.
+* **The live host**, to whatever extent its credential remains usable. That is
+  not observable from this repository; see below.
 
 Each of those needs an independent control — disabling the workflow, a ruleset
 on `main`, moving the `IFASTNET_*` secrets behind a required reviewer, or
 revoking the key at the host. See the owner containment checklist in the private
 evidence packet. **An unverified external block is a merge blocker**, not a
 residual note.
+
+### What was shown, and when
+
+Two different things, kept apart, because an earlier revision of this file
+stated the first as though it were the second.
+
+**Dated owner evidence.** On 2026-12-19 the owner's containment checklist was
+completed for the identified routes and **passed**. That is a record of a check
+made on that date, by someone with the access to make it. It is not a
+continuing guarantee, and nothing in this repository re-establishes it.
+
+**Current observation, from this repository, read-only.** As observed on
+2026-12-20, the workflow registry reports six workflows `disabled_manually` —
+`deploy_production.yml`, `deploy_web_dashboard.yml`, `deploy_wp_plugins.yml`,
+`diag_fp_origin.yml`, `inventory_withdrawn_core.yml` and `monthly_dmi.yml` —
+and four `active`: `monthly_release_watchdog.yml`, `pr_ci.yml`,
+`release_gate_reminder.yml` and `verify_core_withdrawal_public.yml`.
+
+Three consequences, stated plainly because earlier revisions of this file got
+them wrong:
+
+* The floating-point diagnostic is **not** enabled. An earlier revision said it
+  was registered `active`; it is registered and disabled.
+* Merging this pull request does **not** deploy anything. All three deployment
+  workflows are disabled at the registry, so a merge reaches no host. An earlier
+  revision described deployment as following from a merge.
+* Whether the host credential is still usable is **not** observable from here.
+  An earlier revision asserted that it works. The dated checklist above is the
+  evidence for the routes it covered, on the date it was run; this file makes no
+  present-tense claim about the key.
+
+Workflow states are owner-changeable at any moment and carry no review. Before
+the merge decision, repeat the read-only registry check above and compare it
+with this list. A disabled workflow is a setting, not a property of the code,
+and re-enabling one is a single click that leaves no trace in the diff.
+
+Nothing here authorizes changing a workflow's state, enabling a workflow, or
+contacting the host.
 
 ## Operating while held
 
