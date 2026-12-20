@@ -213,7 +213,9 @@ class FakeGitHub:
     # -- builders --------------------------------------------------------
     def run(self, run_id, created, event="schedule", conclusion="success",
             failed_step=None, data_source="live", status="completed", branch="main",
-            attempt=1, hold=None, hold_step_conclusion="success", prepared=None):
+            attempt=1, hold=None, hold_step_conclusion="success", prepared=None,
+            path=None, head_sha=None, job_head_sha=None, job_status="completed",
+            job_conclusion=None, hold_steps=1):
         """One workflow run.
 
         ``hold`` is the gate job's log, or ``None`` for a run that predates the
@@ -221,14 +223,25 @@ class FakeGitHub:
         skipped, which is what GitHub records for a job whose `if:` was false,
         unless ``prepared`` says otherwise.
         """
+        # GitHub sends `path` and `head_sha` on every run, and `head_sha`
+        # and `status` on every job. This fake omitted all of them, which is
+        # why the watchdog could read a run of monthly_dmi.yml.backup, or a
+        # cancelled gate job, as a clean hold: the fields that would have
+        # contradicted it were never there to compare.
+        sha = head_sha if head_sha is not None else "c" * 40
         self.runs.append({"id": run_id, "event": event, "status": status,
                           "conclusion": conclusion if status == "completed" else None,
                           "created_at": created, "head_branch": branch,
-                          "run_attempt": attempt,
+                          "run_attempt": attempt, "head_sha": sha,
+                          "path": wd.WORKFLOW_PATH if path is None else path,
                           "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}"})
         jobs = []
         if hold is not None or hold_step_conclusion != "success":
-            jobs.append(self._hold_job(run_id, hold, hold_step_conclusion))
+            jobs.append(self._hold_job(
+                run_id, hold, hold_step_conclusion,
+                head_sha=sha if job_head_sha is None else job_head_sha,
+                status=job_status, conclusion=job_conclusion,
+                hold_steps=hold_steps))
         if prepared is None:
             prepared = hold is None and hold_step_conclusion == "success"
         if prepared:
@@ -239,7 +252,8 @@ class FakeGitHub:
                          "steps": [], "id": run_id * 10})
         self.jobs[run_id] = jobs
 
-    def _hold_job(self, run_id, log, step_conclusion):
+    def _hold_job(self, run_id, log, step_conclusion, *, head_sha="c" * 40,
+                  status="completed", conclusion=None, hold_steps=1):
         job_id = run_id * 10 + 1
         steps = [{"name": "Set up job", "conclusion": "success"}]
         state = "success"
@@ -252,10 +266,17 @@ class FakeGitHub:
                 steps.append({"name": name, "conclusion": step_conclusion})
                 continue
             steps.append({"name": name, "conclusion": "success"})
+            if name == wd.HOLD_STEP:
+                # A job that declares the gate step more than once, which is
+                # contradictory evidence rather than a stronger claim.
+                for _ in range(hold_steps - 1):
+                    steps.append({"name": name, "conclusion": "skipped"})
         if log is not None:
             self.logs[job_id] = log
         return {"name": wd.HOLD_JOB,
-                "conclusion": "success" if state == "success" else state,
+                "conclusion": conclusion if conclusion is not None
+                else ("success" if state == "success" else state),
+                "status": status, "head_sha": head_sha,
                 "steps": steps, "id": job_id}
 
     def pr(self, number, period, created, merged_at=None, state="open", closed_at=None,

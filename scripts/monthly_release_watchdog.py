@@ -435,6 +435,13 @@ class RunEvidence:
     source_evidence: Optional[str] = None
     #: Which attempt of this run GitHub last recorded.
     attempt: int = 0
+    #: The workflow file this run was started from, and the revision it ran.
+    #: GitHub sends both on every run. The watchdog read neither, so a run
+    #: of monthly_dmi.yml.backup was accepted as evidence about
+    #: monthly_dmi.yml, and a gate job built from a different revision than
+    #: the run it belongs to went unnoticed.
+    path: str = ""
+    head_sha: str = ""
     #: Publication-hold evidence, from the gate job's steps and its log.
     hold_step_conclusion: Optional[str] = None
     hold_job_id: Optional[int] = None
@@ -443,6 +450,13 @@ class RunEvidence:
     #: independent review suppressed an alert by renaming the emitting job.
     hold_step_jobs: list = field(default_factory=list)
     hold_job_name: Optional[str] = None
+    hold_job_conclusion: Optional[str] = None
+    hold_job_status: Optional[str] = None
+    hold_job_head_sha: Optional[str] = None
+    #: How many steps named HOLD_STEP the gate job declared. More than one is
+    #: contradictory evidence and must be seen before the steps are indexed
+    #: by name, because a dict keeps only the last of them.
+    hold_step_count: int = 0
     hold_receipt: Optional[dict] = None
     hold_problems: list = field(default_factory=list)
 
@@ -559,6 +573,18 @@ def _select_hold_job(run: RunEvidence) -> None:
         run.hold_job_name = named[0]["name"]
         run.hold_job_id = named[0]["id"]
         run.hold_step_conclusion = named[0]["step_conclusion"]
+        run.hold_job_conclusion = named[0]["job_conclusion"]
+        run.hold_job_status = named[0]["job_status"]
+        run.hold_job_head_sha = named[0]["job_head_sha"]
+        run.hold_step_count = named[0]["step_count"]
+        if run.hold_step_count != 1:
+            run.hold_problems.append(
+                f"run {run.id}: {HOLD_JOB!r} declares {run.hold_step_count} "
+                f"steps named {HOLD_STEP!r}, concluding "
+                + ", ".join(repr(c) for c in named[0]["step_conclusions"])
+                + ". One decision needs one step: contradictory steps of the "
+                "same name are refused rather than resolved, because reading "
+                "them by name keeps only the last.")
         return
     # Leave hold_step_conclusion None so the receipt check refuses, and say
     # why in terms the operator can act on.
@@ -593,16 +619,26 @@ def _run_details(gh: GitHubClient, run: RunEvidence) -> None:
         raise WatchdogError(f"run {run.id}: jobs listing is malformed")
     for job in jobs:
         steps = job.get("steps") or []
+        # Count the gate step before collapsing the steps into a mapping. A
+        # dict keeps only the last step of a given name, so a job declaring
+        # the gate twice with conflicting conclusions reads as whichever came
+        # last: the independent review inserted a second, skipped gate step
+        # and the watchdog reported a clean hold.
+        hold_steps = [st for st in steps if st.get("name") == HOLD_STEP]
         by_name = {s.get("name"): s.get("conclusion") for s in steps}
         if FETCH_STEP in by_name:
             run.data_source = {"skipped": "fixture", None: None}.get(by_name[FETCH_STEP], "live")
         if by_name.get(CREATE_PR_STEP) == "success":
             run.opened_pr = True
-        if HOLD_STEP in by_name:
+        if hold_steps:
             run.hold_step_jobs.append(
                 {"name": job.get("name"), "id": job.get("id"),
                  "step_conclusion": by_name[HOLD_STEP],
-                 "job_conclusion": job.get("conclusion")})
+                 "step_conclusions": [st.get("conclusion") for st in hold_steps],
+                 "step_count": len(hold_steps),
+                 "job_conclusion": job.get("conclusion"),
+                 "job_status": job.get("status"),
+                 "job_head_sha": job.get("head_sha")})
         if job.get("conclusion") == "failure" and run.failed_job is None:
             run.failed_job = job.get("name")
             run.failed_job_id = job.get("id")
@@ -636,7 +672,8 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
             id=raw["id"], url=raw.get("html_url", ""), event=raw.get("event", ""),
             status=raw.get("status", ""), conclusion=raw.get("conclusion"),
             created_at=created, branch=raw.get("head_branch") or "",
-            attempt=int(raw.get("run_attempt") or 1))
+            attempt=int(raw.get("run_attempt") or 1),
+            path=raw.get("path") or "", head_sha=raw.get("head_sha") or "")
         if run.event == "schedule" and created >= scheduled_at(as_of) - timedelta(hours=12):
             ev.scheduled_runs.append(run)
         elif run.event == "workflow_dispatch":
@@ -773,6 +810,17 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
     if run.branch != DEFAULT_BRANCH:
         problems.append(f"run {run.id} ran on branch {run.branch!r}, not "
                         f"{DEFAULT_BRANCH!r}")
+    # The run must be this workflow, at a revision the job agrees with. Both
+    # come from GitHub on every run; neither was being read.
+    if run.path != WORKFLOW_PATH:
+        problems.append(f"run {run.id} was started from {run.path!r}, not "
+                        f"{WORKFLOW_PATH}. The comparison is exact: a copy "
+                        "such as a '.backup' is a different workflow, and a "
+                        "hold it reports is a hold on that copy")
+    if not run.head_sha:
+        problems.append(f"run {run.id}: GitHub recorded no head revision for "
+                        "it, so the receipt cannot be bound to the code that "
+                        "ran")
     if run.hold_step_conclusion is None:
         problems.append(f"run {run.id} has no {HOLD_STEP!r} step, so no hold "
                         "decision was taken in it")
@@ -781,6 +829,27 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
         problems.append(f"run {run.id}: {HOLD_STEP!r} concluded "
                         f"{run.hold_step_conclusion!r}, so the hold decision "
                         "did not complete")
+        return
+    # One successful completed gate JOB, as well as one successful step. A
+    # cancelled job can carry a step that had already concluded 'success';
+    # the step says the decision was reached, the job says whether it stood.
+    if run.hold_job_status != "completed":
+        problems.append(f"run {run.id}: {HOLD_JOB!r} is recorded as "
+                        f"{run.hold_job_status!r}, not 'completed'; an "
+                        "unfinished gate job is not evidence that the gate held")
+        return
+    if run.hold_job_conclusion != "success":
+        problems.append(f"run {run.id}: {HOLD_JOB!r} concluded "
+                        f"{run.hold_job_conclusion!r}, not 'success'. A "
+                        "cancelled or failed gate job leaves the cycle "
+                        "undecided, whatever its steps had reached")
+        return
+    if run.hold_job_head_sha and run.head_sha and \
+            run.hold_job_head_sha != run.head_sha:
+        problems.append(f"run {run.id}: {HOLD_JOB!r} reports revision "
+                        f"{run.hold_job_head_sha!r} while the run is recorded "
+                        f"against {run.head_sha!r}. A gate decision taken on "
+                        "one revision is not evidence about another")
         return
     if run.hold_receipt is None:
         problems.append(f"run {run.id}: the gate step succeeded but its job log "
