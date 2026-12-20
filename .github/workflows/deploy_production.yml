@@ -76,21 +76,83 @@ jobs:
   # -------------------------------------------------------------------
   authorize:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       production: ${{ steps.decide.outputs.production }}
+      publication_permitted: ${{ steps.hold.outputs.publication_permitted }}
+      hold_decision: ${{ steps.hold.outputs.decision }}
+      hold_diagnostic: ${{ steps.hold.outputs.diagnostic }}
       sha: ${{ github.sha }}
     steps:
+      # PUBLICATION HOLD. The gate runs here, inside the one job that decides
+      # authorization, so there is still exactly one place production is
+      # decided — and it now has to ask a reviewed policy first. This job
+      # holds `contents: read`, reads no IFASTNET secret and installs
+      # nothing, so the question is settled before any credential exists.
+      - name: Checkout triggering commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Decide against the publication hold
+        id: hold
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DMI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # A push to `main` is automatic, so it is RECORDED as a held cycle
+          # and the run continues to its inert staging checks. An explicit
+          # production dispatch is REFUSED, because a forbidden request must
+          # not finish looking like a successful publication. Either way the
+          # answer is the same: no production authority.
+          #
+          # continue-on-error keeps the refusal visible as a failed step while
+          # letting `decide` below record the withheld authorization; the job
+          # is marked failed by the final step when the request was refused.
+          if [ "$EVENT_NAME" = "push" ]; then
+            REQUESTED_BY="push"
+          else
+            REQUESTED_BY="dispatch"
+          fi
+          python3 -m scripts.publication_hold decide \
+            --action deploy_production \
+            --requested-by "$REQUESTED_BY" \
+            --period-from latest-release \
+            --require-reviewed-source
+
       - name: Decide production authorization
         id: decide
         env:
           INPUT_PRODUCTION: ${{ github.event.inputs.production }}
           EVENT_NAME: ${{ github.event_name }}
+          HOLD_PERMITTED: ${{ steps.hold.outputs.publication_permitted }}
+          HOLD_DECISION: ${{ steps.hold.outputs.decision }}
+          HOLD_DIAGNOSTIC: ${{ steps.hold.outputs.diagnostic }}
         run: |
-          # A push to `main` is a reviewed, merged change: that is the
-          # one event that confers automatic authority, and it does so
-          # here and nowhere else. Manual dispatch requires an explicit
-          # opt-in and defaults to dry-run.
-          if [ "$EVENT_NAME" = "push" ]; then
+          # SUPERSEDED CONTRACT. Until the publication hold, a push to `main`
+          # conferred production authority on its own: `EVENT_NAME = push`
+          # meant `production=true`, and no reviewed artifact had to agree.
+          # That is the branch below, and it is now unreachable — the hold is
+          # consulted first and withholds authorization in every case. The
+          # branch is kept so the contract a future lift restores stays
+          # reviewed, and so tests/test_monthly_workflow_safety.py keeps
+          # pinning it.
+          #
+          # Fail closed: a hold step that produced no decision at all (crashed,
+          # was cancelled, could not verify its own source) is treated exactly
+          # like a hold.
+          if [ "$HOLD_PERMITTED" != "true" ]; then
+            PROD="false"
+            echo "Publication hold: decision='${HOLD_DECISION:-none}'" \
+                 "diagnostic='${HOLD_DIAGNOSTIC:-none}'."
+            echo "Production authorization is WITHHELD for ${{ github.sha }}."
+            echo "  No SSH material is installed and no rsync runs."
+            echo "  The staging tree is still built and verified, inertly."
+          elif [ "$EVENT_NAME" = "push" ]; then
             PROD="true"
           else
             case "${INPUT_PRODUCTION:-false}" in
@@ -100,6 +162,32 @@ jobs:
           fi
           echo "production=$PROD" >> "$GITHUB_OUTPUT"
           echo "Event: $EVENT_NAME -> production=$PROD (commit ${{ github.sha }})"
+
+      - name: Fail an explicitly refused production request
+        env:
+          HOLD_DECISION: ${{ steps.hold.outputs.decision }}
+          HOLD_DIAGNOSTIC: ${{ steps.hold.outputs.diagnostic }}
+          HOLD_OUTCOME: ${{ steps.hold.outcome }}
+        run: |
+          # An explicit request for a held action must not end green.
+          if [ "$HOLD_DECISION" = "refused" ]; then
+            echo "::error::Production deployment was requested explicitly and"
+            echo "::error::refused by the publication hold ($HOLD_DIAGNOSTIC)."
+            exit 1
+          fi
+          if [ "$HOLD_DECISION" = "policy_error" ]; then
+            echo "::error::The publication hold policy could not be used"
+            echo "::error::($HOLD_DIAGNOSTIC). This is a configuration fault,"
+            echo "::error::not a deliberate hold. Nothing was deployed."
+            exit 1
+          fi
+          if [ -z "$HOLD_DECISION" ]; then
+            echo "::error::The publication hold produced no decision"
+            echo "::error::(step outcome: ${HOLD_OUTCOME:-unknown}). Treated as"
+            echo "::error::held; nothing was deployed."
+            exit 1
+          fi
+          echo "Publication hold recorded: $HOLD_DECISION ($HOLD_DIAGNOSTIC)."
 
   # -------------------------------------------------------------------
   # Full public data surface.
@@ -222,10 +310,29 @@ jobs:
             "$IFASTNET_SSH_USER@$IFASTNET_SSH_HOST:/home/agiraces/dmianalysis/"
 
       - name: Deployment summary
+        env:
+          HOLD_DECISION: ${{ needs.authorize.outputs.hold_decision }}
+          HOLD_DIAGNOSTIC: ${{ needs.authorize.outputs.hold_diagnostic }}
         run: |
           PERIOD=$(python -c "import json; print(json.load(open('data/outputs/latest.json'))['releases'][0]['release_id'])")
           if [ "${{ needs.authorize.outputs.production }}" = "true" ]; then
             echo "Site deployment complete for period $PERIOD."
+          elif [ "$HOLD_DECISION" = "held" ]; then
+            # A truthful held outcome: say what was withheld, not merely that
+            # a step was skipped.
+            echo "PUBLICATION HELD for period $PERIOD ($HOLD_DIAGNOSTIC)."
+            echo "  staging built and verified : yes"
+            echo "  SSH material installed     : no"
+            echo "  rsync to the live host     : no"
+            echo "  live site changed          : no"
+            {
+              echo "### Deployment held"
+              echo
+              echo "Period \`$PERIOD\` was NOT deployed. The publication hold"
+              echo "withheld production authorization ($HOLD_DIAGNOSTIC)."
+              echo "The staging tree was built and verified inside the runner"
+              echo "and discarded with it. Nothing was uploaded."
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Dry-run complete (nothing deployed) for period $PERIOD."
           fi
@@ -236,6 +343,10 @@ jobs:
   # -------------------------------------------------------------------
   deploy-wp-plugins:
     needs: [ authorize, deploy-site ]
+    # `secrets: inherit` cannot be made conditional, so the whole call is.
+    # While the publication hold is in force this job never starts, and the
+    # four IFASTNET_* secrets are never handed to the component at all.
+    if: needs.authorize.outputs.publication_permitted == 'true'
     uses: ./.github/workflows/deploy_wp_plugins.yml
     with:
       production: ${{ needs.authorize.outputs.production == 'true' }}

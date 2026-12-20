@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dmianalysis.com/schemas/publication_hold.schema.json",
+  "title": "DMI publication hold policy",
+  "description": "The single version-controlled statement of the publication hold. scripts/publication_hold.py validates the same document in code, because the gate must run on the runner's bare interpreter before any dependency is installed and cannot import a JSON-Schema library. This schema exists so the document is also checkable by ordinary tooling; the code is the enforcement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "state",
+    "declared_by",
+    "declared_at_utc",
+    "reason",
+    "scope",
+    "held_actions",
+    "permitted_actions",
+    "lift_requires"
+  ],
+  "properties": {
+    "schema_version": { "const": "dmi.publication_hold/1" },
+    "state": {
+      "const": "held",
+      "description": "The only state this version implements. Any other value is a configuration error that still refuses publication; releasing the hold is a reviewed code change, not a policy edit."
+    },
+    "declared_by": { "type": "string", "minLength": 1 },
+    "declared_at_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "reason": { "type": "string", "minLength": 1 },
+    "scope": { "type": "string", "minLength": 1 },
+    "held_actions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["deploy_dashboard", "deploy_production", "deploy_wp_plugins", "prepare_release"] },
+      "minItems": 4
+    },
+    "permitted_actions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["build_staging", "capture", "monitor", "replay", "validate"] },
+      "minItems": 5
+    },
+    "lift_requires": { "type": "string", "minLength": 1 },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}

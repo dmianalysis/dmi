@@ -1,4 +1,21 @@
 # .github/workflows/release_gate_reminder.yml
+#
+# PUBLICATION HOLD. This workflow used to tell the owner, every day, to
+# "review the release PR and either merge it or close it if publication should
+# be withheld". Under a publication hold that is an invitation to publish, sent
+# on a timer, by the repository itself — the one message a hold must not send.
+#
+# So the reminder is now gated. The `hold` job asks the reviewed policy whether
+# publication is permitted; `remind` runs only if it is, which while the hold
+# is in force it never is. Nothing is commented on any pull request.
+#
+# The gate is deliberately non-fatal here. Suppressing a reminder is never the
+# dangerous direction, so a policy fault suppresses it too, loudly, in the run
+# summary, rather than failing a daily job. What the gate must NOT do is hide
+# an unexpected release: the `hold` job reports every open release pull request
+# it can see, read-only, so a release appearing during the hold is visible in
+# the same place the reminder used to be. Classifying one is somebody else's
+# job; this workflow only lists what it sees and comments on nothing.
 
 name: DMI Release Gate Reminder
 
@@ -7,13 +24,89 @@ on:
     - cron: '15 14 * * *'
   workflow_dispatch:
 
+# Read-only at the workflow level. Only `remind` carries pull-request write,
+# and the hold stops it starting.
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
-  remind:
+  hold:
+    name: Publication hold
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      diagnostic: ${{ steps.gate.outputs.diagnostic }}
+      publication_permitted: ${{ steps.gate.outputs.publication_permitted }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Decide against the publication hold
+        id: gate
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DMI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REQUESTED_BY: ${{ github.event_name == 'schedule' && 'schedule' || 'dispatch' }}
+        run: |
+          # The reminder chases a release towards merge, so the question it has
+          # to ask is whether a release may be published at all.
+          python3 -m scripts.publication_hold decide \
+            --action prepare_release \
+            --requested-by "$REQUESTED_BY" \
+            --period-from previous-month \
+            --require-reviewed-source
+
+      - name: Report open release pull requests without inviting a merge
+        if: steps.gate.outputs.publication_permitted != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HOLD_DECISION: ${{ steps.gate.outputs.decision }}
+          HOLD_DIAGNOSTIC: ${{ steps.gate.outputs.diagnostic }}
+        run: |
+          set -o pipefail
+          OPEN=$(gh pr list --repo "$GH_REPO" --state open \
+                   --label release --label not-deployed \
+                   --json number,title,url,createdAt) || OPEN="unavailable"
+          {
+            echo "### Release reminders are suppressed"
+            echo
+            echo "Publication hold: decision=\`${HOLD_DECISION:-none}\`," \
+                 "diagnostic=\`${HOLD_DIAGNOSTIC:-none}\`."
+            echo
+            echo "No pull request was commented on. While the hold is in force"
+            echo "a reminder to merge a release would be an invitation to"
+            echo "publish, so the reminder job did not start."
+            echo
+            echo "Open release pull requests visible to this job:"
+            echo
+            echo '```json'
+            echo "$OPEN"
+            echo '```'
+            echo
+            echo "An open release pull request during the hold is NOT"
+            echo "expected. The daily missing-release check classifies it"
+            echo "separately as UNEXPECTED_RELEASE_DURING_HOLD and raises an"
+            echo "alert; this listing exists so a release appearing during the"
+            echo "hold is visible where the reminder used to be, and is never"
+            echo "hidden by the suppression."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+
+  remind:
+    needs: hold
+    # Never true while the publication hold is in force.
+    if: needs.hold.outputs.publication_permitted == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - name: Remind on unattended release PRs

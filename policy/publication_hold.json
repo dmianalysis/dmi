@@ -1,0 +1,26 @@
+{
+  "schema_version": "dmi.publication_hold/1",
+  "state": "held",
+  "declared_by": "Thomas C. Williams",
+  "declared_at_utc": "2026-12-19T00:00:00Z",
+  "reason": "The 2023 expenditure weights in force for every published v0.1.12 release were built by an extractor that summed CE parent rows together with their own descendants and omitted Alcoholic beverages. No public release, restatement or methodology activation is authorized while that is unresolved.",
+  "scope": "Every mechanism in this repository that can prepare public output, open a release pull request, upload data to the live host, or invite publication.",
+  "held_actions": [
+    "deploy_dashboard",
+    "deploy_production",
+    "deploy_wp_plugins",
+    "prepare_release"
+  ],
+  "permitted_actions": [
+    "build_staging",
+    "capture",
+    "monitor",
+    "replay",
+    "validate"
+  ],
+  "lift_requires": "A separate, separately reviewed change authorized by the owner. The enforcement code in scripts/publication_hold.py contains no branch that grants publication authority, so editing this file alone cannot lift the hold; a policy that declares any state other than \"held\" is a configuration error and still refuses.",
+  "notes": [
+    "No expiry field exists and none is supported. An unrecognized key makes this policy unsupported, which refuses publication with a configuration diagnostic rather than a hold diagnostic.",
+    "held_actions and permitted_actions must equal the vocabularies compiled into scripts/publication_hold.py. They are restated here so one reviewed file shows the whole decision surface; a disagreement is reported as an ambiguous policy."
+  ]
+}

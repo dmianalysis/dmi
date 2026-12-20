@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dmianalysis.com/schemas/replay_report.schema.json",
+  "title": "DMI offline replay report",
+  "description": "One recomputation of both specifications from an archived assembly, in a fresh directory with the network denied, no API key, no staging tree and the live U-6 fallback replaced by a function that raises. The report's own digest is recorded separately from the archive, so a reader can tell whether the report was edited after the fact.",
+  "type": "object",
+  "required": [
+    "agrees_with_reference",
+    "api_key",
+    "archive_verified",
+    "assembly_id",
+    "base_period",
+    "cell_count",
+    "compared",
+    "eligible_for_publication",
+    "environment_verified",
+    "inputs",
+    "network",
+    "reference_independent",
+    "reference_period",
+    "replayed_at_utc",
+    "results",
+    "schema_version",
+    "selected_receipts",
+    "selection_digest",
+    "simulated",
+    "source_mode",
+    "specifications",
+    "staging_tree",
+    "tolerance",
+    "u6_live_fallback",
+    "weights_binding"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "dmi.replay_report/1"
+    },
+    "replayed_at_utc": {
+      "type": "string"
+    },
+    "assembly_id": {
+      "type": "string"
+    },
+    "reference_period": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "base_period": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "workdir": {
+      "type": "string"
+    },
+    "archive_root": {
+      "type": "string"
+    },
+    "receipt_log": {
+      "type": "string"
+    },
+    "archive_verified": {
+      "description": "A replay against an archive that does not verify is refused before it starts, so this is always true in a report that exists.",
+      "const": true
+    },
+    "archive_checked": {
+      "type": "object"
+    },
+    "inputs": {
+      "type": "object",
+      "required": [
+        "cpi",
+        "u3",
+        "u6"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "cpi": {
+          "$ref": "#/$defs/input"
+        },
+        "u3": {
+          "$ref": "#/$defs/input"
+        },
+        "u6": {
+          "$ref": "#/$defs/input"
+        }
+      }
+    },
+    "selection_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "selection_digest_matches_assembly": {
+      "type": "boolean"
+    },
+    "cell_count": {
+      "const": 18
+    },
+    "weights_binding": {
+      "type": "object"
+    },
+    "network": {
+      "const": "denied"
+    },
+    "api_key": {
+      "const": "removed from the environment for the duration"
+    },
+    "u6_live_fallback": {
+      "const": "replaced with a function that raises"
+    },
+    "staging_tree": {
+      "const": "absent; the workdir was created empty"
+    },
+    "specifications": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "baseline",
+          "slack_plus"
+        ]
+      },
+      "minItems": 2,
+      "uniqueItems": true
+    },
+    "results": {
+      "type": "object",
+      "required": [
+        "baseline",
+        "slack_plus"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {
+          "type": "object"
+        },
+        "slack_plus": {
+          "type": "object"
+        }
+      }
+    },
+    "comparisons": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "compared": {
+      "type": "boolean"
+    },
+    "agrees": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "tolerance": {
+      "description": "0.0 for a same-interpreter replay, which must be bit-identical. The documented cross-interpreter tolerance applies only where two interpreters or two CPUs are compared, because contributions differ by one or two units in the last place.",
+      "type": "number",
+      "minimum": 0
+    },
+    "source_mode": {
+      "type": "string",
+      "enum": [
+        "live_api",
+        "synthetic_fixture",
+        "unverified",
+        "mixed",
+        "unrecorded"
+      ]
+    },
+    "member_source_modes": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "eligible_for_publication": {
+      "type": "boolean"
+    },
+    "eligibility_basis": {
+      "type": "string"
+    },
+    "environment_verified": {
+      "type": "boolean"
+    },
+    "environment": {
+      "type": "object"
+    },
+    "selected_receipts": {
+      "type": "object",
+      "description": "The receipt chosen for each role, with its origin.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "receipt_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "receipt_id",
+          "source_mode"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "agrees_with_reference": {
+      "type": "boolean"
+    },
+    "reference_independent": {
+      "type": "boolean"
+    },
+    "independence_basis": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "simulated": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "byte_count"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "byte_count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

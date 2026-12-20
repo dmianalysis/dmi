@@ -1,0 +1,555 @@
+{
+ "status": "REQUEST_SUCCEEDED",
+ "responseTime": 93,
+ "message": [
+  "No Data Available for Series CUUR0000SAG Year: 2024"
+ ],
+ "Results": {
+  "series": [
+   {
+    "seriesID": "CUUR0000SAA",
+    "catalog": {
+     "series_title": "synthetic CPI_APPAREL",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "132.655",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "133.748",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "133.748",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "133.215",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "133.748",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAE",
+    "catalog": {
+     "series_title": "synthetic CPI_EDU_COMM",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "149.705",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "149.199",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "149.199",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "148.605",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "149.199",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAF",
+    "catalog": {
+     "series_title": "synthetic CPI_FOOD_BEVERAGES",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "339.387",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "332.726",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "332.726",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "331.400",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "332.726",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAH",
+    "catalog": {
+     "series_title": "synthetic CPI_HOUSING",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "358.676",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "347.195",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "347.195",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "345.812",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "347.195",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAM",
+    "catalog": {
+     "series_title": "synthetic CPI_MEDICAL_CARE",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "587.784",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "573.615",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "573.615",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "571.330",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "573.615",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAG",
+    "catalog": {
+     "series_title": "synthetic CPI_OTHER",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "620.966",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "604.177",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "604.177",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "601.770",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "604.177",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAR",
+    "catalog": {
+     "series_title": "synthetic CPI_RECREATION",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "144.213",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "142.468",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "142.468",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "141.900",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "142.468",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   },
+   {
+    "seriesID": "CUUR0000SAT",
+    "catalog": {
+     "series_title": "synthetic CPI_TRANSPORTATION",
+     "survey_abbreviation": "CU",
+     "seasonality": "Not Seasonally Adjusted"
+    },
+    "data": [
+     {
+      "year": "2026",
+      "period": "M12",
+      "periodName": "December",
+      "value": "292.328",
+      "footnotes": [
+       {
+        "code": "P",
+        "text": "Preliminary."
+       }
+      ],
+      "latest": "true",
+      "calculations": {
+       "net_changes": {
+        "1": "0.4"
+       },
+       "pct_changes": {
+        "1": "0.1",
+        "12": "2.4"
+       }
+      }
+     },
+     {
+      "year": "2026",
+      "period": "M11",
+      "periodName": "November",
+      "value": "290.160",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2026",
+      "period": "M01",
+      "periodName": "January",
+      "value": "290.160",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M12",
+      "periodName": "December",
+      "value": "289.004",
+      "footnotes": [
+       {}
+      ]
+     },
+     {
+      "year": "2025",
+      "period": "M11",
+      "periodName": "November",
+      "value": "290.160",
+      "footnotes": [
+       {}
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
