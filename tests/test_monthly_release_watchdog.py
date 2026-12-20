@@ -2342,3 +2342,248 @@ class TestWorkflowShapeReadsStructureNotText(unittest.TestCase):
                          if s["name"] == wd.HOLD_STEP)
         self.assertIn("scripts.publication_hold", gate["run"])
         self.assertIn("scripts.publication_hold", reference["run"])
+
+
+class TestR71TheGateIsTheReviewedInvocation(unittest.TestCase):
+    """H05/E01: the gate step must run the reviewed command, not contain it.
+
+    Round seven authenticated the gate by asking whether its command carried
+    ``scripts.publication_hold`` and ``decide`` anywhere. The seventh
+    independent review answered that with ``echo`` followed by the command's
+    own text, kept a receipt that agreed about the commit, and watched the
+    watchdog stay quiet. Printing a command and running it are the same thing
+    to a substring search, so the command is now matched token for token.
+
+    The third row of the review's own probe is `test_an_echo_of_the_command_
+    text_alerts_with_a_matching_receipt`; the genuine hold beside it is the
+    positive control that a check refusing everything would fail.
+    """
+
+    GATE = WORKFLOWS / "monthly_dmi.yml"
+    LINE = b"python3 -m scripts.publication_hold decide"
+
+    def setUp(self):
+        self.gate = self.GATE.read_bytes()
+        # The substitutions below rest on this: one invocation, one place.
+        self.assertEqual(self.gate.count(self.LINE), 1)
+
+    def _instead(self, replacement: bytes) -> bytes:
+        payload = self.gate.replace(self.LINE, replacement)
+        self.assertNotEqual(payload, self.gate)
+        return payload
+
+    def _verdict(self, payload):
+        """The watchdog's verdict on a held December whose gate is `payload`.
+
+        The receipt is left alone: it names the same commit it always did, so
+        a row that alerts here alerts on the workflow bytes and nothing else.
+        """
+        fake = FakeGitHub()
+        held_december(fake, revision="c" * 40)
+        fake.hold_workflow = payload
+        return check(fake, as_of=DEC)[1]
+
+    # -- the reviewed command, and only it ----------------------------------
+
+    def test_the_repositorys_own_gate_still_authenticates(self):
+        """Positive control. Every refusal below is worthless without it."""
+        self.assertIsNone(wd._hold_workflow_fault(self.gate))
+
+    def test_a_genuine_hold_is_still_quiet(self):
+        """The review's first row: the checked-in gate, correctly silent."""
+        verdict = self._verdict(self.gate)
+        self.assertFalse(verdict.alert, verdict.notes)
+        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
+
+    def test_an_echo_of_the_command_text_is_not_an_invocation(self):
+        fault = wd._hold_workflow_fault(self._instead(b"echo " + self.LINE))
+        self.assertIsNotNone(fault)
+        self.assertIn("does not invoke", fault)
+        self.assertIn("has decided nothing", fault)
+
+    def test_an_echo_of_the_command_text_alerts_with_a_matching_receipt(self):
+        """The review's third row, which Round 7 left silent.
+
+        Nothing but the workflow bytes differs from the quiet row above: the
+        receipt, the run, its job and the policy lookup all still name the
+        same commit.
+        """
+        verdict = self._verdict(self._instead(b"echo " + self.LINE))
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertNotEqual(verdict.classification, "PUBLICATION_HELD")
+        self.assertTrue(any("does not invoke" in n for n in verdict.notes),
+                        verdict.notes)
+
+    def test_an_unrelated_echo_still_alerts(self):
+        """The review's second row, preserved: it passed before and passes."""
+        self.assertTrue(self._verdict(self._instead(b"echo disconnected")).alert)
+
+    def test_printing_the_command_through_another_tool_alerts(self):
+        for replacement in (b"printf '%s' " + self.LINE,
+                            b"true " + self.LINE,
+                            b"sh -c " + self.LINE):
+            with self.subTest(replacement=replacement):
+                self.assertIsNotNone(
+                    wd._hold_workflow_fault(self._instead(replacement)))
+
+    def test_a_command_substitution_around_the_gate_alerts(self):
+        """``$(...)`` runs the gate and discards its exit status."""
+        self.assertIsNotNone(
+            wd._hold_workflow_fault(self._instead(b"$(" + self.LINE)))
+
+    def test_another_interpreter_is_not_the_reviewed_invocation(self):
+        """The runner image's python3 is what was reviewed."""
+        for replacement in (b"python -m scripts.publication_hold decide",
+                            b"./venv/bin/python3 -m scripts.publication_hold"
+                            b" decide"):
+            with self.subTest(replacement=replacement):
+                self.assertIsNotNone(
+                    wd._hold_workflow_fault(self._instead(replacement)))
+
+    def test_another_module_is_not_the_reviewed_invocation(self):
+        self.assertIsNotNone(wd._hold_workflow_fault(
+            self._instead(b"python3 -m scripts.publication_hold_copy decide")))
+
+    def test_another_subcommand_is_not_the_reviewed_invocation(self):
+        self.assertIsNotNone(wd._hold_workflow_fault(
+            self._instead(b"python3 -m scripts.publication_hold explain")))
+
+    # -- the bindings the decision rests on ---------------------------------
+
+    def test_a_mutable_revision_binding_alerts(self):
+        """``github.ref`` can point elsewhere tomorrow; ``github.sha`` cannot."""
+        payload = self.gate.replace(b'--revision "${{ github.sha }}"',
+                                    b'--revision "${{ github.ref }}"')
+        self.assertNotEqual(payload, self.gate)
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("--revision", fault)
+
+    def test_dropping_reviewed_source_enforcement_alerts(self):
+        payload = self.gate.replace(b" \\\n            "
+                                    b"--require-reviewed-source", b"")
+        self.assertNotEqual(payload, self.gate)
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("--require-reviewed-source", fault)
+
+    def test_dropping_the_calendar_cycle_alerts(self):
+        payload = self.gate.replace(b"--period-from previous-month",
+                                    b"--period-from caller")
+        self.assertNotEqual(payload, self.gate)
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("--period-from", fault)
+
+    def test_an_unreviewed_argument_alerts(self):
+        payload = self.gate.replace(b"--require-reviewed-source",
+                                    b"--require-reviewed-source --force")
+        self.assertNotEqual(payload, self.gate)
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("does not take", fault)
+
+    def test_an_option_that_swallows_the_next_one_alerts(self):
+        """``--revision --require-reviewed-source`` binds the flag as a value.
+
+        That is what the shell would do, so the watchdog reads it the same
+        way and reports the enforcement flag as absent, which it is.
+        """
+        payload = self.gate.replace(b'--revision "${{ github.sha }}"',
+                                    b"--revision")
+        self.assertNotEqual(payload, self.gate)
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("--require-reviewed-source", fault)
+
+    def test_a_trailing_option_without_a_value_alerts(self):
+        body = ("python3 -m scripts.publication_hold decide "
+                "--action a --requested-by b --period c "
+                "--period-from previous-month --require-reviewed-source "
+                "--revision")
+        fault = wd._hold_invocation_fault(body)
+        self.assertIsNotNone(fault)
+        self.assertIn("with no value", fault)
+
+    def test_a_second_command_in_the_gate_step_alerts(self):
+        """A step that also does something else is a step nobody reviewed."""
+        payload = self.gate.replace(
+            b"--require-reviewed-source",
+            b"--require-reviewed-source\n          echo done")
+        self.assertNotEqual(payload, self.gate)
+        self.assertIsNotNone(wd._hold_workflow_fault(payload))
+
+    # -- harmless formatting is harmless ------------------------------------
+
+    def test_formatting_differences_are_accepted(self):
+        """Whitespace, continuations and expression spacing are not wiring."""
+        body = (
+            b"python3  -m   scripts.publication_hold   decide \\\n"
+            b"            --action \"${{ steps.request.outputs.action }}\" \\\n"
+            b"            --requested-by "
+            b"\"${{  steps.request.outputs.requested_by  }}\" \\\n"
+            b"            --period \"${{ steps.request.outputs.period }}\" \\\n"
+            b"            --period-from previous-month \\\n"
+            b"            --revision \"${{github.sha}}\" \\\n"
+            b"            --require-reviewed-source")
+        payload = self.gate.replace(
+            self.LINE + b" \\\n"
+            b"            --action \"${{ steps.request.outputs.action }}\" \\\n"
+            b"            --requested-by "
+            b"\"${{ steps.request.outputs.requested_by }}\" \\\n"
+            b"            --period \"${{ steps.request.outputs.period }}\" \\\n"
+            b"            --period-from previous-month \\\n"
+            b"            --revision \"${{ github.sha }}\" \\\n"
+            b"            --require-reviewed-source", body)
+        self.assertNotEqual(payload, self.gate)
+        self.assertIsNone(wd._hold_workflow_fault(payload))
+
+    def test_reordered_options_are_accepted(self):
+        payload = self.gate.replace(
+            b"--period-from previous-month \\\n"
+            b"            --revision \"${{ github.sha }}\"",
+            b"--revision \"${{ github.sha }}\" \\\n"
+            b"            --period-from previous-month")
+        self.assertNotEqual(payload, self.gate)
+        self.assertIsNone(wd._hold_workflow_fault(payload))
+
+    def test_single_quotes_around_an_expression_are_accepted(self):
+        payload = self.gate.replace(b'--revision "${{ github.sha }}"',
+                                    b"--revision '${{ github.sha }}'")
+        self.assertNotEqual(payload, self.gate)
+        self.assertIsNone(wd._hold_workflow_fault(payload))
+
+    # -- nothing raises on malformed bytes ----------------------------------
+
+    def test_an_unbalanced_quote_is_reported_not_raised(self):
+        payload = self.gate.replace(b'--revision "${{ github.sha }}"',
+                                    b'--revision "${{ github.sha }}')
+        self.assertNotEqual(payload, self.gate)
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("does not tokenize", fault)
+
+    def test_an_empty_gate_step_body_is_reported(self):
+        payload = self.gate.replace(self.LINE, b"")
+        self.assertNotEqual(payload, self.gate)
+        self.assertIsNotNone(wd._hold_workflow_fault(payload))
+
+    # -- the review's probe, reproduced in the suite ------------------------
+
+    def test_the_four_boundary_rows(self):
+        """`boundary.py` from the seventh review, row for row."""
+        expected = [("checked-in", False), ("plain echo", True),
+                    ("echo command text", True),
+                    ("echo command text without receipt", True)]
+        for mode, alert in expected:
+            with self.subTest(mode=mode):
+                fake = FakeGitHub()
+                run_id = held_december(fake, revision="c" * 40)
+                if mode != "checked-in":
+                    fake.hold_workflow = fake.hold_workflow.replace(
+                        self.LINE, b"echo disconnected"
+                        if mode == "plain echo" else b"echo " + self.LINE)
+                if "without receipt" in mode:
+                    fake.logs[fake.jobs[run_id][0]["id"]] = "gate did not run"
+                verdict = check(fake, as_of=DEC)[1]
+                self.assertEqual(verdict.alert, alert, verdict.notes)

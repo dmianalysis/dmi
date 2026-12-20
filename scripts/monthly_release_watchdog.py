@@ -48,6 +48,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import urllib.error
 import urllib.parse
@@ -602,6 +603,136 @@ def _receipt_revision(run):
 HOLD_COMMAND = "scripts.publication_hold"
 HOLD_SUBCOMMAND = "decide"
 
+#: The reviewed invocation, token for token. Round seven asked whether the
+#: command text was present; the seventh review supplied ``echo`` followed by
+#: that very text and the watchdog stayed quiet, because printing a command
+#: and running it are indistinguishable to anything that searches for a
+#: substring. The tokens are therefore matched in position from the front.
+HOLD_INTERPRETER = "python3"
+HOLD_INVOCATION = (HOLD_INTERPRETER, "-m", HOLD_COMMAND, HOLD_SUBCOMMAND)
+
+#: Options the reviewed invocation binds, and what each must bind to. ``None``
+#: means the value is the operator's request, passed through as given -- the
+#: module itself discards anything that is not a period, so the watchdog has
+#: no business pinning it. The two that are pinned are the two that decide
+#: what the gate is permitted to believe: the cycle comes from the calendar
+#: rather than from the caller, and the revision is the run's own immutable
+#: commit rather than a reference that can point elsewhere tomorrow.
+HOLD_REQUIRED_OPTIONS = {
+    "--action": None,
+    "--requested-by": None,
+    "--period": None,
+    "--period-from": "previous-month",
+    "--revision": "${{ github.sha }}",
+}
+
+#: Flags the reviewed invocation carries. Without this one, a dispatch against
+#: another ref could bring its own gate and have its answer believed.
+HOLD_REQUIRED_FLAGS = ("--require-reviewed-source",)
+
+#: The whitespace inside a ``${{ }}`` expression is formatting. The expression
+#: itself is a binding, and a different binding is a different command.
+_WF_EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
+
+
+def _normalised(token: str) -> str:
+    """`token` with the whitespace inside each ``${{ }}`` expression collapsed."""
+    return _WF_EXPRESSION.sub(
+        lambda found: "${{ " + " ".join(found.group(1).split()) + " }}", token)
+
+
+def _quoted(text: str, limit: int = 72) -> str:
+    """`text` as one short line, for a diagnostic that has to stay readable."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[:limit - 1] + "\u2026"
+
+
+def _shell_commands(body: str) -> list:
+    """The commands in a ``run:`` body, one per line-continuation group.
+
+    Not a shell parser: it joins trailing backslashes and nothing more. A body
+    that chains or redirects is not the reviewed invocation anyway, and the
+    token match below is what refuses it.
+    """
+    commands, pending = [], ""
+    for line in body.splitlines():
+        line = line.rstrip()
+        if line.endswith("\\"):
+            pending += line[:-1].rstrip() + " "
+            continue
+        pending += line
+        if pending.strip():
+            commands.append(pending.strip())
+        pending = ""
+    if pending.strip():
+        commands.append(pending.strip())
+    return commands
+
+
+def _hold_binding_fault(arguments: list):
+    """Why these arguments are not the reviewed bindings, or ``None``."""
+    bound, flags, index = {}, set(), 0
+    while index < len(arguments):
+        token = arguments[index]
+        if token in HOLD_REQUIRED_FLAGS:
+            flags.add(token)
+            index += 1
+        elif token in HOLD_REQUIRED_OPTIONS:
+            if index + 1 >= len(arguments):
+                return (f"passes {token} with no value, so the gate would read "
+                        "whatever follows it or nothing at all")
+            bound[token] = arguments[index + 1]
+            index += 2
+        else:
+            return (f"passes {_quoted(token)!r}, which the reviewed gate "
+                    "invocation does not take; an argument nobody has "
+                    "reviewed can change what the gate decides")
+    missing = sorted(
+        [name for name in HOLD_REQUIRED_OPTIONS if name not in bound]
+        + [name for name in HOLD_REQUIRED_FLAGS if name not in flags])
+    if missing:
+        return ("omits " + ", ".join(missing) + "; the reviewed gate "
+                "invocation binds every one of them, and a gate asked a "
+                "narrower question answers a narrower question")
+    for name, required in HOLD_REQUIRED_OPTIONS.items():
+        if required is not None and bound[name] != required:
+            return (f"binds {name} to {_quoted(bound[name])!r} rather than "
+                    f"{required!r}, so the decision it reaches is not the one "
+                    "that was reviewed")
+    return None
+
+
+def _hold_invocation_fault(body: str):
+    """Why this ``run:`` body is not the reviewed gate invocation, or ``None``.
+
+    Every command in the body must be the reviewed invocation. One that is
+    not -- an ``echo`` of the command text included -- is unrecognized, and
+    an unrecognized command in the gate step is a gate nobody has reviewed.
+    """
+    commands = _shell_commands(body)
+    if not commands:
+        return "runs nothing at all"
+    for command in commands:
+        try:
+            tokens = [_normalised(token)
+                      for token in shlex.split(command, comments=False)]
+        except ValueError:
+            return (f"does not invoke {HOLD_COMMAND} {HOLD_SUBCOMMAND}: "
+                    f"{_quoted(command)!r} does not tokenize as a command, so "
+                    "what it would run cannot be established")
+        if not tokens:
+            continue
+        if tuple(tokens[:len(HOLD_INVOCATION)]) != HOLD_INVOCATION:
+            return (f"does not invoke {HOLD_COMMAND} {HOLD_SUBCOMMAND}: it "
+                    f"runs {_quoted(command)!r}, and the gate step may run "
+                    f"only {' '.join(HOLD_INVOCATION)}. A command that merely "
+                    "contains that text -- echoed, printed, quoted or handed "
+                    "to something else -- has decided nothing")
+        fault = _hold_binding_fault(tokens[len(HOLD_INVOCATION):])
+        if fault is not None:
+            return f"invokes {HOLD_COMMAND} {HOLD_SUBCOMMAND} but " + fault
+    return None
+
 
 def _hold_workflow_fault(payload: bytes):
     """Why these bytes are not the publication-hold gate, or ``None``.
@@ -616,6 +747,13 @@ def _hold_workflow_fault(payload: bytes):
     asked here are about blocks the runner would act on, through
     `scripts.workflow_shape` -- standard library only, because the watchdog
     has to answer when dependency installation is what has broken.
+
+    Round seven then asked whether the gate step's command *contained*
+    ``scripts.publication_hold`` and ``decide``. The seventh review answered
+    that with ``echo python3 -m scripts.publication_hold decide``: the text
+    was all there and nothing decided anything. Containment is no longer the
+    question; `_hold_invocation_fault` matches the reviewed invocation token
+    for token and refuses every command it does not recognize.
     """
     if not payload:
         return ("is empty, so it declares no gate at all; empty bytes hash "
@@ -641,13 +779,13 @@ def _hold_workflow_fault(payload: bytes):
                       if item.get("name") == HOLD_STEP]
         if not gate_steps:
             continue
+        faults = []
         for item in gate_steps:
-            command = item.get("run") or ""
-            if HOLD_COMMAND in command and HOLD_SUBCOMMAND in command:
+            fault = _hold_invocation_fault(item.get("run") or "")
+            if fault is None:
                 return None
-        return (f"the {HOLD_STEP!r} step of job {job_id!r} does not invoke "
-                f"{HOLD_COMMAND} {HOLD_SUBCOMMAND}; a step that carries the "
-                "gate's name and prints a message instead has decided nothing")
+            faults.append(fault)
+        return (f"the {HOLD_STEP!r} step of job {job_id!r} " + faults[0])
     return (f"has no step named {HOLD_STEP!r} inside a {HOLD_JOB!r} job, so "
             "the decision this receipt reports has no author")
 

@@ -337,6 +337,45 @@ is named, the step exists inside that job, the step's `run` body invokes
 stripped first, including inside the shell body, because a command commented
 out there has not run either.
 
+### Containing the command is not running it
+
+The first form of that check asked whether the `run` body *contained*
+`scripts.publication_hold` and `decide`. The seventh independent review
+answered it with
+
+```yaml
+run: echo python3 -m scripts.publication_hold decide --revision ...
+```
+
+— every string present, a receipt that agreed about the commit, and nothing
+deciding anything. The watchdog stayed quiet. Printing a command and running
+it are indistinguishable to a substring search, so the body is now read as
+commands and each is matched against the reviewed invocation token for token:
+
+- the executable and module path: `python3 -m scripts.publication_hold decide`,
+  in that order, at the front of the command;
+- every reviewed option bound, with `--period-from previous-month` and
+  `--revision "${{ github.sha }}"` pinned to those values and
+  `--require-reviewed-source` present;
+- no argument the reviewed invocation does not take, and no second command in
+  the step.
+
+The three operator inputs — `--action`, `--requested-by`, `--period` — are
+required to be bound but not to any particular value, because they are the
+request and the gate module itself discards anything that is not a period.
+The two pinned bindings are the two that fix what the gate is permitted to
+believe: the cycle comes from the calendar rather than from the caller, and
+the revision is the run's own immutable commit rather than a reference that
+can point somewhere else tomorrow.
+
+Formatting is not wiring. Extra whitespace, line continuations, single or
+double quotes, reordered options and whitespace inside a `${{ }}` expression
+are all accepted; a different binding, a different interpreter, a different
+module and an unrecognized command are all refused. Splitting the body into
+commands joins trailing backslashes and nothing else — this is not a shell
+parser, and a body that chains or redirects is refused by the token match
+rather than understood.
+
 `scripts/workflow_shape.py` does the reading with the standard library alone.
 The watchdog must be able to answer when dependency installation is exactly
 what has broken, so it cannot import PyYAML, and

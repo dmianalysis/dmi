@@ -89,6 +89,7 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestR4MonitoringNeedsCompleteAndConsistentEvidence",
             "tests/test_monthly_release_watchdog.py::TestR6TheGateMustActuallyDecide",
             "tests/test_monthly_release_watchdog.py::TestWorkflowShapeReadsStructureNotText",
+            "tests/test_monthly_release_watchdog.py::TestR71TheGateIsTheReviewedInvocation",
         ],
     ),
     "H06": (
@@ -229,6 +230,7 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestR4MonitoringNeedsCompleteAndConsistentEvidence",
             "tests/test_monthly_release_watchdog.py::TestR6TheGateMustActuallyDecide",
             "tests/test_monthly_release_watchdog.py::TestWorkflowShapeReadsStructureNotText",
+            "tests/test_monthly_release_watchdog.py::TestR71TheGateIsTheReviewedInvocation",
         ],
     ),
     "E02": (
