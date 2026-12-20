@@ -439,6 +439,38 @@ class TestE02ThePacketVerifier(unittest.TestCase):
         self.assertIn(str(self.packet), out.getvalue())
 
 
+_INVENTORY_CACHE = {}
+
+
+def _truthful_inventory():
+    """A protected inventory that is true of this repository.
+
+    The verifier now recomputes every digest from the object store at the two
+    revisions the inventory names, because the sixth review fabricated an
+    equal base/head pair and the stage reported no change -- two fabrications
+    agreeing with each other is not evidence that nothing changed. So the
+    fixture has to be truthful to exercise the stage at all, which is the
+    point: a fixture carrying invented digests was what made inventing them
+    look acceptable.
+
+    Base is the branch's merge base, where this branch's added schemas and
+    fixtures genuinely do not exist, so "added" entries are real additions
+    rather than declared ones.
+    """
+    if not _INVENTORY_CACHE:
+        from scripts.verify_capture_packet import (_git, _git_blob_digests,
+                                                   _protected_paths)
+        head = (_git(ROOT, "rev-parse", "HEAD") or "").strip()
+        base = (_git(ROOT, "merge-base", "origin/main", "HEAD") or "").strip()
+        names = sorted(_protected_paths(ROOT, head) or [])
+        at_head = _git_blob_digests(ROOT, head, names)
+        at_base = _git_blob_digests(ROOT, base, names) if base else {}
+        _INVENTORY_CACHE["value"] = (base, head, {
+            name: {"base_sha256": at_base.get(name),
+                   "head_sha256": at_head.get(name)} for name in names})
+    return _INVENTORY_CACHE["value"]
+
+
 class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
     """E02: the verifier's own stages accepted invalid inputs.
 
@@ -503,16 +535,13 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
         the tree before it asks whether anything in it is wrong. A fixture
         that cannot satisfy that check cannot exercise the stage.
         """
-        from scripts.verify_capture_packet import _protected_paths
-        files = {name: {"base_sha256": "b" * 64, "head_sha256": "b" * 64}
-                 for name in _protected_paths(ROOT)}
+        base, head, files = _truthful_inventory()
         self.assertTrue(files, "no protected paths found in this checkout")
-        files["schemas/capture_receipt.schema.json"] = {
-            "base_sha256": None, "head_sha256": "a" * 64}
+        files = {name: dict(value) for name, value in files.items()}
         files.update(extra)
         (self.root / "packet" / "01-baseline-and-scope"
          / "protected-tree-digests.json").write_text(json.dumps({
-             "base": "0" * 40, "head": "1" * 40, "file_count": len(files),
+             "base": base, "head": head, "file_count": len(files),
              "files": files,
              "mismatches": [n for n, m in files.items()
                             if m["base_sha256"] != m["head_sha256"]]}))
@@ -587,12 +616,31 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
                       verifier.problems)
 
     def test_an_added_schema_is_still_permitted(self):
-        """The round-four finding must not be undone by the round-five fix."""
-        self._write_protected({"schemas/new_thing.schema.json":
-                               {"base_sha256": None, "head_sha256": "0" * 64}})
+        """The round-four finding must not be undone by the later fixes.
+
+        A real addition, not a declared one. This branch genuinely adds
+        schemas that do not exist at the merge base, so the inventory records
+        them with no base digest -- and that must still pass, because adding
+        a schema is not changing protected data. Inventing a path with an
+        invented digest would no longer reach the question: the digests are
+        now recomputed from the object store, so a path git does not have is
+        rejected before anything asks whether additions are permitted.
+        """
+        _, _, truthful = _truthful_inventory()
+        added = sorted(name for name, value in truthful.items()
+                       if value["base_sha256"] is None
+                       and name.startswith("schemas/"))
+        self.assertTrue(added, "this branch adds no schema to test with")
+        self._write_protected({})
         verifier = self._verifier()
         verifier.protected(self.root)
         self.assertEqual(verifier.problems, [])
+        recorded = json.loads(
+            (self.root / "packet" / "01-baseline-and-scope"
+             / "protected-tree-digests.json").read_text())["files"]
+        for name in added:
+            self.assertIsNone(recorded[name]["base_sha256"], name)
+            self.assertIsNotNone(recorded[name]["head_sha256"], name)
 
     def test_a_protected_file_changed_in_place_is_detected(self):
         self._write_protected({"data/outputs/latest.json":
@@ -627,7 +675,8 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
             "cell_count": 18,
             "selected_receipts": {
                 role: {"receipt_id": f"rcpt-{role}",
-                       "source_mode": "synthetic_fixture"}
+                       "source_mode": "synthetic_fixture",
+                       "sha256": hashlib.sha256(role.encode()).hexdigest()}
                 for role in ("u3", "u6", "cpi")},
             "results": {spec: {"dmi_by_group": [
                 {"group_id": f"Q{n}", "dmi": 6.9 - n / 50}
@@ -644,7 +693,9 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
         verifier = self._verifier()
         manifest = {"assembly_id": report["assembly_id"],
                     "members": [{"role": role, "receipt_id": f"rcpt-{role}",
-                                 "source_mode": "synthetic_fixture"}
+                                 "source_mode": "synthetic_fixture",
+                                 "sha256": hashlib.sha256(
+                                     role.encode()).hexdigest()}
                                 for role in ("u3", "u6", "cpi")]}
         # Expected results for this assembly, as the packet now has to carry
         # for every complete one. Default: exactly what the report claims, so
@@ -909,7 +960,8 @@ class TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow(unittest.TestCase):
     # -- the protected inventory ------------------------------------------
 
     def _write_protected(self, files, **document):
-        payload = {"base": "0" * 40, "head": "1" * 40,
+        base, head, _ = _truthful_inventory()
+        payload = {"base": base, "head": head,
                    "file_count": len(files), "files": files,
                    "mismatches": [n for n, m in files.items()
                                   if m["base_sha256"] != m["head_sha256"]]}
@@ -918,9 +970,9 @@ class TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow(unittest.TestCase):
          / "protected-tree-digests.json").write_text(json.dumps(payload))
 
     def _complete(self):
-        from scripts.verify_capture_packet import _protected_paths
-        return {name: {"base_sha256": "b" * 64, "head_sha256": "b" * 64}
-                for name in _protected_paths(ROOT)}
+        """Every protected path, with the digests the objects actually have."""
+        return {name: dict(value)
+                for name, value in _truthful_inventory()[2].items()}
 
     def test_a_complete_inventory_passes(self):
         self._write_protected(self._complete())
@@ -1032,3 +1084,297 @@ class TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow(unittest.TestCase):
         verifier = self._check("asm-successor", self._results(), expected)
         self.assertTrue(any("both specifications" in p
                             for p in verifier.problems), verifier.problems)
+
+
+class TestR6TheVerifierChecksWhatItClaimsToProve(unittest.TestCase):
+    """Six single substitutions the sixth independent review got past it.
+
+    Each stage was exercised in isolation against a real replay response, so
+    each failure is about what the verifier reads rather than about how a
+    packet was built. None of them changed the submitted evidence: the real
+    scores and manifests passed. They mark what the verifier does not prove.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="dmi-verifier-r6-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "packet" / "01-baseline-and-scope").mkdir(parents=True)
+        (self.root / "packet" / "03-test-matrix").mkdir(parents=True)
+        (self.root / "packet" / "03-test-matrix" / "note.txt").write_text("x")
+
+    def _verifier(self):
+        from scripts.verify_capture_packet import Verifier
+        return Verifier(self.root, self.root, ["python"])
+
+    def _report(self, **overrides):
+        report = {
+            "assembly_id": "asm-2026-12-test",
+            "specifications": ["baseline", "slack_plus"],
+            "simulated": True, "archive_verified": True,
+            "environment_verified": True,
+            "agrees_with_reference": False,
+            "reference_independent": False,
+            "independently_confirmed": False,
+            "eligible_for_publication": False,
+            "cell_count": 18,
+            "selected_receipts": {
+                role: {"receipt_id": f"rcpt-{role}",
+                       "source_mode": "synthetic_fixture",
+                       "sha256": hashlib.sha256(role.encode()).hexdigest()}
+                for role in ("u3", "u6", "cpi")},
+            "results": {spec: {"dmi_by_group": [
+                {"group_id": f"Q{n}", "dmi": 6.9 - n / 50}
+                for n in range(1, 6)]}
+                for spec in ("baseline", "slack_plus")},
+            "reconciliation": {"status": "pending_no_reference",
+                               "reference_establishes_independence": False,
+                               "reference_provenance": None},
+        }
+        report.update(overrides)
+        return report
+
+    def _manifest_for(self, report):
+        return {"assembly_id": report["assembly_id"],
+                "members": [{"role": role, "receipt_id": f"rcpt-{role}",
+                             "source_mode": "synthetic_fixture",
+                             "sha256": hashlib.sha256(
+                                 role.encode()).hexdigest()}
+                            for role in ("u3", "u6", "cpi")]}
+
+    def _verdicts_on(self, report, *, expected=...):
+        verifier = self._verifier()
+        verifier._expected_cache = (
+            {report["assembly_id"]: json.loads(json.dumps(report["results"]))}
+            if expected is ... else expected)
+        with patch.object(verifier, "run",
+                          return_value=(0, json.dumps(report), "")):
+            verifier._replay_verdicts("python", "test", self.root,
+                                      self._manifest_for(report))
+        return verifier
+
+    def _write_protected(self, files, **document):
+        base, head, _ = _truthful_inventory()
+        payload = {"base": base, "head": head,
+                   "file_count": len(files), "files": files,
+                   "mismatches": [n for n, m in files.items()
+                                  if m["base_sha256"] != m["head_sha256"]]}
+        payload.update(document)
+        (self.root / "packet" / "01-baseline-and-scope"
+         / "protected-tree-digests.json").write_text(json.dumps(payload))
+
+    def _complete(self):
+        return {name: dict(value)
+                for name, value in _truthful_inventory()[2].items()}
+
+    # -- the replay answers about the assembly that was asked for ------------
+
+    def test_a_response_relabelled_with_another_assembly_is_detected(self):
+        report = self._report()
+        manifest = self._manifest_for(report)
+        verifier = self._verifier()
+        verifier._expected_cache = {report["assembly_id"]: report["results"]}
+        relabelled = dict(report, assembly_id="asm-2026-12-other")
+        with patch.object(verifier, "run",
+                          return_value=(0, json.dumps(relabelled), "")):
+            verifier._replay_verdicts("python", "test", self.root, manifest)
+        self.assertTrue(
+            [p for p in verifier.problems if "answers about it" in p],
+            verifier.problems)
+
+    def test_a_response_about_the_requested_assembly_passes(self):
+        verifier = self._verdicts_on(self._report())
+        self.assertEqual([p for p in verifier.problems
+                          if "answers about it" in p], [])
+
+    # -- receipt digests, not only identities and modes ----------------------
+
+    def test_a_wrong_receipt_digest_is_detected(self):
+        report = self._report()
+        report["selected_receipts"]["u6"]["sha256"] = "0" * 64
+        verifier = self._verdicts_on(report)
+        failed = [c for c in verifier.record["checks"]
+                  if not c["ok"] and "receipt, mode and digest" in c["check"]]
+        self.assertTrue(failed, verifier.record["checks"])
+        self.assertIn("u6.sha256", failed[0]["disagreeing"])
+
+    def test_every_role_is_checked_not_only_the_first(self):
+        for role in ("u3", "u6", "cpi"):
+            with self.subTest(role=role):
+                report = self._report()
+                report["selected_receipts"][role]["sha256"] = "0" * 64
+                verifier = self._verdicts_on(report)
+                failed = [c for c in verifier.record["checks"]
+                          if not c["ok"]
+                          and "receipt, mode and digest" in c["check"]]
+                self.assertTrue(failed, verifier.record["checks"])
+                self.assertIn(f"{role}.sha256", failed[0]["disagreeing"])
+
+    def test_matching_receipts_pass(self):
+        verifier = self._verdicts_on(self._report())
+        self.assertEqual([p for p in verifier.problems
+                          if "receipt, mode and digest" in p], [])
+
+    # -- non-finite values, before any tolerance -----------------------------
+
+    def test_a_nan_contribution_is_detected(self):
+        """`abs(nan - x)` is nan and `nan > worst` is False, so it vanished."""
+        report = self._report()
+        for spec in ("baseline", "slack_plus"):
+            report["results"][spec]["inflation_contributions"] = [
+                {"category_id": "CPI_APPAREL", "group_id": "Q1",
+                 "contribution": 0.1}]
+        expected = json.loads(json.dumps(report["results"]))
+        report["results"]["slack_plus"]["inflation_contributions"][0][
+            "contribution"] = float("nan")
+        verifier = self._verdicts_on(report, expected={
+            report["assembly_id"]: expected})
+        self.assertTrue(
+            [p for p in verifier.problems
+             if "matches its expected results" in p], verifier.problems)
+
+    def test_the_largest_difference_rejects_every_non_finite(self):
+        verifier = self._verifier()
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                worst, where = verifier._largest({"a": value}, {"a": 1.0})
+                self.assertIsNone(worst, where)
+                worst, where = verifier._largest({"a": 1.0}, {"a": value})
+                self.assertIsNone(worst, where)
+        worst, _ = verifier._largest({"a": 1.0}, {"a": 1.0})
+        self.assertEqual(worst, 0.0)
+
+    # -- both replay modes, each on its own -----------------------------------
+
+    def test_a_refused_ordinary_replay_is_detected(self):
+        verifier = self._verifier()
+        manifest = {"assembly_id": "asm-2026-12-test",
+                    "members": [{"role": r, "receipt_id": f"rcpt-{r}",
+                                 "source_mode": "synthetic_fixture",
+                                 "sha256": hashlib.sha256(
+                                     r.encode()).hexdigest()}
+                                for r in ("u3", "u6", "cpi")]}
+        report = self._report()
+        verifier._expected_cache = {report["assembly_id"]: report["results"]}
+
+        def answer(python, location, *args):
+            if "--cross-interpreter" in args:
+                return 0, json.dumps(report), ""
+            return 2, "", "controlled refusal"
+
+        with patch.object(verifier, "run", side_effect=answer):
+            verifier._replay_verdicts("python", "test", self.root, manifest)
+        self.assertTrue(
+            [p for p in verifier.problems if "ordinary replay" in p],
+            verifier.problems)
+
+    def test_both_replays_succeeding_passes(self):
+        verifier = self._verdicts_on(self._report())
+        self.assertEqual([p for p in verifier.problems
+                          if "ordinary replay" in p], [])
+
+    # -- both manifests, against the bytes -----------------------------------
+
+    def _manifest_files(self):
+        packet = self.root / "packet"
+        payloads = sorted(
+            q for q in packet.rglob("*")
+            if q.is_file() and q.name not in ("manifest.json",
+                                              "SHA256SUMS.txt"))
+        from scripts.verify_capture_packet import sha256_file
+        entries = [{"path": q.relative_to(self.root).as_posix(),
+                    "bytes": q.stat().st_size,
+                    "sha256": sha256_file(q)} for q in payloads]
+        (packet / "SHA256SUMS.txt").write_text(
+            "".join(f"{e['sha256']}  {e['path']}\n" for e in entries))
+        return entries
+
+    def _write_manifest(self, **overrides):
+        entries = self._manifest_files()
+        document = {"head": "0" * 40, "payload_count": len(entries),
+                    "payload_bytes": sum(e["bytes"] for e in entries),
+                    "payloads": entries}
+        document.update(overrides)
+        (self.root / "packet" / "manifest.json").write_text(
+            json.dumps(document))
+        return document
+
+    def test_a_consistent_pair_of_manifests_passes(self):
+        self._write_manifest()
+        verifier = self._verifier()
+        verifier.manifest(self.root)
+        self.assertEqual(verifier.problems, [])
+
+    def test_a_changed_manifest_digest_is_detected(self):
+        document = self._write_manifest()
+        document["payloads"][0]["sha256"] = "0" * 64
+        (self.root / "packet" / "manifest.json").write_text(
+            json.dumps(document))
+        verifier = self._verifier()
+        verifier.manifest(self.root)
+        self.assertTrue(
+            [p for p in verifier.problems if "manifest digest" in p],
+            verifier.problems)
+
+    def test_a_changed_manifest_size_is_detected(self):
+        document = self._write_manifest()
+        document["payloads"][0]["bytes"] += 1
+        (self.root / "packet" / "manifest.json").write_text(
+            json.dumps(document))
+        verifier = self._verifier()
+        verifier.manifest(self.root)
+        self.assertTrue(
+            [p for p in verifier.problems if "manifest size" in p],
+            verifier.problems)
+
+    def test_a_manifest_that_lists_nothing_is_detected(self):
+        self._write_manifest(payloads=[])
+        verifier = self._verifier()
+        verifier.manifest(self.root)
+        self.assertTrue(
+            [p for p in verifier.problems if "individually" in p],
+            verifier.problems)
+
+    # -- protected digests, against the object store --------------------------
+
+    def test_a_fabricated_equal_pair_is_detected(self):
+        """Two fabrications agreeing is not evidence that nothing changed."""
+        files = self._complete()
+        self.assertIn("scripts/compute_dmi.py", files)
+        files["scripts/compute_dmi.py"] = {"base_sha256": "0" * 64,
+                                           "head_sha256": "0" * 64}
+        self._write_protected(files)
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertTrue(
+            [p for p in verifier.problems
+             if "matches the git object" in p], verifier.problems)
+
+    def test_truthful_digests_pass(self):
+        self._write_protected(self._complete())
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertEqual(verifier.problems, [])
+
+    def test_a_symlink_is_hashed_as_its_target_text(self):
+        from scripts.verify_capture_packet import _git_blob_digests, ROOT
+        _, head, truthful = _truthful_inventory()
+        link = "web/data"
+        if link not in truthful:
+            self.skipTest("this checkout tracks no protected symlink")
+        self.assertEqual(truthful[link]["head_sha256"],
+                         _git_blob_digests(ROOT, head, [link])[link])
+        self.assertEqual(
+            truthful[link]["head_sha256"],
+            hashlib.sha256(b"../data").hexdigest())
+
+    def test_a_derivation_that_cannot_run_is_not_a_pass(self):
+        """An empty derivation used to make completeness pass vacuously."""
+        self._write_protected(self._complete())
+        verifier = self._verifier()
+        with patch("scripts.verify_capture_packet._protected_paths",
+                   return_value=None):
+            verifier.protected(self.root)
+        self.assertTrue(
+            [p for p in verifier.problems if "derived from git" in p],
+            verifier.problems)

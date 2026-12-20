@@ -5310,3 +5310,302 @@ class TestR5TheComparisonCannotAgreeAboutAValueItNeverSaw(R2Case):
         self.assertFalse(result["identical"])
         self.assertEqual(result["nonfinite_paths"],
                          ["baseline.inflation_contributions[0].contribution"])
+
+
+class TestR6NothingIsDiscardedOnTheWayIn(R2Case):
+    """A decoder that keeps the last of two values discards evidence.
+
+    `json.loads` resolves a repeated key by keeping the last entry. That is
+    documented and fine for configuration; for evidence it means a document
+    can offer two values and be read as offering one. The sixth independent
+    review used it twice -- a Q1 score given as both 99 and its real value,
+    and a ledger record given two `id` fields -- and in each case the
+    surviving value was credited with no sign that anything had been dropped.
+    """
+
+    def _archive(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self.only_assembly().read_bytes())["assembly_id"]
+
+    def _results(self, assembly):
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        document = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        return document["results"]
+
+    def _replay_against(self, assembly, body, *extra):
+        expected = self.base / "expected.json"
+        expected.write_text(body)
+        report = self.base / "report.json"
+        log = self.base / "custody" / "log"
+        before = log.read_bytes()
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  "--expected", str(expected),
+                                  "--output", str(report), *extra,
+                                  fixtures=False)
+        return code, text, report, before == log.read_bytes()
+
+    # -- the decoder itself --------------------------------------------------
+
+    def test_a_repeated_key_is_refused_at_every_depth(self):
+        from dmi_capture.strictjson import DuplicateKey, loads
+        for document in ('{"a": 1, "a": 2}',
+                         '{"x": {"d": 1, "d": 2}}',
+                         '[{"k": 1, "k": 2}]',
+                         '{"a": [{"z": 1, "z": 2}]}',
+                         '{"a": [[{"q": 1, "q": 2}]]}'):
+            with self.subTest(document=document):
+                with self.assertRaises(DuplicateKey):
+                    loads(document)
+
+    def test_ordinary_documents_decode_unchanged(self):
+        """The positive control: this must not refuse valid nesting."""
+        from dmi_capture.strictjson import loads
+        for document in ('{"a": 1, "b": {"a": 2}}', '[{"a": 1}, {"a": 2}]',
+                         '{"a": [1, 2, 3]}', '{}', '[]', 'null'):
+            with self.subTest(document=document):
+                self.assertEqual(loads(document), json.loads(document))
+
+    # -- the comparison ------------------------------------------------------
+
+    def test_two_scores_in_one_group_are_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        group = results["baseline"]["dmi_by_group"][0]
+        body = json.dumps(results)
+        original = '"dmi": ' + str(group["dmi"])
+        self.assertIn(original, body)
+        body = body.replace(original, '"dmi": 99, ' + original, 1)
+        code, text, report, unchanged = self._replay_against(assembly, body)
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_EXPECTED_DUPLICATE_FIELD", text)
+        self.assertNotIn("Traceback", text)
+        self.assertFalse(report.exists(), "a refusal wrote a report")
+        self.assertTrue(unchanged, "a refusal appended to the ledger")
+
+    def test_the_matching_document_still_agrees(self):
+        assembly = self._archive()
+        code, text, report, _ = self._replay_against(
+            assembly, json.dumps(self._results(assembly)))
+        self.assertEqual(code, 0, text)
+        self.assertTrue(report.exists())
+        self.assertIs(json.loads(report.read_bytes())["agrees"], True)
+
+    def test_a_genuine_disagreement_is_still_reported(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["dmi_by_group"][0]["dmi"] = 99.0
+        code, text, report, unchanged = self._replay_against(
+            assembly, json.dumps(results))
+        self.assertEqual(code, 3, text)
+        self.assertTrue(report.exists(), "a disagreement wrote no report")
+        self.assertIs(json.loads(report.read_bytes())["agrees"], False)
+        self.assertFalse(unchanged, "a disagreement logged nothing")
+
+    # -- the ledger ----------------------------------------------------------
+
+    def test_a_record_with_two_id_fields_is_refused(self):
+        assembly = self._archive()
+        log = self.base / "custody" / "log"
+        log.chmod(0o600)
+        body = log.read_text()
+        damaged = body.replace('"id":', '"id": "wrong", "id":', 1)
+        self.assertNotEqual(damaged, body)
+        log.write_text(damaged)
+        before = log.read_bytes()
+        for name, args in (("verify", ("verify",)),
+                           ("due", ("due", "--period", "2026-12",
+                                    "--today", "2027-01-20")),
+                           ("replay", ("replay", "--assembly", assembly))):
+            with self.subTest(consumer=name):
+                code, text = self.run_cli(*args, fixtures=False)
+                self.assertIn(code, (2, 3), f"{name}: {text[:200]}")
+                self.assertNotIn("Traceback", text)
+                self.assertIn("twice", text)
+                self.assertEqual(log.read_bytes(), before)
+
+
+class TestR6AMalformedQuestionIsNotAFinding(R2Case):
+    """Five documents that were answered instead of refused.
+
+    Each came back exit 3 with a written report and a new ledger line: a
+    disagreement report is evidence about the archive, and a document missing
+    a quintile, its summary metrics, a number or an identifier supports no
+    evidence about anything. The fault is in the question.
+    """
+
+    def _archive(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self.only_assembly().read_bytes())["assembly_id"]
+
+    def _results(self, assembly):
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        return json.JSONDecoder().raw_decode(text[text.index("{"):])[0]["results"]
+
+    def _refuses(self, assembly, results, *, diagnostic):
+        expected = self.base / "expected.json"
+        expected.write_text(json.dumps(results))
+        report = self.base / "report.json"
+        log = self.base / "custody" / "log"
+        before = log.read_bytes()
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  "--expected", str(expected),
+                                  "--output", str(report), fixtures=False)
+        self.assertEqual(code, 2, text)
+        self.assertIn(diagnostic, text)
+        self.assertNotIn("Traceback", text)
+        self.assertFalse(report.exists(), "a refusal wrote a report")
+        self.assertEqual(log.read_bytes(), before, "a refusal wrote a line")
+        return text
+
+    def test_a_dropped_quintile_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["dmi_by_group"].pop()
+        text = self._refuses(assembly, results,
+                             diagnostic="CAPTURE_EXPECTED_STRUCTURE")
+        self.assertIn("Q5", text)
+
+    def test_absent_summary_metrics_are_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"].pop("summary_metrics")
+        self._refuses(assembly, results,
+                      diagnostic="CAPTURE_EXPECTED_STRUCTURE")
+
+    def test_a_null_inflation_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["dmi_by_group"][0]["inflation"] = None
+        self._refuses(assembly, results,
+                      diagnostic="CAPTURE_EXPECTED_STRUCTURE")
+
+    def test_a_null_group_identifier_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["dmi_by_group"][0]["group_id"] = None
+        self._refuses(assembly, results,
+                      diagnostic="CAPTURE_EXPECTED_STRUCTURE")
+
+    def test_a_contribution_without_its_category_is_refused(self):
+        assembly = self._archive()
+        results = self._results(assembly)
+        results["baseline"]["inflation_contributions"][0].pop("category_id")
+        self._refuses(assembly, results,
+                      diagnostic="CAPTURE_EXPECTED_STRUCTURE")
+
+    def test_the_declared_groups_are_the_ones_a_replay_reports(self):
+        """RESULT_GROUPS must not drift from what the calculator produces."""
+        from dmi_capture.replay import RESULT_GROUPS
+        assembly = self._archive()
+        for spec, body in self._results(assembly).items():
+            with self.subTest(specification=spec):
+                self.assertEqual(
+                    tuple(g["group_id"] for g in body["dmi_by_group"]),
+                    RESULT_GROUPS)
+
+    def test_an_unchanged_document_still_agrees(self):
+        """The positive control for all five refusals above."""
+        assembly = self._archive()
+        expected = self.base / "expected.json"
+        expected.write_text(json.dumps(self._results(assembly)))
+        code, text = self.run_cli("replay", "--assembly", assembly,
+                                  "--expected", str(expected), fixtures=False)
+        self.assertEqual(code, 0, text)
+
+
+class TestR6TheReaderKeepsCustodyEvidenceLegible(R2Case):
+    """Two damaged ledgers crashed, and two self-contradictions passed."""
+
+    def _archive(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self.only_assembly().read_bytes())["assembly_id"]
+
+    def _log(self):
+        log = self.base / "custody" / "log"
+        log.chmod(0o600)
+        return log
+
+    def _all_refuse(self, assembly, *, expect):
+        log = self.base / "custody" / "log"
+        before = log.read_bytes()
+        for name, args in (("verify", ("verify",)),
+                           ("due", ("due", "--period", "2026-12",
+                                    "--today", "2027-01-20")),
+                           ("replay", ("replay", "--assembly", assembly))):
+            with self.subTest(consumer=name):
+                code, text = self.run_cli(*args, fixtures=False)
+                self.assertIn(code, (2, 3), f"{name}: {text[:200]}")
+                self.assertNotIn("Traceback", text, name)
+                self.assertIn(expect, text, name)
+                self.assertEqual(log.read_bytes(), before, name)
+
+    def test_a_damaged_byte_is_a_controlled_refusal(self):
+        assembly = self._archive()
+        log = self._log()
+        log.write_bytes(log.read_bytes() + bytes([255]))
+        self._all_refuse(assembly, expect="not valid UTF-8")
+
+    def test_a_path_that_is_not_a_path_is_a_controlled_refusal(self):
+        assembly = self._archive()
+        log = self._log()
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        receipt = next(x for x in entries if x["kind"] == "receipt")
+        receipt["relative_path"] = ["not a string"]
+        log.write_text("".join(json.dumps(x) + "\n" for x in entries))
+        self._all_refuse(assembly, expect="not a string")
+
+    def test_a_report_linked_to_the_wrong_assembly_is_refused(self):
+        assembly = self._archive()
+        report = self.base / "report.json"
+        self.assertEqual(self.run_cli("replay", "--assembly", assembly,
+                                      "--output", str(report),
+                                      fixtures=False)[0], 0)
+        log = self._log()
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        entries[-1]["assembly_id"] = "asm-2026-12-somethingelse"
+        log.write_text("".join(json.dumps(x) + "\n" for x in entries))
+        code, text = self.run_cli("verify", fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("disagrees with itself", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_a_report_linked_to_the_wrong_digest_is_refused(self):
+        assembly = self._archive()
+        report = self.base / "report.json"
+        self.assertEqual(self.run_cli("replay", "--assembly", assembly,
+                                      "--output", str(report),
+                                      fixtures=False)[0], 0)
+        log = self._log()
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        entries[-1]["id"] = assembly + "#" + "0" * 64
+        log.write_text("".join(json.dumps(x) + "\n" for x in entries))
+        code, text = self.run_cli("verify", fixtures=False)
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("same claim written twice", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_a_legacy_report_identity_is_still_accepted(self):
+        """Records written before the identity existed keep their meaning."""
+        from dmi_capture.select import ledger_record_shape_fault
+        digest = hashlib.sha256(b"x").hexdigest()
+        legacy = {"kind": "replay_report", "id": "asm-2026-12-abc",
+                  "sha256": digest, "assembly_id": "asm-2026-12-abc",
+                  "path": "/tmp/report.json"}
+        self.assertIsNone(ledger_record_shape_fault(legacy, line=1))
+
+    def test_an_intact_archive_is_unaffected(self):
+        """The positive control: verify, due and replay all still succeed."""
+        assembly = self._archive()
+        self.assertEqual(self.run_cli("verify", fixtures=False)[0], 0)
+        self.assertEqual(self.run_cli("replay", "--assembly", assembly,
+                                      fixtures=False)[0], 0)
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        self.assertIs(row["complete"], True)

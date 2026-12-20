@@ -66,7 +66,8 @@ MONITORING_ONLY = {
 }
 #: Repository modules a monitoring-only module may import. All must stay
 #: standard-library only (TestMonitoringOnlyExemption checks it).
-MONITORING_IMPORTS = {"scripts.unavailable_periods", "scripts.publication_hold"}
+MONITORING_IMPORTS = {"scripts.unavailable_periods", "scripts.publication_hold",
+                      "scripts.workflow_shape"}
 
 #: What makes a job a gate rather than something that merely names the module.
 GATE_INVOCATION = "scripts.publication_hold decide"

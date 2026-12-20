@@ -87,6 +87,8 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestR2TheHoldDecisionMustBeTheRightOnesDecision",
             "tests/test_monthly_release_watchdog.py::TestR3AHoldNeedsAJobThatFinishedOnTheRightWorkflow",
             "tests/test_monthly_release_watchdog.py::TestR4MonitoringNeedsCompleteAndConsistentEvidence",
+            "tests/test_monthly_release_watchdog.py::TestR6TheGateMustActuallyDecide",
+            "tests/test_monthly_release_watchdog.py::TestWorkflowShapeReadsStructureNotText",
         ],
     ),
     "H06": (
@@ -99,6 +101,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR4StructureIsCheckedBeforeCrediting",
             "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
             "tests/test_private_capture.py::TestR5ADamagedLedgerRefusesRatherThanCrashes",
+            "tests/test_private_capture.py::TestR6NothingIsDiscardedOnTheWayIn",
+            "tests/test_private_capture.py::TestR6TheReaderKeepsCustodyEvidenceLegible",
         ],
     ),
     "C01": (
@@ -149,6 +153,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
             "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
             "tests/test_private_capture.py::TestR5ADamagedLedgerRefusesRatherThanCrashes",
+            "tests/test_private_capture.py::TestR6NothingIsDiscardedOnTheWayIn",
+            "tests/test_private_capture.py::TestR6TheReaderKeepsCustodyEvidenceLegible",
         ],
     ),
     "C05": (
@@ -168,6 +174,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
             "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
             "tests/test_private_capture.py::TestR5ADamagedLedgerRefusesRatherThanCrashes",
+            "tests/test_private_capture.py::TestR6NothingIsDiscardedOnTheWayIn",
+            "tests/test_private_capture.py::TestR6TheReaderKeepsCustodyEvidenceLegible",
         ],
     ),
     "C06": (
@@ -190,6 +198,9 @@ MATRIX = {
             "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
             "tests/test_private_capture.py::TestR5TheComparisonCannotAgreeAboutAValueItNeverSaw",
             "tests/test_evidence_packet.py::TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow",
+            "tests/test_private_capture.py::TestR6NothingIsDiscardedOnTheWayIn",
+            "tests/test_private_capture.py::TestR6AMalformedQuestionIsNotAFinding",
+            "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve",
         ],
     ),
     "C08": (
@@ -203,6 +214,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestR3SyntheticAgreementIsNotConfirmation",
             "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
             "tests/test_evidence_packet.py::TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow",
+            "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve",
         ],
     ),
     "E01": (
@@ -215,6 +227,8 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestR2TheHoldDecisionMustBeTheRightOnesDecision",
             "tests/test_monthly_release_watchdog.py::TestR3AHoldNeedsAJobThatFinishedOnTheRightWorkflow",
             "tests/test_monthly_release_watchdog.py::TestR4MonitoringNeedsCompleteAndConsistentEvidence",
+            "tests/test_monthly_release_watchdog.py::TestR6TheGateMustActuallyDecide",
+            "tests/test_monthly_release_watchdog.py::TestWorkflowShapeReadsStructureNotText",
         ],
     ),
     "E02": (
@@ -226,6 +240,7 @@ MATRIX = {
             "tests/test_evidence_packet.py::TestE02ThePacketVerifier",
             "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks",
             "tests/test_evidence_packet.py::TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow",
+            "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve",
         ],
     ),
 }

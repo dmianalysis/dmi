@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - PyYAML is a repo dependency
     yaml = None
 
 from scripts import monthly_release_watchdog as wd
+from scripts import workflow_shape as shape
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -201,6 +202,8 @@ class FakeGitHub:
     def __init__(self):
         self.runs, self.jobs, self.pulls = [], {}, []
         self.logs, self.log_status, self.downloads = {}, {}, []
+        #: job id -> (renderer, the revision it was last rendered at)
+        self.follow = {}
         self.download_error = None
         self.issues, self.comments = [], {}
         self.manifest_ids = ["2026-09", "2026-08"]
@@ -214,6 +217,44 @@ class FakeGitHub:
         self.fail = {}  # path prefix -> (status, message)
 
     # -- builders --------------------------------------------------------
+    def _current_log(self, job_id):
+        """This job's log, with an unpinned receipt following its run.
+
+        The real gate writes its receipt at the GITHUB_SHA of the run that
+        executes it, so the two can never name different commits by accident.
+        A fixture that rewrites the run's commit after the fact -- which the
+        pinned `round3.py` and probes drivers both do -- would otherwise leave
+        the receipt behind and manufacture a state the gate cannot produce.
+
+        Only an UNTOUCHED unpinned log follows: if a test has edited the text,
+        the stored bytes no longer match what the recorded revision renders,
+        and the edit is honoured. A test that wants the receipt and the run to
+        disagree passes `revision=` and is never registered here at all.
+        """
+        log = self.logs[job_id]
+        follow = self.follow.get(job_id)
+        if not follow:
+            return log
+        spec, rendered_at = follow
+        if log != spec(rendered_at):
+            return log
+        run = next((r for r in self.runs if r["id"] == spec.run_id), None)
+        current = (run or {}).get("head_sha") or rendered_at
+        if current != rendered_at:
+            log = spec(current)
+            self.logs[job_id] = log
+            self.follow[job_id] = (spec, current)
+        return log
+
+    def materialise(self, job_id):
+        """The job's log as text, with no further following.
+
+        A test that edits the receipt wants a fixed string.
+        """
+        log = self._current_log(job_id)
+        self.follow.pop(job_id, None)
+        return log
+
     def run(self, run_id, created, event="schedule", conclusion="success",
             failed_step=None, data_source="live", status="completed", branch="main",
             attempt=1, hold=None, hold_step_conclusion="success", prepared=None,
@@ -391,7 +432,8 @@ class FakeGitHub:
         self.downloads.append(url)
         if self.download_error:
             raise wd.WatchdogError(self.download_error)
-        return self.logs[int(urlsplit(url).path.strip("/"))]
+        job_id = int(urlsplit(url).path.strip("/"))
+        return self._current_log(job_id)
 
     @property
     def log_requests(self):
@@ -1087,7 +1129,13 @@ class TestNoPublicationAuthority(unittest.TestCase):
     #: re-implementing either here would mean two definitions of the same
     #: evidence that could drift apart. tests/test_python_runtime_policy.py
     #: keeps it dependency-free, by the same rule that keeps this module so.
-    ALLOWED_REPO_IMPORTS = {"scripts.unavailable_periods", "scripts.publication_hold"}
+    #: `scripts.workflow_shape` answers structural questions about a
+    #: workflow using the standard library alone, so the watchdog can
+    #: authenticate the gate without PyYAML and still run when
+    #: dependency installation is what has broken.
+    ALLOWED_REPO_IMPORTS = {"scripts.unavailable_periods",
+                            "scripts.publication_hold",
+                            "scripts.workflow_shape"}
 
     def test_module_is_independent_of_the_pipeline(self):
         imported = set()
@@ -1256,13 +1304,28 @@ def held_december(fake, *, period="2026-11", run_id=511, attempt=1,
     run_keys = ("path", "head_sha", "job_head_sha", "job_status",
                 "job_conclusion", "hold_steps", "event", "branch")
     run_kw = {k: kwargs.pop(k) for k in run_keys if k in kwargs}
-    # The gate writes its receipt at GITHUB_SHA, which is the revision the run
-    # itself ran at, so the fixture follows the run rather than pinning a
-    # constant. A test that wants them to disagree says so explicitly.
-    kwargs.setdefault("revision", run_kw.get("head_sha") or "c" * 40)
-    fake.run(run_id, created,
-             hold=hold_log(period, run_id, attempt, **kwargs),
-             attempt=attempt, **run_kw)
+    # The gate writes its receipt at GITHUB_SHA -- the revision of the run
+    # executing it -- so an unpinned fixture follows the run, and follows it
+    # even when a caller rewrites the run's commit after this returns. That
+    # rewrite is what `round3.py` does, and a receipt that stayed behind would
+    # describe a state the real gate cannot produce. A test that wants the
+    # two to disagree passes `revision=` and gets a fixed receipt.
+    pinned = "revision" in kwargs
+    started_at = kwargs.pop("revision", None) or run_kw.get("head_sha") \
+        or "c" * 40
+
+    def render(revision, _kwargs=dict(kwargs)):
+        return hold_log(period, run_id, attempt, revision=revision, **_kwargs)
+
+    render.run_id = run_id
+    fake.run(run_id, created, hold=render(started_at), attempt=attempt,
+             **run_kw)
+    if not pinned:
+        # Unpinned: the receipt follows this run's commit, as the gate's own
+        # receipt does. See FakeGitHub._current_log for why, and for what
+        # happens when a test edits the text instead.
+        job = fake.jobs[run_id][0]
+        fake.follow[job["id"]] = (render, started_at)
     return run_id
 
 
@@ -1669,7 +1732,7 @@ class TestR2TheHoldDecisionMustBeTheRightOnesDecision(unittest.TestCase):
         fake = FakeGitHub()
         run_id = held_december(fake)
         job = fake.jobs[run_id][0]
-        before = fake.logs[job["id"]]
+        before = fake.materialise(job["id"])
         fake.logs[job["id"]] = before.replace("monthly_dmi.yml@",
                                               "monthly_dmi.yml.backup@")
         self.assertNotEqual(fake.logs[job["id"]], before)
@@ -1704,7 +1767,7 @@ class TestR2TheHoldDecisionMustBeTheRightOnesDecision(unittest.TestCase):
         fake = FakeGitHub()
         run_id = held_december(fake)
         job = fake.jobs[run_id][0]
-        fake.logs[job["id"]] = fake.logs[job["id"]].replace(
+        fake.logs[job["id"]] = fake.materialise(job["id"]).replace(
             "dmianalysis/dmi/.github", "someone-else/dmi/.github")
         _, verdict = check(fake)
         self.assertTrue(verdict.alert)
@@ -1721,7 +1784,7 @@ class TestR2TheHoldDecisionMustBeTheRightOnesDecision(unittest.TestCase):
                 fake = FakeGitHub()
                 run_id = held_december(fake)
                 job = fake.jobs[run_id][0]
-                fake.logs[job["id"]] = fake.logs[job["id"]].replace(
+                fake.logs[job["id"]] = fake.materialise(job["id"]).replace(
                     "monthly_dmi.yml@", f"monthly_dmi.yml{suffix}@")
                 _, verdict = check(fake)
                 self.assertTrue(verdict.alert, suffix)
@@ -1986,7 +2049,7 @@ class TestR4MonitoringNeedsCompleteAndConsistentEvidence(unittest.TestCase):
         fake.hold_workflow = b"name: unrelated\non: workflow_dispatch\njobs: {}\n"
         verdict = self._verdict(fake)
         self.assertTrue(verdict.alert, verdict.notes)
-        self.assertTrue(any("does not declare" in n for n in verdict.notes),
+        self.assertTrue(any("declares no" in n for n in verdict.notes),
                         verdict.notes)
 
     def test_a_gate_without_a_schedule_is_not_the_monthly_gate(self):
@@ -2012,7 +2075,7 @@ class TestR4MonitoringNeedsCompleteAndConsistentEvidence(unittest.TestCase):
 
     def test_a_receipt_without_an_immutable_revision_is_refused(self):
         fake, _, _ = self._held()
-        fake.logs[5111] = fake.logs[5111].replace(
+        fake.logs[5111] = fake.materialise(5111).replace(
             " revision=" + "c" * 40, "").replace(
             "DMI-PUBLICATION-HELD v2", "DMI-PUBLICATION-HELD v1")
         verdict = self._verdict(fake)
@@ -2023,7 +2086,7 @@ class TestR4MonitoringNeedsCompleteAndConsistentEvidence(unittest.TestCase):
     def test_a_receipt_naming_a_branch_instead_of_a_commit_is_refused(self):
         """A receipt must name a commit, not a moving reference."""
         fake, _, _ = self._held()
-        fake.logs[5111] = fake.logs[5111].replace(
+        fake.logs[5111] = fake.materialise(5111).replace(
             "revision=" + "c" * 40, "revision=main")
         verdict = self._verdict(fake)
         self.assertTrue(verdict.alert, verdict.notes)
@@ -2057,3 +2120,222 @@ class TestR4MonitoringNeedsCompleteAndConsistentEvidence(unittest.TestCase):
         fake.manifest_ids = ["2026-11"] + fake.manifest_ids
         verdict = self._verdict(fake)
         self.assertTrue(verdict.alert, verdict.notes)
+
+
+class TestR6TheGateMustActuallyDecide(unittest.TestCase):
+    """Authenticating the gate as wiring, not as a set of labels.
+
+    Round six searched the workflow text for the job name, the step name and
+    the word ``schedule:``. The sixth independent review satisfied all three
+    without a gate existing at all.
+    """
+
+    GATE = WORKFLOWS / "monthly_dmi.yml"
+
+    def _held(self, **kwargs):
+        fake = FakeGitHub()
+        run_id = held_december(fake, **kwargs)
+        return fake, run_id
+
+    def _verdict(self, fake):
+        return check(fake, as_of=DEC)[1]
+
+    # -- the structural reading ---------------------------------------------
+
+    def test_the_repositorys_own_gate_authenticates(self):
+        """The positive control: this check must not pass by refusing all."""
+        self.assertIsNone(wd._hold_workflow_fault(self.GATE.read_bytes()))
+
+    def test_every_workflow_in_the_repository_parses(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                text = path.read_text()
+                self.assertIn("jobs", shape.top_level(text))
+                self.assertTrue(shape.jobs(text))
+
+    def test_a_step_that_only_echoes_has_decided_nothing(self):
+        payload = self.GATE.read_bytes().replace(
+            b"python3 -m scripts.publication_hold decide",
+            b"echo disconnected")
+        self.assertNotEqual(payload, self.GATE.read_bytes())
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("does not invoke", fault)
+
+    def test_an_echoing_gate_alerts_through_the_watchdog(self):
+        fake, _ = self._held()
+        fake.hold_workflow = fake.hold_workflow.replace(
+            b"python3 -m scripts.publication_hold decide",
+            b"echo disconnected")
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+
+    def test_labels_in_a_comment_are_not_a_gate(self):
+        payload = (b"on: workflow_dispatch\njobs: {}\n"
+                   b"# schedule: Publication hold "
+                   b"Decide against the publication hold\n")
+        self.assertIsNotNone(wd._hold_workflow_fault(payload))
+
+    def test_comment_labels_alert_through_the_watchdog(self):
+        fake, _ = self._held()
+        fake.hold_workflow = (
+            b"on: workflow_dispatch\njobs: {}\n"
+            b"# schedule: Publication hold "
+            b"Decide against the publication hold\n")
+        self.assertTrue(self._verdict(fake).alert)
+
+    def test_a_commented_out_command_has_not_run(self):
+        """The invocation must survive comment stripping inside the body."""
+        payload = self.GATE.read_bytes().replace(
+            b"          python3 -m scripts.publication_hold decide",
+            b"          # python3 -m scripts.publication_hold decide\n"
+            b"          echo nothing")
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("does not invoke", fault)
+
+    def test_a_hash_inside_an_expression_is_not_a_comment(self):
+        """Stripping must not eat real content, or every gate would fail."""
+        self.assertEqual(
+            shape.strip_comment('run: echo "${{ x }} # not a comment"'),
+            'run: echo "${{ x }} # not a comment"')
+        self.assertEqual(shape.strip_comment("run: a # tail"), "run: a ")
+        self.assertEqual(shape.strip_comment("# whole line"), "")
+
+    def test_the_gate_step_must_sit_inside_the_gate_job(self):
+        payload = (b"on:\n  schedule:\n    - cron: '0 0 1 * *'\n"
+                   b"jobs:\n  other:\n    name: Something else\n"
+                   b"    steps:\n"
+                   b"      - name: Decide against the publication hold\n"
+                   b"        run: python3 -m scripts.publication_hold decide\n")
+        fault = wd._hold_workflow_fault(payload)
+        self.assertIsNotNone(fault)
+        self.assertIn("no job named", fault)
+
+    # -- one commit across receipt, run, job and lookup ----------------------
+
+    def test_a_receipt_naming_another_commit_alerts(self):
+        fake, run_id = self._held(revision="d" * 40, head_sha="c" * 40)
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("must be one commit" in n for n in verdict.notes),
+                        verdict.notes)
+
+    def test_a_job_naming_another_commit_alerts(self):
+        fake, run_id = self._held(revision="c" * 40, head_sha="c" * 40,
+                                  job_head_sha="d" * 40)
+        self.assertTrue(self._verdict(fake).alert)
+
+    def test_one_commit_everywhere_stays_quiet(self):
+        """The positive control for the equality requirement."""
+        fake, _ = self._held(revision="c" * 40, head_sha="c" * 40)
+        verdict = self._verdict(fake)
+        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
+        self.assertFalse(verdict.alert, verdict.notes)
+
+    def test_an_unpinned_receipt_follows_the_run(self):
+        """A rewritten run commit must not strand the receipt behind it.
+
+        The gate writes its receipt at the GITHUB_SHA of the run executing
+        it, so the two cannot disagree by accident. Fixtures that rewrite the
+        run's commit afterwards would otherwise build a state the real gate
+        cannot produce, and the pinned drivers do exactly that.
+        """
+        fake, run_id = self._held()
+        job = fake.jobs[run_id][0]
+        job["head_sha"] = fake.runs[0]["head_sha"] = "a" * 40
+        fake.runs[0]["path"] = wd.WORKFLOW_PATH
+        evidence, verdict = check(fake, as_of=DEC)
+        run = next(r for r in evidence.scheduled_runs if r.id == run_id)
+        self.assertEqual((run.hold_receipt or {}).get("revision"), "a" * 40)
+        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
+        self.assertFalse(verdict.alert, verdict.notes)
+
+    def test_an_edited_receipt_is_not_overwritten_by_following(self):
+        """An explicit edit wins; following only fills an untouched log."""
+        fake, run_id = self._held()
+        job = fake.jobs[run_id][0]
+        fake.logs[job["id"]] = fake.materialise(job["id"]).replace(
+            "revision=" + "c" * 40, "revision=main")
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
+        self.assertTrue(any("is not a commit" in n for n in verdict.notes),
+                        verdict.notes)
+
+
+class TestWorkflowShapeReadsStructureNotText(unittest.TestCase):
+    """The stdlib-only reader behind gate authentication.
+
+    Not a YAML parser, and it must not be mistaken for one. These tests pin
+    the questions it does answer, including the two ways text searching was
+    fooled: a comment carrying the labels, and a command commented out inside
+    a step body.
+    """
+
+    def test_quotes_protect_a_hash(self):
+        self.assertEqual(shape.strip_comment("a: 'x # y'"), "a: 'x # y'")
+        self.assertEqual(shape.strip_comment('a: "x # y"'), 'a: "x # y"')
+        self.assertEqual(shape.strip_comment("a: b#c"), "a: b#c")
+        self.assertEqual(shape.strip_comment("a: b #c"), "a: b ")
+
+    def test_a_block_scalar_is_joined_and_stripped(self):
+        text = ("jobs:\n  j:\n    name: J\n    steps:\n"
+                "      - name: S\n        run: |\n"
+                "          first\n          # commented\n          second\n")
+        steps = shape.steps(text, "j")
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["name"], "S")
+        self.assertEqual(steps[0]["run"], "first\nsecond")
+
+    def test_an_inline_run_is_read(self):
+        text = ("jobs:\n  j:\n    name: J\n    steps:\n"
+                "      - name: S\n        run: echo hello\n")
+        self.assertEqual(shape.steps(text, "j")[0]["run"], "echo hello")
+
+    def test_several_steps_are_kept_apart(self):
+        text = ("jobs:\n  j:\n    name: J\n    steps:\n"
+                "      - name: one\n        run: a\n"
+                "      - name: two\n        run: b\n")
+        self.assertEqual([(x["name"], x["run"]) for x in shape.steps(text, "j")],
+                         [("one", "a"), ("two", "b")])
+
+    def test_a_job_name_deeper_than_the_job_is_not_the_jobs(self):
+        text = ("jobs:\n  j:\n    steps:\n      - name: a step\n")
+        self.assertEqual(shape.jobs(text), {"j": None})
+
+    def test_an_absent_block_is_empty_not_an_error(self):
+        self.assertEqual(shape.block("jobs:\n  j:\n", "on", "schedule"), [])
+        self.assertEqual(shape.jobs("name: x\n"), {})
+        self.assertEqual(shape.steps("jobs:\n  j:\n", "j"), [])
+
+    def test_the_repositorys_own_workflows_read_consistently(self):
+        """Against PyYAML, which the watchdog may not import but tests may."""
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                text = path.read_text()
+                document = yaml.safe_load(text)
+                expected = {
+                    job: (body or {}).get("name")
+                    for job, body in (document.get("jobs") or {}).items()}
+                self.assertEqual(shape.jobs(text), expected)
+                scheduled = "schedule" in (
+                    document.get("on", document.get(True)) or {})
+                self.assertEqual(bool(shape.block(text, "on", "schedule")),
+                                 scheduled)
+
+    def test_every_gate_step_matches_pyyaml(self):
+        text = (WORKFLOWS / "monthly_dmi.yml").read_text()
+        document = yaml.safe_load(text)
+        for job_id, body in document["jobs"].items():
+            with self.subTest(job=job_id):
+                expected = [step.get("name")
+                            for step in (body.get("steps") or [])]
+                self.assertEqual([x.get("name")
+                                  for x in shape.steps(text, job_id)],
+                                 expected)
+        gate = next(x for x in shape.steps(text, "hold")
+                    if x["name"] == wd.HOLD_STEP)
+        reference = next(s for s in document["jobs"]["hold"]["steps"]
+                         if s["name"] == wd.HOLD_STEP)
+        self.assertIn("scripts.publication_hold", gate["run"])
+        self.assertIn("scripts.publication_hold", reference["run"])
