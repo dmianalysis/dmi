@@ -585,6 +585,49 @@ def parse_workflow_ref(value: str):
     return repository, f".github/workflows/{tail}", ref
 
 
+def _receipt_revision(run):
+    """The immutable commit this run's hold receipt names, if any."""
+    receipt = run.hold_receipt or {}
+    return receipt.get("revision") or None
+
+
+def _hold_workflow_fault(payload: bytes):
+    """Why these bytes are not the publication-hold gate, or ``None``.
+
+    The gate's identity is what it declares, so that is what is checked: the
+    job the receipt is attributed to, the step that takes the decision, and
+    the schedule that makes it run unprompted. Empty bytes and an unrelated
+    workflow both hash to something, and a digest that exists was the only
+    test this used to apply.
+    """
+    if not payload:
+        return ("is empty, so it declares no gate at all; empty bytes hash "
+                "to a digest like any others and prove nothing")
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return "is not UTF-8 text, so it is not a workflow definition"
+    missing = [name for name in (HOLD_JOB, HOLD_STEP) if name not in text]
+    if missing:
+        return ("does not declare "
+                + " or ".join(repr(name) for name in missing)
+                + ", so it is not the workflow that took this decision")
+    if "schedule:" not in text:
+        return ("declares no schedule, so it cannot be the workflow that "
+                "runs the monthly gate unprompted")
+    return None
+
+
+#: A 40-character hex string is a commit. Anything else -- a branch, a tag,
+#: HEAD -- names something that can point somewhere else tomorrow.
+_COMMIT = re.compile(r"\A[0-9a-f]{40}\Z")
+
+
+def _is_mutable_ref(ref) -> bool:
+    """Whether this revision string can point somewhere else later."""
+    return not (isinstance(ref, str) and _COMMIT.match(ref))
+
+
 def _select_hold_job(run: RunEvidence) -> None:
     """Pick the job that took the hold decision, by exact name.
 
@@ -622,24 +665,74 @@ def _select_hold_job(run: RunEvidence) -> None:
                 "there is no evidence which revision took the decision. An "
                 "absent revision is not a matching revision.")
             return
-        if job.get("run_id") is not None and job["run_id"] != run.id:
+        # No exemption for absent identifiers. Round four reasoned that
+        # GitHub always sends these, so an alert invented from an unsent
+        # field would cry wolf. The fifth independent review removed each of
+        # them in turn and got a clean hold every time, and it is right:
+        # "GitHub always sends it" is an assumption about the source, and
+        # this watchdog exists precisely to not depend on assumptions about
+        # the source. A field this evidence rests on is either present and
+        # matching, or the evidence does not establish the hold.
+        if job.get("run_id") is None:
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_JOB!r} job records no run_id, so "
+                "nothing ties this job to this run. Evidence that cannot say "
+                "which execution produced it establishes nothing about this "
+                "one.")
+            return
+        if job["run_id"] != run.id:
             run.hold_problems.append(
                 f"run {run.id}: the {HOLD_JOB!r} job reports it belongs to "
                 f"run {job['run_id']}, not to this one. A job's decision "
                 "belongs to the run that produced it; evidence collected "
                 "from one run and attributed to another establishes nothing.")
             return
-        if run.attempt is not None and job.get("run_attempt") is not None \
-                and job["run_attempt"] != run.attempt:
+        if run.attempt is None:
+            run.hold_problems.append(
+                f"run {run.id}: the run records no attempt number, so there "
+                "is no evidence which execution of it this is. A re-run is a "
+                "different execution.")
+            return
+        if job.get("run_attempt") is None:
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_JOB!r} job records no run_attempt, "
+                "so there is no evidence which attempt it belongs to.")
+            return
+        if job["run_attempt"] != run.attempt:
             run.hold_problems.append(
                 f"run {run.id}: the {HOLD_JOB!r} job is from attempt "
                 f"{job['run_attempt']}, and this run is attempt "
                 f"{run.attempt}. A re-run is a different execution: the "
                 "earlier attempt's gate says nothing about this one.")
             return
+        if _is_mutable_ref(job["head_sha"]):
+            # Refused before any lookup. `main` moves, so bytes fetched at it
+            # answer what the workflow says now, not what it said when the
+            # decision was taken -- and the review set both revision fields
+            # to `main` and got a silent hold built on exactly that.
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_JOB!r} job reports its revision as "
+                f"{job['head_sha']!r}, which is a branch name and not a "
+                "commit. A moving reference cannot fix what was decided.")
+            return
 
     named = [j for j in run.hold_step_jobs if j["name"] == HOLD_JOB]
     if len(named) == 1:
+        unfinished = [st for st in named[0].get("step_statuses") or []
+                      if st != "completed"]
+        if unfinished:
+            # A conclusion on a step that has not finished is a contradiction,
+            # not a decision. The review left the gate step `in_progress`
+            # while reporting `success` and the watchdog accepted it: a step
+            # still running has not yet decided anything, whatever it claims
+            # about how it will turn out.
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_STEP!r} step reports "
+                f"{named[0]['step_conclusion']!r} while its status is "
+                + ", ".join(repr(st) for st in unfinished)
+                + ". A step that has not completed has not decided; a "
+                  "conclusion on an unfinished step is a contradiction.")
+            return
         run.hold_job_name = named[0]["name"]
         run.hold_job_id = named[0]["id"]
         run.hold_step_conclusion = named[0]["step_conclusion"]
@@ -720,6 +813,7 @@ def _run_details(gh: GitHubClient, run: RunEvidence) -> None:
                 {"name": job.get("name"), "id": job.get("id"),
                  "step_conclusion": by_name[HOLD_STEP],
                  "step_conclusions": [st.get("conclusion") for st in hold_steps],
+                 "step_statuses": [st.get("status") for st in hold_steps],
                  "step_count": len(hold_steps),
                  "job_conclusion": job.get("conclusion"),
                  "job_status": job.get("status"),
@@ -757,7 +851,12 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
             id=raw["id"], url=raw.get("html_url", ""), event=raw.get("event", ""),
             status=raw.get("status", ""), conclusion=raw.get("conclusion"),
             created_at=created, branch=raw.get("head_branch") or "",
-            attempt=int(raw.get("run_attempt") or 1),
+            # Kept absent when absent. Defaulting to 1 manufactured the
+            # evidence the comparison then relied on: the fifth review
+            # removed run_attempt from the run and the watchdog compared the
+            # job's attempt against an invented 1 and agreed with itself.
+            attempt=(int(raw["run_attempt"])
+                     if raw.get("run_attempt") is not None else None),
             path=raw.get("path") or "", head_sha=raw.get("head_sha") or "")
         if run.event == "schedule" and created >= scheduled_at(as_of) - timedelta(hours=12):
             ev.scheduled_runs.append(run)
@@ -809,15 +908,31 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
         ev.registry_problems = problems + [
             f"{period} is listed as unavailable but is published"]
 
+    # The receipts are read before the lookup, because the revision a receipt
+    # names is the revision its own policy digest and gate have to be verified
+    # at. Reading them afterwards left the lookup with only the run's recorded
+    # commit to go on.
+    for run in ev.scheduled_runs:
+        if run.status == "completed" and run.hold_step_conclusion is not None:
+            _read_hold_log(gh, run)
+
     # The policy and the workflow as they were AT THE REVISION THAT DECIDED,
     # never as they are on main now. A run records the commit it ran; that is
     # the only revision whose bytes can be compared with its receipt. With no
     # such run there is nothing to pin to, and the absence is reported rather
     # than papered over by falling back to the branch.
+    # The commit the run itself recorded, and never a branch. The receipt's
+    # own revision is required separately, and checked for being a commit;
+    # sourcing the lookup from the receipt instead would make the existing
+    # ref-versus-run check compare this function with its own choice, and
+    # would answer a question the run's recorded commit already settles.
     deciding = next((r.head_sha for r in ev.scheduled_runs
-                     if r.head_sha and r.hold_step_conclusion is not None),
-                    None) or next((r.head_sha for r in ev.scheduled_runs
-                                   if r.head_sha), None)
+                     if r.head_sha and not _is_mutable_ref(r.head_sha)
+                     and r.hold_step_conclusion is not None),
+                    None) or next(
+                        (r.head_sha for r in ev.scheduled_runs
+                         if r.head_sha and not _is_mutable_ref(r.head_sha)),
+                        None)
     ev.hold_policy_ref = deciding
     if deciding is None:
         ev.hold_policy_problem = (
@@ -832,7 +947,7 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
         except WatchdogError as exc:
             policy_bytes = None
             ev.hold_policy_problem = str(exc)
-        if policy_bytes is None and ev.hold_policy_problem is None:
+        if policy_bytes is None and ev.hold_policy_problem is None:  # noqa: E501
             ev.hold_policy_problem = (
                 f"{HOLD_POLICY_PATH.as_posix()} is absent at {deciding[:12]}, "
                 "the revision the run recorded")
@@ -850,14 +965,24 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
                     "revision the run recorded, so the gate that produced "
                     "the receipt cannot be read")
         else:
-            ev.hold_workflow_digest = hashlib.sha256(
-                workflow_bytes).hexdigest()
+            # A digest proves the bytes were fetched, not that they are the
+            # gate. The review served empty bytes, and then an unrelated
+            # workflow, and both produced a clean hold: the code computed a
+            # digest and only ever asked whether one existed. So the content
+            # is checked for the wiring the decision rests on, and the digest
+            # is recorded only when it describes the actual gate.
+            fault = _hold_workflow_fault(workflow_bytes)
+            if fault is not None:
+                ev.hold_workflow_problem = (
+                    f"{WORKFLOW_PATH} at {deciding[:12]}, the revision the "
+                    f"run recorded, {fault}")
+            else:
+                ev.hold_workflow_digest = hashlib.sha256(
+                    workflow_bytes).hexdigest()
 
     for run in ev.scheduled_runs:
         if run.status != "completed":
             continue
-        if run.hold_step_conclusion is not None:
-            _read_hold_log(gh, run)
         check_hold_receipt(run, ev)
 
     if ev.approved_unavailable:
@@ -1025,6 +1150,21 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
                             f"revision {workflow_ref!r}, which is not on "
                             f"{DEFAULT_BRANCH!r}; a gate on another ref is "
                             "not reviewed code")
+    # The immutable commit, bound to the job that decided. Without it the
+    # receipt says which workflow file on which branch and never which bytes,
+    # so there is nothing to fetch the gate and the policy at.
+    revision = receipt.get("revision")
+    if not revision:
+        problems.append(
+            f"run {run.id}: the receipt (version "
+            f"{receipt.get('receipt_version', 'unknown')}) records no "
+            "immutable revision. A branch ref names a file, not the bytes "
+            "that decided, so there is nothing to verify the gate against")
+    elif _is_mutable_ref(revision):
+        problems.append(f"run {run.id}: the receipt names revision "
+                        f"{revision!r}, which is not a commit. A moving "
+                        "reference cannot fix what was decided")
+
     if run.hold_job_name != HOLD_JOB:
         problems.append(f"run {run.id}: the hold decision is attributed to "
                         f"job {run.hold_job_name!r}, not {HOLD_JOB!r}")

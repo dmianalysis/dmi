@@ -150,9 +150,21 @@ CONFIGURATION_DIAGNOSTICS = frozenset({
 #: release watchdog looks for exactly this and will not accept a decision it
 #: cannot tie to this cycle, this run and this attempt.
 RECEIPT_PREFIX = "DMI-PUBLICATION-HELD"
-RECEIPT_VERSION = "v1"
+#: v2 adds `revision`, the immutable commit the gate ran at. `workflow` ends
+#: at a branch ref and `ref` is a branch name, so a v1 receipt says which file
+#: on which branch and never which bytes -- the fifth independent review's
+#: point exactly. The shape changed, so the version changed with it: one
+#: version covering two shapes is the ambiguity this record exists to avoid.
+RECEIPT_VERSION = "v2"
 RECEIPT_FIELDS = ("period", "action", "requested_by", "run", "attempt",
-                  "workflow", "ref", "policy_digest", "decided_at", "status")
+                  "workflow", "ref", "revision", "policy_digest",
+                  "decided_at", "status")
+#: What v1 carried. Still parsed, and still refused as evidence by the
+#: watchdog, because it genuinely lacks the immutable revision.
+RECEIPT_FIELDS_V1 = ("period", "action", "requested_by", "run", "attempt",
+                     "workflow", "ref", "policy_digest", "decided_at",
+                     "status")
+RECEIPT_VERSIONS = {"v1": RECEIPT_FIELDS_V1, "v2": RECEIPT_FIELDS}
 
 _PERIOD_SHAPE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
@@ -454,6 +466,7 @@ def decide(
     run_attempt: str = "",
     workflow: str = "",
     ref: str = "",
+    revision: str = "",
     reviewed_source: Optional[Dict] = None,
 ) -> Dict:
     """Return the decision record for one requested action.
@@ -474,6 +487,12 @@ def decide(
         "attempt": str(run_attempt or ""),
         "workflow": workflow or "",
         "ref": ref or "",
+        # The immutable commit the gate ran at. `workflow` ends at a branch
+        # ref, which moves, and `ref` is a branch name: between them they say
+        # which file on which branch, never which bytes. The watchdog needs a
+        # revision it can fetch the gate and the policy at and get back what
+        # decided, so the commit is recorded in its own field.
+        "revision": revision or "",
     }
 
     try:
@@ -586,6 +605,7 @@ def receipt_line(record: Dict) -> str:
         "attempt": record["attempt"],
         "workflow": record["workflow"],
         "ref": record["ref"],
+        "revision": record["revision"],
         "policy_digest": record["policy_digest"],
         "decided_at": record["decided_at_utc"],
         "status": "complete",
@@ -606,7 +626,10 @@ def receipt_line(record: Dict) -> str:
 def parse_receipt(line: str) -> Optional[Dict[str, str]]:
     """Parse one receipt line, or return None if it is not one."""
     parts = line.strip().split()
-    if len(parts) < 3 or parts[0] != RECEIPT_PREFIX or parts[1] != RECEIPT_VERSION:
+    if len(parts) < 3 or parts[0] != RECEIPT_PREFIX:
+        return None
+    expected = RECEIPT_VERSIONS.get(parts[1])
+    if expected is None:
         return None
     fields: Dict[str, str] = {}
     for token in parts[2:]:
@@ -616,8 +639,12 @@ def parse_receipt(line: str) -> Optional[Dict[str, str]]:
         if key in fields:
             return None
         fields[key] = value
-    if set(fields) != set(RECEIPT_FIELDS):
+    if set(fields) != set(expected):
         return None
+    # The version travels with the fields, so a reader can tell a receipt
+    # that omits the revision from one that was written before the field
+    # existed -- and refuse both, for the stated reason.
+    fields["receipt_version"] = parts[1]
     return fields
 
 
@@ -669,6 +696,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     decide_cmd.add_argument("--run-attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", ""))
     decide_cmd.add_argument("--workflow", default=os.environ.get("GITHUB_WORKFLOW_REF", ""))
     decide_cmd.add_argument("--ref", default=os.environ.get("GITHUB_REF_NAME", ""))
+    decide_cmd.add_argument("--revision", default=os.environ.get("GITHUB_SHA", ""),
+                            help=("The immutable commit the gate ran at. "
+                                  "Recorded in the receipt so the watchdog "
+                                  "can read the gate and the policy at the "
+                                  "revision that decided."))
     decide_cmd.add_argument(
         "--require-reviewed-source", action="store_true",
         help=("Before deciding, require policy/publication_hold.json and this "
@@ -724,7 +756,8 @@ def main(argv=None) -> int:
     record = decide(
         args.action, args.requested_by, period,
         policy_path=args.policy, run_id=args.run_id, run_attempt=args.run_attempt,
-        workflow=args.workflow, ref=args.ref, reviewed_source=reviewed_source,
+        workflow=args.workflow, ref=args.ref, revision=args.revision,
+        reviewed_source=reviewed_source,
     )
     if record["decision"] == HELD:
         try:

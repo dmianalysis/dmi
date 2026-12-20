@@ -172,6 +172,7 @@ jobs:
             --requested-by "${{ steps.request.outputs.requested_by }}" \
             --period "${{ steps.request.outputs.period }}" \
             --period-from previous-month \
+            --revision "${{ github.sha }}" \
             --require-reviewed-source
 
       - name: Report acquisition status separately from the hold
