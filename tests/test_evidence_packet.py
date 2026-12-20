@@ -1293,7 +1293,7 @@ class TestR6TheVerifierChecksWhatItClaimsToProve(unittest.TestCase):
         entries = self._manifest_files()
         document = {"head": "0" * 40, "payload_count": len(entries),
                     "payload_bytes": sum(e["bytes"] for e in entries),
-                    "payloads": entries}
+                    "files": entries}
         document.update(overrides)
         (self.root / "packet" / "manifest.json").write_text(
             json.dumps(document))
@@ -1307,7 +1307,7 @@ class TestR6TheVerifierChecksWhatItClaimsToProve(unittest.TestCase):
 
     def test_a_changed_manifest_digest_is_detected(self):
         document = self._write_manifest()
-        document["payloads"][0]["sha256"] = "0" * 64
+        document["files"][0]["sha256"] = "0" * 64
         (self.root / "packet" / "manifest.json").write_text(
             json.dumps(document))
         verifier = self._verifier()
@@ -1318,7 +1318,7 @@ class TestR6TheVerifierChecksWhatItClaimsToProve(unittest.TestCase):
 
     def test_a_changed_manifest_size_is_detected(self):
         document = self._write_manifest()
-        document["payloads"][0]["bytes"] += 1
+        document["files"][0]["bytes"] += 1
         (self.root / "packet" / "manifest.json").write_text(
             json.dumps(document))
         verifier = self._verifier()
@@ -1327,8 +1327,25 @@ class TestR6TheVerifierChecksWhatItClaimsToProve(unittest.TestCase):
             [p for p in verifier.problems if "manifest size" in p],
             verifier.problems)
 
+    def test_a_manifest_written_with_the_alias_is_still_reconciled(self):
+        """`payloads` is accepted for `files`, and still checked."""
+        document = self._write_manifest()
+        entries = document.pop("files")
+        document["payloads"] = entries
+        (self.root / "packet" / "manifest.json").write_text(json.dumps(document))
+        verifier = self._verifier()
+        verifier.manifest(self.root)
+        self.assertEqual(verifier.problems, [])
+        document["payloads"][0]["sha256"] = "0" * 64
+        (self.root / "packet" / "manifest.json").write_text(json.dumps(document))
+        verifier = self._verifier()
+        verifier.manifest(self.root)
+        self.assertTrue(
+            [p for p in verifier.problems if "manifest digest" in p],
+            verifier.problems)
+
     def test_a_manifest_that_lists_nothing_is_detected(self):
-        self._write_manifest(payloads=[])
+        self._write_manifest(files=[])
         verifier = self._verifier()
         verifier.manifest(self.root)
         self.assertTrue(

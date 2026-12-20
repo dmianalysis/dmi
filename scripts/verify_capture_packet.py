@@ -245,7 +245,12 @@ class Verifier:
         # zeroed the first payload's sha256 in manifest.json and the stage
         # passed -- two manifests ship precisely so that each can catch the
         # other, and one of them was not being read.
-        entries = document.get("payloads")
+        # The packet format calls this list "files"; "payloads" is accepted
+        # as an alias so a manifest written either way is still reconciled
+        # rather than skipped for naming the list differently.
+        entries = document.get("files")
+        if not isinstance(entries, list):
+            entries = document.get("payloads")
         self.check("the manifest lists its payloads individually",
                    isinstance(entries, list) and len(entries) == len(listed),
                    entries=len(entries) if isinstance(entries, list) else None)
