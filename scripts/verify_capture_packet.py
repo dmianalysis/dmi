@@ -323,6 +323,46 @@ class Verifier:
             for manifest in complete:
                 self._replay_verdicts(python, version, restored, manifest)
 
+            # Across the pair: a pending assembly must not agree, its
+            # reconciled successor must -- and NEITHER may claim
+            # independence, confirmation or publication eligibility, because
+            # both rest on a simulated archive and a copied reference.
+            pending = [m for m in complete
+                       if (m.get("reconciliation") or {}).get("compared", 0) == 0]
+            reconciled = [m for m in complete
+                          if (m.get("reconciliation") or {}).get("compared", 0)]
+            self.check(
+                f"the archive holds one pending and one reconciled assembly "
+                f"on {version}",
+                len(pending) == 1 and len(reconciled) == 1,
+                pending=[m["assembly_id"] for m in pending],
+                reconciled=[m["assembly_id"] for m in reconciled])
+            for group, expect in (("pending", False), ("reconciled", True)):
+                for manifest in (pending if group == "pending" else reconciled):
+                    code, out, _ = self.run(python, restored, "replay",
+                                            "--assembly",
+                                            manifest["assembly_id"])
+                    if code != 0:
+                        continue
+                    report = json.loads(
+                        out[out.index("{"):out.rindex("}") + 1])
+                    self.check(
+                        f"the {group} assembly reports agreement "
+                        f"{str(expect).lower()} on {version}",
+                        report.get("agrees_with_reference") is expect,
+                        assembly=manifest["assembly_id"],
+                        agrees=report.get("agrees_with_reference"))
+                    self.check(
+                        f"the {group} assembly claims no independence, no "
+                        f"confirmation and no eligibility on {version}",
+                        report.get("reference_independent") is False
+                        and report.get("independently_confirmed") is False
+                        and report.get("eligible_for_publication") is False,
+                        assembly=manifest["assembly_id"],
+                        independent=report.get("reference_independent"),
+                        confirmed=report.get("independently_confirmed"),
+                        eligible=report.get("eligible_for_publication"))
+
     def _replay_verdicts(self, python, version, restored, manifest) -> None:
         identifier = manifest["assembly_id"]
         code, out, err = self.run(python, restored, "replay",
@@ -386,6 +426,43 @@ class Verifier:
         self.check(f"{identifier} records its selected receipts on {version}",
                    bool(report.get("selected_receipts")),
                    selected=report.get("selected_receipts"))
+
+        # The identities and modes behind the numbers, not merely that some
+        # receipt was chosen. A report naming no role, or a role whose mode
+        # the manifest does not agree with, describes a different capture.
+        selected = report.get("selected_receipts") or {}
+        members = {m.get("role"): m for m in manifest.get("members", [])}
+        self.check(f"{identifier} names a receipt for every role on {version}",
+                   set(selected) == set(members) == {"u3", "u6", "cpi"},
+                   report_roles=sorted(selected), manifest_roles=sorted(members))
+        disagreeing = sorted(
+            role for role, entry in selected.items()
+            if entry.get("receipt_id") != members.get(role, {}).get("receipt_id")
+            or entry.get("source_mode") != members.get(role, {}).get("source_mode"))
+        self.check(
+            f"{identifier} agrees with its manifest about every receipt "
+            f"and mode on {version}", not disagreeing,
+            disagreeing=disagreeing, selected=selected)
+        self.check(f"{identifier} binds 18 cells on {version}",
+                   report.get("cell_count") == 18,
+                   cell_count=report.get("cell_count"))
+
+        # The values a reader is actually shown, at published precision.
+        # Derived here from the report's own numbers with the same rule the
+        # dashboard and the uncertainty report use, because a plain replay
+        # reports the full floats and the published figure is two decimals.
+        for spec in sorted(report.get("results") or {}):
+            groups = (report["results"][spec] or {}).get("dmi_by_group") or []
+            rendered = {g.get("group_id"): f"{float(g['dmi']):.2f}"
+                        for g in groups if g.get("dmi") is not None}
+            self.check(
+                f"{identifier} reports five quintiles for {spec} on {version}",
+                sorted(rendered) == ["Q1", "Q2", "Q3", "Q4", "Q5"],
+                rendered=rendered, specification=spec)
+            self.check(
+                f"{identifier} displays {spec} to two decimals on {version}",
+                all(len(v.split(".")[-1]) == 2 for v in rendered.values()),
+                rendered=rendered, specification=spec)
 
         # Against the report the packet shipped: maximum difference and where.
         shipped = (restored.parent / "extracted")
