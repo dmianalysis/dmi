@@ -520,10 +520,26 @@ def capture(
             "returned; the receipt is partial and cannot feed a calculation. "
             "Re-request before the vintage is superseded.")
 
+    # Whether assembly's own parser can read this response as one vintage.
+    # Asked here with the SAME function assembly uses, because a row outside
+    # the required months -- an annual average, an invalid period code, a
+    # contradictory duplicate of an earlier month -- invalidates the whole
+    # document and the per-month check above never sees it.
+    from dmi_capture.select import structural_faults
+
+    structure = structural_faults(body, label=f"{dataset} {reference_period}")
+    if structure:
+        problems.append(
+            "the response cannot be read as one vintage, so assembly will "
+            "refuse it: " + "; ".join(sentence for sentence, _ in structure)
+            + " The bytes are archived as evidence of what the source "
+            "returned; the receipt is partial and cannot feed a calculation. "
+            "Re-request before the vintage is superseded.")
+
     capture_id = f"cap-{dataset}-{reference_period}-{stored['sha256'][:16]}"
     complete = (response_status == "REQUEST_SUCCEEDED"
                 and not parse_problems and not missing_observations
-                and not unusable_observations)
+                and not unusable_observations and not structure)
     receipt = {
         **base,
         "receipt_id": _receipt_id(dataset, reference_period,
