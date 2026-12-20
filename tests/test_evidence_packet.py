@@ -14,6 +14,7 @@ explicitly when git is unavailable rather than quietly succeeding.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import re
@@ -23,6 +24,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts import verify_evidence_packet as verifier
 
@@ -435,3 +437,263 @@ class TestE02ThePacketVerifier(unittest.TestCase):
         with redirect_stdout(out):
             verifier.main([str(self.packet), "--verbose"])
         self.assertIn(str(self.packet), out.getvalue())
+
+
+class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
+    """E02: the verifier's own stages accepted invalid inputs.
+
+    SUPERSEDED CONTRACT. ``scripts/verify_capture_packet.py`` passed its
+    stages on four deliberately broken inputs, which the fourth independent
+    review fed to the methods directly:
+
+    * **a whole interpreter's rows deleted** -- the matrix loop iterated over
+      the interpreters that *appeared*, so one that stopped appearing was
+      never missed;
+    * **one assignment duplicated** -- assignments were collected into a set,
+      which absorbs a repeat;
+    * **an extra protected output declared** under ``data/outputs/`` -- round
+      four had made "added" a free pass, and a new published output is
+      exactly what the hold exists to prevent;
+    * **a replay reporting its own archive unverified while claiming
+      agreement and independence** -- each verdict was asserted on its own
+      and none against another.
+
+    A verifier that cannot fail is not evidence. Each stage is exercised here
+    against a valid control as well, so a stage cannot pass these by
+    refusing everything.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="dmi-verifier-case-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "packet" / "03-test-matrix").mkdir(parents=True)
+        (self.root / "packet" / "01-baseline-and-scope").mkdir(parents=True)
+        self.pinned = json.loads(
+            (ROOT / "tests" / "acceptance_cases.json").read_text())
+        shutil.copyfile(ROOT / "tests" / "acceptance_cases.json",
+                        self.root / "packet" / "03-test-matrix"
+                        / "acceptance_cases.json")
+        self.interpreters = ("3.12.16", "3.13.18")
+        self._write_cases(self._rows())
+        self._write_protected({})
+
+    def _rows(self):
+        return [{"row": row, "node_id": node, "interpreter": version,
+                 "pinned": "yes", "actual_outcome": "PASSED"}
+                for version in self.interpreters
+                for row, nodes in sorted(self.pinned["rows"].items())
+                for node in nodes]
+
+    def _write_cases(self, rows):
+        path = self.root / "packet" / "03-test-matrix" / "cases.csv"
+        with path.open("w", newline="") as handle:
+            writer = csv.DictWriter(
+                handle, ["row", "node_id", "interpreter", "pinned",
+                         "actual_outcome"])
+            writer.writeheader()
+            writer.writerows(rows)
+
+    def _write_protected(self, extra):
+        files = {"schemas/capture_receipt.schema.json":
+                 {"base_sha256": None, "head_sha256": "a" * 64},
+                 "data/outputs/latest.json":
+                 {"base_sha256": "b" * 64, "head_sha256": "b" * 64}}
+        files.update(extra)
+        (self.root / "packet" / "01-baseline-and-scope"
+         / "protected-tree-digests.json").write_text(json.dumps({
+             "base": "0" * 40, "head": "1" * 40, "file_count": len(files),
+             "files": files,
+             "mismatches": [n for n, m in files.items()
+                            if m["base_sha256"] != m["head_sha256"]]}))
+
+    def _verifier(self):
+        from scripts.verify_capture_packet import Verifier
+        return Verifier(self.root / "nonexistent.zip", self.root, [])
+
+    # -- the matrix stage -------------------------------------------------
+
+    def test_a_valid_matrix_passes_the_matrix_stage(self):
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        self.assertEqual(verifier.problems, [])
+
+    def test_deleting_one_interpreters_rows_is_detected(self):
+        self._write_cases([r for r in self._rows()
+                           if r["interpreter"] != "3.13.18"])
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        self.assertIn("the matrix covers at least two interpreters",
+                      verifier.problems)
+
+    def test_duplicating_one_assignment_is_detected(self):
+        rows = self._rows()
+        self._write_cases(rows + [rows[0]])
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        self.assertTrue(
+            any("exactly once" in p for p in verifier.problems),
+            verifier.problems)
+        reported = [c for c in verifier.record["checks"]
+                    if "exactly once" in c["check"] and not c["ok"]]
+        self.assertTrue(reported[0]["duplicated"], reported[0])
+
+    def test_dropping_one_assignment_is_detected(self):
+        self._write_cases(self._rows()[1:])
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        self.assertTrue(any("exactly once" in p for p in verifier.problems),
+                        verifier.problems)
+
+    def test_an_unpinned_row_is_detected(self):
+        rows = self._rows()
+        rows[0] = dict(rows[0], pinned="no")
+        self._write_cases(rows)
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        self.assertIn("no case row is reported as unpinned", verifier.problems)
+
+    def test_a_failing_row_is_detected(self):
+        rows = self._rows()
+        rows[0] = dict(rows[0], actual_outcome="FAILED")
+        self._write_cases(rows)
+        verifier = self._verifier()
+        verifier.matrix(self.root)
+        self.assertIn("no case row reports a failure", verifier.problems)
+
+    # -- the protected stage ----------------------------------------------
+
+    def test_a_valid_protected_inventory_passes(self):
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertEqual(verifier.problems, [])
+
+    def test_an_added_published_output_is_detected(self):
+        self._write_protected({"data/outputs/unapproved-test.json":
+                               {"base_sha256": None, "head_sha256": "0" * 64}})
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertIn("every added protected path is an approved kind",
+                      verifier.problems)
+
+    def test_an_added_schema_is_still_permitted(self):
+        """The round-four finding must not be undone by the round-five fix."""
+        self._write_protected({"schemas/new_thing.schema.json":
+                               {"base_sha256": None, "head_sha256": "0" * 64}})
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertEqual(verifier.problems, [])
+
+    def test_a_protected_file_changed_in_place_is_detected(self):
+        self._write_protected({"data/outputs/latest.json":
+                               {"base_sha256": "b" * 64,
+                                "head_sha256": "c" * 64}})
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertIn("no protected file was changed in place or removed",
+                      verifier.problems)
+
+    def test_a_protected_file_removed_is_detected(self):
+        self._write_protected({"data/outputs/latest.json":
+                               {"base_sha256": "b" * 64,
+                                "head_sha256": None}})
+        verifier = self._verifier()
+        verifier.protected(self.root)
+        self.assertIn("no protected file was changed in place or removed",
+                      verifier.problems)
+
+    # -- the replay-verdict stage -----------------------------------------
+
+    def _report(self, **overrides):
+        report = {
+            "assembly_id": "asm-2026-12-test",
+            "specifications": ["baseline", "slack_plus"],
+            "simulated": True, "archive_verified": True,
+            "environment_verified": True,
+            "agrees_with_reference": False,
+            "reference_independent": False,
+            "independently_confirmed": False,
+            "eligible_for_publication": False,
+            "selected_receipts": {"u3": {"receipt_id": "r"}},
+            "reconciliation": {"status": "pending_no_reference",
+                               "reference_establishes_independence": False,
+                               "reference_provenance": None},
+            "results": {},
+        }
+        report.update(overrides)
+        return report
+
+    def _verdicts_on(self, report):
+        verifier = self._verifier()
+        with patch.object(verifier, "run",
+                          return_value=(0, json.dumps(report), "")):
+            verifier._replay_verdicts("python", "test", self.root,
+                                      {"assembly_id": report["assembly_id"]})
+        return verifier
+
+    def test_a_consistent_pending_replay_passes_the_verdict_stage(self):
+        self.assertEqual(self._verdicts_on(self._report()).problems, [])
+
+    def test_an_unverified_archive_is_detected(self):
+        verifier = self._verdicts_on(self._report(archive_verified=False))
+        self.assertTrue(any("verified its archive" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_an_unverified_environment_is_detected(self):
+        verifier = self._verdicts_on(self._report(environment_verified=False))
+        self.assertTrue(any("verified its environment" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_agreement_without_a_reconciliation_is_detected(self):
+        verifier = self._verdicts_on(self._report(agrees_with_reference=True))
+        self.assertTrue(any("agrees only when it reconciled" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_independence_without_a_published_reference_is_detected(self):
+        verifier = self._verdicts_on(self._report(reference_independent=True))
+        self.assertTrue(any("claims independence only" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_the_reviews_exact_contradiction_is_detected(self):
+        """All four flipped fields at once, as the review supplied them."""
+        verifier = self._verdicts_on(self._report(
+            archive_verified=False, environment_verified=False,
+            agrees_with_reference=True, reference_independent=True,
+            independently_confirmed=False))
+        self.assertTrue(verifier.problems)
+        self.assertGreaterEqual(len(verifier.problems), 4, verifier.problems)
+
+    def test_confirmation_without_agreement_is_detected(self):
+        verifier = self._verdicts_on(
+            self._report(independently_confirmed=True))
+        self.assertTrue(any("confirms only when" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_a_reconciled_published_reference_is_accepted(self):
+        """The positive control: consistency, not a blanket refusal."""
+        verifier = self._verdicts_on(self._report(
+            simulated=True, agrees_with_reference=True,
+            reference_independent=True, independently_confirmed=False,
+            reconciliation={"status": "reconciled",
+                            "reference_establishes_independence": True,
+                            "reference_provenance": "published_release"}))
+        self.assertEqual(verifier.problems, [])
+
+    def test_a_missing_specification_is_detected(self):
+        verifier = self._verdicts_on(
+            self._report(specifications=["baseline"]))
+        self.assertTrue(any("both specifications" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_a_digest_failure_cannot_stand_in_for_a_stage_result(self):
+        """Each stage's verdict comes from that stage, not from a neighbour.
+
+        A packet can fail its digest check and still have a valid matrix; a
+        stage that reported the digest failure as its own finding would hide
+        whether it ever looked.
+        """
+        verifier = self._verifier()
+        verifier.check("a digest failure elsewhere", False, note="unrelated")
+        before = list(verifier.problems)
+        verifier.matrix(self.root)
+        self.assertEqual(verifier.problems, before)

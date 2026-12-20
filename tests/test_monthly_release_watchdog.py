@@ -207,6 +207,8 @@ class FakeGitHub:
         #: The reviewed hold policy, exactly as committed. A test that wants a
         #: receipt written against a different document replaces these bytes.
         self.hold_policy = (ROOT / "policy" / "publication_hold.json").read_bytes()
+        #: The reviewed gate workflow, exactly as committed.
+        self.hold_workflow = (ROOT / wd.WORKFLOW_PATH).read_bytes()
         self.requests = []
         self.fail = {}  # path prefix -> (status, message)
 
@@ -338,6 +340,15 @@ class FakeGitHub:
                 return 404, {"message": "Not Found"}
             return 200, {"encoding": "base64",
                          "content": base64.b64encode(self.hold_policy).decode()}
+        if route == "/contents/" + wd.WORKFLOW_PATH:
+            # The gate's own source at the revision asked for. The watchdog
+            # reads it to check the workflow that produced a receipt is the
+            # reviewed one, so the fake has to serve it or the check would
+            # pass by never running.
+            if self.hold_workflow is None:
+                return 404, {"message": "Not Found"}
+            return 200, {"encoding": "base64",
+                         "content": base64.b64encode(self.hold_workflow).decode()}
         if route == "/contents/registry/unavailable_periods.json":
             if self.registry is None:
                 return 404, {"message": "Not Found"}
@@ -1760,3 +1771,150 @@ class TestR3AHoldNeedsAJobThatFinishedOnTheRightWorkflow(unittest.TestCase):
         self.assertEqual(verdict.classification, wd.PUBLICATION_HELD,
                          verdict.reason)
         self.assertFalse(verdict.alert)
+
+
+class TestR4MonitoringNeedsCompleteAndConsistentEvidence(unittest.TestCase):
+    """H05, E01: four more fake responses produced a clean hold.
+
+    SUPERSEDED CONTRACT. The gate's revision was compared with the run's only
+    when both were present and differed, jobs were collected only if they
+    declared the gate step, and nothing checked which run or attempt a job
+    said it belonged to. The fourth independent review got
+    ``PUBLICATION_HELD`` with no alert from each of:
+
+    * a gate job with **no** ``head_sha`` -- absence read as agreement;
+    * a gate job reporting a **different** ``run_id``;
+    * a gate job from a **different attempt** of the run;
+    * a **second job named** ``Publication hold`` carrying no gate step,
+      invisible because the collection filtered on the step first.
+
+    A mismatched non-empty SHA already alerted, and still does.
+    """
+
+    def _held(self, **kwargs):
+        fake = FakeGitHub()
+        run_id = held_december(fake, **kwargs)
+        job = fake.jobs[run_id][0]
+        job["run_id"] = run_id
+        job["run_attempt"] = 1
+        return fake, run_id, job
+
+    def _verdict(self, fake):
+        return check(fake)[1]
+
+    # -- incomplete or inconsistent evidence ------------------------------
+
+    def test_a_gate_job_with_no_revision_alerts(self):
+        fake, _, job = self._held()
+        job.pop("head_sha")
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert)
+        self.assertTrue(any("no head_sha" in p for p in verdict.notes),
+                        verdict.notes)
+
+    def test_a_gate_job_naming_another_run_alerts(self):
+        fake, run_id, job = self._held()
+        job["run_id"] = run_id + 12
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert)
+        self.assertTrue(any("belongs to run" in p for p in verdict.notes),
+                        verdict.notes)
+
+    def test_a_gate_job_from_another_attempt_alerts(self):
+        fake, _, job = self._held()
+        job["run_attempt"] = 2
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert)
+        self.assertTrue(any("attempt" in p for p in verdict.notes),
+                        verdict.notes)
+
+    def test_a_second_job_wearing_the_gates_name_alerts(self):
+        """Even with no gate step, which is how it used to stay invisible."""
+        fake, run_id, job = self._held()
+        fake.jobs[run_id].append(dict(job, id=job["id"] + 98, steps=[]))
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert)
+        self.assertTrue(any("jobs are named" in p for p in verdict.notes),
+                        verdict.notes)
+
+    def test_jobs_are_counted_by_name_before_steps_are_filtered(self):
+        """The property the case above is an instance of."""
+        fake, run_id, job = self._held()
+        fake.jobs[run_id].append(dict(job, id=job["id"] + 98, steps=[]))
+        evidence = check(fake)[0]
+        run = next(r for r in evidence.scheduled_runs if r.id == run_id)
+        self.assertEqual(len(run.named_hold_jobs), 2)
+        self.assertEqual(len(run.hold_step_jobs), 1)
+
+    # -- the policy and workflow bytes ------------------------------------
+
+    def test_the_policy_is_read_at_the_revision_that_decided(self):
+        fake, run_id, _ = self._held()
+        evidence = check(fake)[0]
+        run = next(r for r in evidence.scheduled_runs if r.id == run_id)
+        self.assertEqual(evidence.hold_policy_ref, run.head_sha)
+        self.assertIsNotNone(evidence.hold_policy_digest)
+        self.assertIsNotNone(evidence.hold_workflow_digest)
+        asked = [path for _, path, _ in fake.requests
+                 if "/contents/policy/publication_hold.json" in path]
+        self.assertTrue(asked, [p for _, p, _ in fake.requests])
+        self.assertTrue(
+            all(f"ref={run.head_sha}" in path for path in asked),
+            f"the policy was not requested at {run.head_sha}: {asked}")
+        self.assertFalse(
+            any(f"ref={wd.DEFAULT_BRANCH}" in path for path in asked),
+            "the policy was read from the branch, which moves")
+        workflow = [path for _, path, _ in fake.requests
+                    if wd.WORKFLOW_PATH in path and "/contents/" in path]
+        self.assertTrue(workflow)
+        self.assertTrue(all(f"ref={run.head_sha}" in p for p in workflow),
+                        workflow)
+
+    def test_a_gate_workflow_absent_at_that_revision_alerts(self):
+        fake, _, _ = self._held()
+        fake.hold_workflow = None
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert)
+        self.assertTrue(any("gate workflow" in p for p in verdict.notes),
+                        verdict.notes)
+
+    # -- the neighbouring cases that must keep working --------------------
+
+    def test_a_valid_held_cycle_is_still_held_and_still_silent(self):
+        fake, _, _ = self._held()
+        verdict = self._verdict(fake)
+        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
+        self.assertFalse(verdict.alert, verdict.notes)
+
+    def test_a_mismatched_nonempty_revision_still_alerts(self):
+        fake, _, job = self._held()
+        job["head_sha"] = "1" * 40
+        self.assertTrue(self._verdict(fake).alert)
+
+    def test_a_job_that_omits_run_metadata_entirely_is_not_penalised(self):
+        """GitHub always sends these; an older cached payload may not.
+
+        An absent run_id is not a contradicting run_id, and inventing an
+        alert from a field the API simply did not send would make the
+        watchdog cry wolf. The revision, which decides what ran, is still
+        required.
+        """
+        fake, _, job = self._held()
+        job.pop("run_id")
+        job.pop("run_attempt")
+        verdict = self._verdict(fake)
+        self.assertEqual(verdict.classification, "PUBLICATION_HELD")
+        self.assertFalse(verdict.alert, verdict.notes)
+
+    def test_a_missing_schedule_is_still_reported_as_one(self):
+        fake = FakeGitHub()
+        verdict = self._verdict(fake)
+        self.assertNotEqual(verdict.classification, "PUBLICATION_HELD")
+
+    def test_a_release_of_the_very_month_that_was_held_still_alerts(self):
+        """The held cycle denied preparing 2026-11, so 2026-11 appearing in
+        the manifest is the contradiction -- a later month is not."""
+        fake, _, _ = self._held()
+        fake.manifest_ids = ["2026-11"] + fake.manifest_ids
+        verdict = self._verdict(fake)
+        self.assertTrue(verdict.alert, verdict.notes)
