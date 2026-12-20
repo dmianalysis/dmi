@@ -473,35 +473,79 @@ def _check_supersedes(archive, period: str, assembly_id: Optional[str],
                 f"cannot be read ({type(exc).__name__}), so the predecessor "
                 "cannot be verified.",
                 "CAPTURE_SUPERSEDES_UNVERIFIED") from None
-        fault = ledger_record_fault(
-            archive, trusted.get(("assembly", assembly_id)),
-            object_id=assembly_id, kind="assembly",
-            relative_path=f"assemblies/{assembly_id}.json", what="assembly")
-        if fault is not None:
-            raise SelectionError(
-                f"--supersedes names {assembly_id!r}, which cannot be "
-                f"verified: {fault}. A successor to an unverifiable record "
-                "carries its uncertainty forward without recording it.",
-                "CAPTURE_SUPERSEDES_UNVERIFIED")
-        # And every member the predecessor rests on.
-        for member in predecessor.get("members") or []:
-            receipt_id = member.get("receipt_id")
+        # EVERY ancestor, not just the immediate one. The fourth independent
+        # review sealed two linked versions, removed only the FIRST version's
+        # ledger record, and a third version was sealed -- while verification
+        # failed both before and after the command. Removing the immediate
+        # predecessor's record was refused correctly; one generation further
+        # back was not looked at. A chain is only as good as its weakest link,
+        # and a successor inherits the whole chain, not its last link.
+        chain, walker, seen = [], assembly_id, set()
+        document = predecessor
+        while walker:
+            if walker in seen:
+                raise SelectionError(
+                    f"--supersedes names {assembly_id!r}, whose history forms "
+                    f"a cycle at {walker!r}. A record cannot be its own "
+                    "ancestor, and a cycle has no first vintage to trace back "
+                    f"to. Chain walked: {chain + [walker]}",
+                    "CAPTURE_SUPERSEDES_CYCLE")
+            seen.add(walker)
+            chain.append(walker)
+            if document is None:
+                try:
+                    document = archive.assembly(walker)
+                except (ArchiveError, IntegrityError, FileNotFoundError,
+                        KeyError):
+                    raise SelectionError(
+                        f"--supersedes names {assembly_id!r}, whose ancestor "
+                        f"{walker!r} is not an assembly in this archive. A "
+                        "succession chain with a missing generation records a "
+                        f"history that cannot be read. Chain walked: {chain}",
+                        "CAPTURE_SUPERSEDES_BROKEN_CHAIN") from None
+            generation = ("the predecessor" if walker == assembly_id
+                          else f"its ancestor {walker!r}")
+            if document.get("reference_period") != period:
+                raise SelectionError(
+                    f"--supersedes names {assembly_id!r}, and {generation} is "
+                    f"for {document.get('reference_period')!r}, not "
+                    f"{period!r}. One month's capture does not supersede "
+                    "another's, at any generation.",
+                    "CAPTURE_SUPERSEDES_WRONG_PERIOD")
             fault = ledger_record_fault(
-                archive, trusted.get(("receipt", receipt_id)),
-                object_id=receipt_id, kind="receipt",
-                relative_path=f"receipts/{receipt_id}.json", what="receipt")
-            if fault is None:
-                fault = ledger_record_fault(
-                    archive, trusted.get(("raw", member.get("sha256"))),
-                    object_id=member.get("sha256"), kind="raw",
-                    relative_path=member.get("raw_relative_path") or "",
-                    what="payload")
+                archive, trusted.get(("assembly", walker)),
+                object_id=walker, kind="assembly",
+                relative_path=f"assemblies/{walker}.json", what="assembly")
             if fault is not None:
                 raise SelectionError(
-                    f"--supersedes names {assembly_id!r}, whose "
-                    f"{member.get('role', '?').upper()} member cannot be "
-                    f"verified: {fault}",
+                    f"--supersedes names {assembly_id!r}, and {generation} "
+                    f"cannot be verified: {fault}. A successor to an "
+                    "unverifiable record carries its uncertainty forward "
+                    f"without recording it. Chain walked: {chain}",
                     "CAPTURE_SUPERSEDES_UNVERIFIED")
+            # And every member that generation rests on.
+            for member in document.get("members") or []:
+                receipt_id = member.get("receipt_id")
+                fault = ledger_record_fault(
+                    archive, trusted.get(("receipt", receipt_id)),
+                    object_id=receipt_id, kind="receipt",
+                    relative_path=f"receipts/{receipt_id}.json",
+                    what="receipt")
+                if fault is None:
+                    fault = ledger_record_fault(
+                        archive, trusted.get(("raw", member.get("sha256"))),
+                        object_id=member.get("sha256"), kind="raw",
+                        relative_path=member.get("raw_relative_path") or "",
+                        what="payload")
+                if fault is not None:
+                    raise SelectionError(
+                        f"--supersedes names {assembly_id!r}, and "
+                        f"{generation} has a "
+                        f"{member.get('role', '?').upper()} member that "
+                        f"cannot be verified: {fault}",
+                        "CAPTURE_SUPERSEDES_UNVERIFIED")
+            walker = document.get("supersedes")
+            document = None
     return predecessor
 
 
@@ -551,7 +595,67 @@ def _expected_results(args) -> Optional[dict]:
             f"the expected-results file {target} holds "
             f"{type(document).__name__}, not an object of specifications.",
             "CAPTURE_EXPECTED_NOT_RESULTS") from None
+
+    # The file parsing is not the validation. The fourth independent review
+    # set one specification to null -- the comparator reached into it and the
+    # process died with an AttributeError traceback and exit 1 -- and
+    # separately set one inflation contribution to NaN, which compared equal
+    # to nothing and produced exit 0, agrees=true and a written report. A
+    # comparison is only as good as the thing compared against, so the whole
+    # structure is checked before any calculation runs or anything is
+    # written.
+    for name, spec in sorted(document.items()):
+        if not isinstance(spec, dict) or not spec:
+            raise ReplayError(
+                f"the expected-results file {target} gives specification "
+                f"{name!r} as {type(spec).__name__}, not an object of "
+                "results. A comparison cannot read values out of it.",
+                "CAPTURE_EXPECTED_SPEC_NOT_AN_OBJECT",
+                detail={"specification": name,
+                        "found": type(spec).__name__}) from None
+        fault = _nonfinite_field(spec, path=name)
+        if fault is not None:
+            where, value = fault
+            raise ReplayError(
+                f"the expected-results file {target} holds a value that is "
+                f"not a finite number at {where}: {value!r}. NaN compares "
+                "equal to nothing, including itself, and an infinity has no "
+                "difference from anything -- either one makes 'agrees' and "
+                "'differs' both untrue, so the comparison is refused rather "
+                "than reported.",
+                "CAPTURE_EXPECTED_NOT_FINITE",
+                detail={"field": where, "value": repr(value)}) from None
     return document
+
+
+def _nonfinite_field(value, *, path: str):
+    """``(path, value)`` of the first non-finite number, or ``None``.
+
+    Every nested field, because the review's NaN was four levels down, in one
+    element of one specification's ``inflation_contributions`` list. A booby
+    trap at depth is still a booby trap.
+    """
+    import math
+
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float):
+        return None if math.isfinite(value) else (path, value)
+    if isinstance(value, int):
+        return None
+    if isinstance(value, dict):
+        for key in sorted(value, key=str):
+            found = _nonfinite_field(value[key], path=f"{path}.{key}")
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found = _nonfinite_field(item, path=f"{path}[{index}]")
+            if found is not None:
+                return found
+        return None
+    return None
 
 
 def _reference(args) -> Optional[dict]:

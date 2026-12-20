@@ -537,6 +537,13 @@ def verify(archive: Archive, log: ReceiptLog,
         problems.append("the receipt log is empty; there is nothing trusted to "
                         "verify the archive against")
 
+    # One validated index, the same one every other decision consults. It
+    # reports a log that disagrees with itself whichever line came first,
+    # which is what the path-keyed map below could not do.
+    from dmi_capture.select import canonical_identity, ledger_index
+    index, contradictions = ledger_index(log, archive)
+    problems.extend(contradictions)
+
     seen_raw = set()
     #: relative path -> digest, as the trusted log records it. This is what
     #: makes the sweep below two-directional: an object in the archive with no
@@ -658,18 +665,39 @@ def verify(archive: Archive, log: ReceiptLog,
         top = relative.split("/", 1)[0]
         if top not in accountable_dirs:
             continue
-        if relative in trusted:
+        if relative not in trusted:
+            problems.append(
+                f"{relative} is in the archive but the trusted log carries no "
+                "record of it. An object that was written and never committed "
+                "to the log cannot be used: only the independent record "
+                "establishes that the write completed.")
             continue
-        if relative in named_by_receipt and relative in trusted:
-            # Named by a sealed receipt, and recorded by the log itself. Both
-            # are required: being named by a receipt was once enough, which
-            # is how a raw object with no ledger line verified clean.
+        # The path and the digest agreeing is not enough. A record vouches for
+        # THIS object only if it names this object: the right kind, and the id
+        # the object's own location and content oblige it to carry. The fourth
+        # independent review changed a receipt's id in the ledger, relabelled
+        # a receipt as an attempt, and corrupted a raw id, each on its own,
+        # leaving path and digest untouched -- and verify exited 0 all three
+        # times while replay went on to return both specifications.
+        identity = canonical_identity(archive, relative,
+                                      digest=trusted.get(relative))
+        if identity is None:
             continue
-        problems.append(
-            f"{relative} is in the archive but the trusted log carries no "
-            "record of it. An object that was written and never committed to "
-            "the log cannot be used: only the independent record establishes "
-            "that the write completed.")
+        kind, identifier = identity
+        record = index.get(identity)
+        if record is None:
+            held = sorted(i for (k, i) in index if k == kind)
+            problems.append(
+                f"{relative} holds {kind} {identifier!r}, and the trusted log "
+                f"has no record of that {kind}. A log line that names a "
+                "different object, or records this one as another kind, does "
+                "not vouch for it however well its path and digest match. "
+                f"The log records these {kind} ids: {held[:6]}")
+            continue
+        if record.get("relative_path") != relative:
+            problems.append(
+                f"the trusted log records {kind} {identifier!r} at "
+                f"{record.get('relative_path')!r}, but it is at {relative!r}")
 
     for wanted in expect or ():
         if wanted not in archive.receipts() and wanted not in archive.assemblies():

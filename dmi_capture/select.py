@@ -44,7 +44,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional, Sequence
 
 from dmi_capture.errors import SelectionError
@@ -657,6 +657,42 @@ def series_kind(series_id: str) -> str:
     return "labor" if series_id in set(LABOR_SERIES.values()) else "cpi"
 
 
+def structural_faults(body: bytes, *, label: str) -> list:
+    """Why assembly will refuse this response, asked at capture time.
+
+    :func:`observation_faults` asks about the months the capture was *for*.
+    This asks the rest of the same question: whether the response is one
+    parseable vintage at all. It runs the very parser assembly runs --
+    :func:`observations` -- rather than a second copy of its rules, so the two
+    cannot drift apart.
+
+    The fourth independent review supplied, separately, a numeric target year,
+    an extra ``M13`` annual row, an invalid ``M14`` row and a contradictory
+    duplicate of the previous month. All four captures exited 0, ``due``
+    reported the period complete on January 20, and only assembly refused
+    them -- days after the release-day window to re-request had closed. Each
+    of those rows sits outside the required months, so the per-month check
+    never looked at it.
+
+    Returns ``(sentence, diagnostic)`` pairs, empty when assembly's parser
+    accepts the document. It never raises: capture archives the bytes whatever
+    they contain, and records why they cannot be used.
+    """
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return []  # the response-shape checks own this case, and already ran
+    if not isinstance(document, dict) or "Results" not in document:
+        return []
+    try:
+        observations(document, label=label)
+    except SelectionError as exc:
+        return [(str(exc), exc.diagnostic)]
+    except (KeyError, TypeError, AttributeError):
+        return []  # malformed in a way the shape checks already report
+    return []
+
+
 def observation_faults(locators, series_ids, required_periods) -> list:
     """Why the required observations in a response are not usable, if they aren't.
 
@@ -762,7 +798,7 @@ def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
     log_problem = None
     try:
         entries = log.entries()
-        trusted = {(e.get("kind"), e.get("id")): e for e in entries}
+        trusted, contradictions = ledger_index(log, archive)
         if not log.path.exists():
             # entries() answers [] for an absent ledger. An absent ledger is
             # a custody failure about the whole archive, not a fact about any
@@ -784,6 +820,20 @@ def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
         if not receipts:
             out[role] = {"usable": False, "disposition": ROLE_ABSENT,
                          "detail": f"no {role.upper()} receipt for {period}"}
+            continue
+
+        if contradictions:
+            # Reported before any receipt is examined, because a log that
+            # disagrees with itself is a fact about the whole archive rather
+            # than about one receipt. The fourth review put a conflicting
+            # digest BEFORE the valid record and the month read complete, then
+            # after it and the month refused: the line order decided it.
+            out[role] = {
+                "usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": ("the custody ledger contradicts itself, so it "
+                           "cannot establish which bytes were committed: "
+                           + contradictions[0]),
+            }
             continue
 
         if not log_readable:
@@ -867,18 +917,104 @@ def _all_receipts(archive) -> list:
     return out
 
 
-def trusted_index(log) -> dict:
-    """The custody ledger, keyed by ``(kind, id)``.
+#: The top-level directory an archive object of each kind lives under. The
+#: mapping is read both ways: to say where a record's object belongs, and to
+#: say what kind of record an object found at a path must have.
+KIND_DIRECTORY = {"raw": "raw", "receipt": "receipts",
+                  "attempt": "incomplete", "assembly": "assemblies"}
+DIRECTORY_KIND = {v: k for k, v in KIND_DIRECTORY.items()}
 
-    Keying by id alone loses records: a replay report is logged under the id
-    of the assembly it describes, so a dict keyed by id keeps whichever came
-    last and an assembly lookup finds a ``replay_report``. Two different
-    kinds of object can share an id and mean different things.
+
+def canonical_identity(archive, relative: str, *, digest: str = None):
+    """The ``(kind, id)`` a ledger record for this path is obliged to carry.
+
+    Derived from where the object sits and what it hashes to, never from what
+    a log line claims about it. That is the whole point: the fourth
+    independent review changed a receipt's id in the ledger and left the path
+    and digest alone, and ``verify`` passed, because the index was keyed by
+    path. A record naming the wrong object is not a record of this one.
+
+    Returns ``None`` for anything that is not an addressable archive object.
     """
-    index = {}
+    parts = PurePosixPath(relative).parts
+    if not parts:
+        return None
+    kind = DIRECTORY_KIND.get(parts[0])
+    if kind is None:
+        return None
+    if kind == "raw":
+        # A raw object is addressed by its own digest: the id IS the content
+        # hash, so an id that is not the hash cannot be a record of it.
+        if digest is None:
+            from dmi_capture.archive import sha256_file
+            target = archive.root / Path(*parts)
+            if not target.exists():
+                return None
+            digest = sha256_file(target)
+        return ("raw", digest)
+    if len(parts) != 2 or not parts[1].endswith(".json"):
+        return None
+    return (kind, parts[1][: -len(".json")])
+
+
+def ledger_index(log, archive=None):
+    """One validated index of the custody ledger, for every decision.
+
+    Returns ``(index, contradictions)``. The index is keyed by
+    ``(kind, id)``; contradictions are sentences naming a log that disagrees
+    with itself.
+
+    Keying by id alone loses records -- a replay report is logged under the
+    id of the assembly it describes, so an assembly lookup found a
+    ``replay_report``. Keying by path loses the identity of what was
+    recorded. Keeping only the last line for a key loses the disagreement
+    itself: the fourth review inserted a contradicting digest **before** the
+    valid record and ``due`` called the month complete, then inserted the same
+    line **after** it and ``due`` refused. The order of two contradictory
+    lines decided the answer.
+
+    So a repeated key is examined rather than overwritten. An identical
+    retry -- same path, same digest -- is normal and is kept. A repeat that
+    disagrees about either is a contradiction, reported whichever line came
+    first, and the key is marked unusable so no decision can resolve it by
+    picking a side.
+    """
+    index, contradictions, poisoned = {}, [], set()
     for entry in log.entries():
-        index[(entry.get("kind"), entry.get("id"))] = entry
-    return index
+        kind = entry.get("kind")
+        identifier = entry.get("id")
+        relative = entry.get("relative_path")
+        if relative is None and kind == "raw" and entry.get("sha256") \
+                and archive is not None:
+            relative = str(archive.raw_relpath(entry["sha256"]))
+            entry = dict(entry, relative_path=relative)
+        key = (kind, identifier)
+        previous = index.get(key)
+        if previous is None:
+            index[key] = entry
+            continue
+        same = (previous.get("sha256") == entry.get("sha256")
+                and previous.get("relative_path") == entry.get("relative_path"))
+        if same:
+            continue
+        poisoned.add(key)
+        contradictions.append(
+            f"the trusted log records {kind} {identifier!r} twice and the "
+            f"lines disagree: {previous.get('relative_path')!r} at "
+            f"{previous.get('sha256')!r} against "
+            f"{entry.get('relative_path')!r} at {entry.get('sha256')!r}. A log "
+            "that contradicts itself cannot settle anything about that "
+            "object, and which line came first must not decide the answer.")
+    for key in poisoned:
+        # Neither line is trustworthy, so the key resolves to nothing at all
+        # rather than to whichever the reader reached last.
+        index.pop(key, None)
+    return index, contradictions
+
+
+def trusted_index(log) -> dict:
+    """The validated index alone, for callers that report faults per object."""
+    return ledger_index(log)[0]
 
 
 def ledger_record_fault(archive, entry, *, object_id: str, kind: str,

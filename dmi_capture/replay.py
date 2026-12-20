@@ -38,6 +38,7 @@ stated tolerance; a same-interpreter replay uses 0.0 and is bit-identical.
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 from contextlib import contextmanager
@@ -256,6 +257,17 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
                                     "kind": "boolean"})
             continue
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            # Independently of whoever supplied these. The caller validates
+            # its inputs, and this is the comparator saying it will not
+            # arithmetic on a value that has no arithmetic: a NaN is not
+            # greater than the tolerance, so `delta > tolerance` was false and
+            # the pair was silently recorded as agreeing. One guard in the
+            # caller is one guard; the fourth review's NaN reached exit 0 and
+            # agrees=true through this line.
+            if not (math.isfinite(a) and math.isfinite(b)):
+                differences.append({"path": key, "left": a, "right": b,
+                                    "kind": "nonfinite"})
+                continue
             delta = abs(float(a) - float(b))
             numeric_max = max(numeric_max, delta)
             if delta > tolerance:
@@ -276,6 +288,11 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
     differences.extend(view_differences)
     return {
         "identical": not differences,
+        # Named separately, so a reader can tell "these disagree" from "one
+        # of these is not a number". A valid disagreement is a finding; a
+        # non-finite operand is a broken input.
+        "nonfinite_paths": sorted(d["path"] for d in differences
+                                  if d.get("kind") == "nonfinite"),
         "compared_leaves": len(set(flat_left) & set(flat_right)),
         "tolerance": tolerance,
         "max_numeric_difference": numeric_max,
@@ -383,38 +400,66 @@ def _require_trusted_chain(archive, log, assembly_id: str,
     write was never committed, and until this check existed a replay of such an
     assembly reported ``archive_verified: true``.
     """
-    trusted = {}
-    for entry in log.entries():
-        relative = entry.get("relative_path")
-        digest = entry.get("sha256")
-        if relative is None and entry.get("kind") == "raw" and digest:
-            relative = str(archive.raw_relpath(digest))
-        if relative and digest:
-            trusted.setdefault(relative, set()).add(digest)
+    # The same validated index every other decision uses. Keyed by
+    # (kind, id), so a record naming a different object cannot stand in for
+    # this one, and a log that disagrees with itself is reported whichever
+    # contradicting line came first.
+    from dmi_capture.select import canonical_identity, ledger_index
+    index, contradictions = ledger_index(log, archive)
+    if contradictions:
+        raise ReplayError(
+            "the trusted receipt log contradicts itself, so it cannot "
+            "establish which bytes were committed: " + contradictions[0],
+            "CAPTURE_REPLAY_TRUSTED_LOG_AMBIGUOUS",
+            detail={"contradictions": contradictions,
+                    "assembly": assembly_id})
 
     def require(relative: str, what: str) -> None:
-        digests = trusted.get(relative)
-        if not digests:
+        target = archive.root / Path(*PurePosixPath(relative).parts)
+        if not target.exists():
             raise ReplayError(
-                f"{what} is not recorded in the trusted receipt log "
-                f"({relative}). An object that was written and never committed "
-                "to the independent log cannot feed a calculation, however "
-                "sound it looks from inside the archive.",
-                "CAPTURE_REPLAY_NOT_IN_TRUSTED_LOG",
+                f"{what} is missing from the archive ({relative}).",
+                "CAPTURE_REPLAY_INPUT_MISSING",
                 detail={"relative_path": relative, "assembly": assembly_id})
-        if len(digests) > 1:
+        actual = sha256_file(target)
+        identity = canonical_identity(archive, relative, digest=actual)
+        if identity is None:
             raise ReplayError(
-                f"{what} has {len(digests)} conflicting digests in the trusted "
-                f"log ({relative}); it cannot be established which bytes were "
-                "committed.",
-                "CAPTURE_REPLAY_TRUSTED_LOG_AMBIGUOUS",
-                detail={"relative_path": relative, "digests": sorted(digests)})
-        actual = sha256_file(archive.root / Path(
-            *PurePosixPath(relative).parts))
-        if actual not in digests:
+                f"{what} is not at an addressable archive path ({relative}).",
+                "CAPTURE_REPLAY_INPUT_MISSING",
+                detail={"relative_path": relative})
+        kind, identifier = identity
+        record = index.get(identity)
+        if record is None:
+            # Was it recorded at all, under some other identity? Saying which
+            # is the difference between "never committed" and "the log names a
+            # different object", and an operator needs to know which.
+            elsewhere = sorted(
+                f"{k} {i!r}" for (k, i), e in index.items()
+                if e.get("relative_path") == relative)
+            raise ReplayError(
+                f"{what} is not recorded in the trusted receipt log as {kind} "
+                f"{identifier!r}"
+                + (f"; the log records {relative} as {elsewhere}, which is a "
+                   "record of a different object" if elsewhere else
+                   f" ({relative})")
+                + ". An object that was written and never committed to the "
+                "independent log cannot feed a calculation, however sound it "
+                "looks from inside the archive.",
+                "CAPTURE_REPLAY_NOT_IN_TRUSTED_LOG",
+                detail={"relative_path": relative, "assembly": assembly_id,
+                        "expected_kind": kind, "expected_id": identifier,
+                        "recorded_as": elsewhere})
+        if record.get("relative_path") != relative:
+            raise ReplayError(
+                f"the trusted log records {kind} {identifier!r} at "
+                f"{record.get('relative_path')!r}, not at {relative!r}.",
+                "CAPTURE_REPLAY_INPUT_CHANGED",
+                detail={"relative_path": relative})
+        if actual != record.get("sha256"):
             raise ReplayError(
                 f"{what} hashes to {actual}, but the trusted log records "
-                f"{sorted(digests)[0]}.",
+                f"{record.get('sha256')!r}.",
                 "CAPTURE_REPLAY_INPUT_CHANGED",
                 detail={"relative_path": relative})
 
