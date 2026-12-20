@@ -51,6 +51,51 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: The interpreter families the repository locks, and therefore the families
+#: the matrix's cross-interpreter claim is about. Two version strings are not
+#: two interpreters: the fifth review relabelled every 3.13 row "3.12.99".
+REQUIRED_FAMILIES = ("3.12", "3.13")
+
+#: The specifications every complete assembly reports.
+SPECIFICATIONS = ("baseline", "slack_plus")
+
+#: The prefixes the protected inventory must cover. Kept here so the expected
+#: paths are derived from this checkout rather than read back out of the
+#: packet -- an inventory cannot be its own evidence of completeness.
+PROTECTED_PREFIXES = ("data/", "registry/", "deploy/", "web/", "research/",
+                      "requirements", "schemas/", "tests/fixtures/",
+                      "dmi_calculator/", "dmi_pipeline/",
+                      "scripts/compute_dmi.py", "CITATION.cff")
+
+
+def _positive(value) -> bool:
+    """Whether a case-row column records a nonzero count.
+
+    Columns arrive from CSV as text, so `"0"`, `""` and `None` all mean "none
+    of these happened" and anything else means it did.
+    """
+    if value in (None, "", "0", 0):
+        return False
+    try:
+        return int(str(value).strip()) != 0
+    except ValueError:
+        return True
+
+
+def _protected_paths(root: Path):
+    """Every tracked protected path in this checkout, from git."""
+    import subprocess
+    try:
+        listing = subprocess.run(
+            ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "HEAD"],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if listing.returncode != 0:
+        return []
+    return [name for name in listing.stdout.split()
+            if name.startswith(PROTECTED_PREFIXES)]
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -67,6 +112,7 @@ class Verifier:
         self.pythons = pythons
         self.problems: list = []
         self.record: dict = {"packet": str(packet.name), "checks": []}
+        self._expected_cache = None
 
     def stage(self, name: str, function, *args):
         """Run one stage, turning a crash into a reported problem.
@@ -172,6 +218,24 @@ class Verifier:
         self.check("the matrix covers at least two interpreters",
                    len(interpreters) >= 2, interpreters=interpreters)
 
+        # Two labels are not two interpreters. The fifth independent review
+        # relabelled every 3.13 row as "3.12.99" and the count above was
+        # satisfied: the matrix then claimed cross-interpreter evidence while
+        # reporting one interpreter twice under two version strings. The
+        # families are named, because the repository locks exactly two and
+        # the claim is about those.
+        families = sorted({".".join(v.split(".")[:2]) for v in interpreters})
+        self.check("the matrix covers exactly the required interpreter "
+                   "families",
+                   families == sorted(REQUIRED_FAMILIES),
+                   families=families, required=sorted(REQUIRED_FAMILIES),
+                   interpreters=interpreters)
+        for family in sorted(REQUIRED_FAMILIES):
+            same = [v for v in interpreters
+                    if ".".join(v.split(".")[:2]) == family]
+            self.check(f"exactly one {family} interpreter is reported",
+                       len(same) == 1, family=family, reported=same)
+
         for interpreter in interpreters:
             # Counted, not collected into a set. A set of (row, node) pairs
             # silently absorbs a repeated assignment, and the review added one
@@ -200,11 +264,63 @@ class Verifier:
                    failures=[r["node_id"] for r in rows
                              if r["actual_outcome"] != "PASSED"][:5])
 
+        # Each row must agree with itself. The review marked one row PASSED
+        # while its own columns recorded exit 1, a traceback and a protected
+        # write, and the stage passed: the outcome column was read and the
+        # columns that contradict it were not. A row that reports a pass and
+        # a failure in the same breath is the clearest kind of bad evidence.
+        contradictory = []
+        for row in rows:
+            if row.get("actual_outcome") != "PASSED":
+                continue
+            # A traceback, a protected write or an attempted network call is
+            # a fault whatever the case expected. An exit code is not: a case
+            # whose operation is *meant* to refuse reports 2 and is correct,
+            # so the exit is judged against what the row said to expect.
+            faults = {field: row.get(field)
+                      for field in ("tracebacks", "protected_writes",
+                                    "attempted_network_calls")
+                      if _positive(row.get(field))}
+            wanted = row.get("expected_exit")
+            actual = row.get("actual_exit")
+            if wanted in (None, ""):
+                if _positive(actual):
+                    faults["actual_exit"] = actual
+            elif str(actual).strip() != str(wanted).strip():
+                faults["actual_exit"] = actual
+                faults["expected_exit"] = wanted
+            if faults:
+                contradictory.append({"node_id": row.get("node_id"),
+                                      "interpreter": row.get("interpreter"),
+                                      **faults})
+        self.check("every case row's outcome agrees with its own diagnostics",
+                   not contradictory, contradictory=contradictory[:5],
+                   contradictory_count=len(contradictory))
+
     def protected(self, root: Path) -> None:
         path = (root / "packet" / "01-baseline-and-scope"
                 / "protected-tree-digests.json")
         document = json.loads(path.read_text())
         files = document["files"]
+
+        # An inventory of nothing is not a clean inventory. The review emptied
+        # `files` and every check below passed vacuously, because each one
+        # asked whether any entry was bad rather than whether the inventory
+        # described the tree. The expected paths are derived here, from this
+        # checkout, independently of whatever the packet chose to list.
+        expected_paths = sorted(_protected_paths(ROOT))
+        listed = sorted(files)
+        self.check("the protected inventory is not empty",
+                   bool(files), listed=len(files))
+        self.check("the protected inventory agrees with its own count",
+                   document.get("file_count") == len(files),
+                   file_count=document.get("file_count"), listed=len(files))
+        absent = [n for n in expected_paths if n not in files]
+        self.check("the protected inventory covers every protected path in "
+                   "this checkout",
+                   not absent, expected=len(expected_paths),
+                   listed=len(listed), absent=absent[:10],
+                   absent_count=len(absent))
         # Added, removed and changed are three different things, and only the
         # last two are defects. A pull request that adds a schema or a fixture
         # under a protected prefix has not modified protected data, and an
@@ -464,19 +580,84 @@ class Verifier:
                 all(len(v.split(".")[-1]) == 2 for v in rendered.values()),
                 rendered=rendered, specification=spec)
 
-        # Against the report the packet shipped: maximum difference and where.
-        shipped = (restored.parent / "extracted")
-        original = None
-        for candidate in shipped.rglob("reports/replay.json"):
-            original = json.loads(candidate.read_bytes())
-            break
-        if original and original.get("assembly_id") == identifier:
-            worst, where = self._largest(original.get("results"),
-                                         report.get("results"))
+        # Against this assembly's own expected results. EVERY complete
+        # assembly, not just the one a shipped report happened to name: the
+        # comparison used to run only when a single discovered report matched
+        # the identifier, so a wrong Q1 in the successor -- or a successor
+        # with no results at all -- was never compared with anything. The
+        # fifth independent review substituted a Q1 of 99 into the successor
+        # and into a removed-results case and neither was detected.
+        expected = self._expected_for(restored, identifier)
+        self.check(
+            f"the packet carries expected results for {identifier}",
+            bool(expected), assembly=identifier,
+            sources=sorted(self._expected_sources(restored)))
+        if not expected:
+            return
+        self.check(
+            f"the expected results for {identifier} hold both "
+            f"specifications",
+            set(expected) == set(SPECIFICATIONS),
+            specifications=sorted(expected))
+        worst, where = self._largest(expected, report.get("results"))
+        self.check(
+            f"{identifier} matches its expected results on {version}",
+            worst is not None and worst <= 1e-12,
+            max_difference=worst, located_at=where,
+            assembly=identifier)
+        # And the structures themselves, so "no results" cannot read as
+        # "nothing differs".
+        for spec in sorted(SPECIFICATIONS):
+            actual_groups = ((report.get("results") or {}).get(spec)
+                             or {}).get("dmi_by_group") or []
+            wanted_groups = (expected.get(spec) or {}).get("dmi_by_group") or []
             self.check(
-                f"{identifier} matches the shipped results on {version}",
-                worst is not None and worst <= 1e-12,
-                max_difference=worst, located_at=where)
+                f"{identifier} reports every expected group for {spec} on "
+                f"{version}",
+                [g.get("group_id") for g in actual_groups]
+                == [g.get("group_id") for g in wanted_groups]
+                and bool(wanted_groups),
+                reported=[g.get("group_id") for g in actual_groups],
+                expected=[g.get("group_id") for g in wanted_groups])
+
+    def _expected_sources(self, restored: Path) -> dict:
+        """Expected results per assembly, from everything the packet ships.
+
+        Every saved replay report in the packet is an expected-results record
+        for the assembly it names, and an explicit `expected-results.json`
+        may name more. Collected once, keyed by assembly, so the comparison
+        is driven by which assemblies exist rather than by which report was
+        found first.
+        """
+        if self._expected_cache is not None:
+            return self._expected_cache
+        found = {}
+        extracted = restored.parent / "extracted"
+        explicit = list(extracted.rglob("expected-results.json"))
+        for candidate in explicit:
+            try:
+                document = json.loads(candidate.read_bytes())
+            except (ValueError, OSError):
+                continue
+            for assembly, results in (document or {}).items():
+                if isinstance(results, dict):
+                    found.setdefault(assembly, results)
+        for candidate in sorted(extracted.rglob("*.json")):
+            if "reports" not in candidate.parts:
+                continue
+            try:
+                document = json.loads(candidate.read_bytes())
+            except (ValueError, OSError):
+                continue
+            assembly = (document or {}).get("assembly_id")
+            results = (document or {}).get("results")
+            if assembly and isinstance(results, dict) and results:
+                found.setdefault(assembly, results)
+        self._expected_cache = found
+        return found
+
+    def _expected_for(self, restored: Path, identifier: str):
+        return self._expected_sources(restored).get(identifier)
 
     def _largest(self, left, right, path="results"):
         """The largest numeric difference and the path it was found at."""
