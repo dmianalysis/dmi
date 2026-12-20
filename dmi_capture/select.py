@@ -47,7 +47,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Optional, Sequence
 
-from dmi_capture.errors import SelectionError
+from dmi_capture.errors import IntegrityError, SelectionError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CATALOG_PATH = REPO_ROOT / "registry" / "series_catalog_v0_1.json"
@@ -796,6 +796,12 @@ def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
     sentence naming what is wrong), so every caller reports the same reason.
     """
     log_problem = None
+    # Bound before the try, not inside it. The fifth review found a truncated
+    # last line exiting 1 with an UnboundLocalError: the read raised, the
+    # handler set `trusted` and not `contradictions`, and the branch below
+    # reached a name that was never assigned. A damaged ledger must produce a
+    # refusal that names the damage, never a crash.
+    trusted, contradictions = {}, []
     try:
         entries = log.entries()
         trusted, contradictions = ledger_index(log, archive)
@@ -807,8 +813,14 @@ def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
             log_problem = f"the ledger {log.path.name} does not exist"
         elif not entries:
             log_problem = f"the ledger {log.path.name} is empty"
-    except Exception as exc:  # unreadable, or not JSON Lines
-        trusted = {}
+    except IntegrityError as exc:
+        # The reader already names the damaged line and why. Keep its
+        # sentence: "line 8 is not valid JSON" tells an operator where to
+        # look, where the exception's class name alone does not.
+        trusted, contradictions = {}, []
+        log_problem = str(exc)
+    except Exception as exc:  # unreadable for some other reason
+        trusted, contradictions = {}, []
         log_problem = f"{type(exc).__name__}"
     log_readable = log_problem is None
 
@@ -820,6 +832,19 @@ def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
         if not receipts:
             out[role] = {"usable": False, "disposition": ROLE_ABSENT,
                          "detail": f"no {role.upper()} receipt for {period}"}
+            continue
+
+        if not log_readable:
+            # Before contradictions: if the ledger could not be read at all,
+            # there is no index to disagree with itself, and reporting a
+            # disagreement would describe a comparison that never happened.
+            out[role] = {
+                "usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": (f"the custody ledger cannot be read ({log_problem}), "
+                           "so no receipt can be trusted. Receipts and the "
+                           "payloads they name live in the archive; only the "
+                           "ledger establishes that each write completed."),
+            }
             continue
 
         if contradictions:
@@ -924,6 +949,45 @@ KIND_DIRECTORY = {"raw": "raw", "receipt": "receipts",
                   "attempt": "incomplete", "assembly": "assemblies"}
 DIRECTORY_KIND = {v: k for k, v in KIND_DIRECTORY.items()}
 
+# Records of things that are NOT objects in the archive. An archive object is
+# written once and never again, so a second record under its identity is a
+# contradiction. An external report is different in kind: a replay may
+# legitimately be saved more than once for the same assembly -- an ordinary
+# report and a cross-interpreter one, or the same report copied to a second
+# destination -- and each of those is another true statement about that
+# assembly, not a competing claim about one immutable object.
+#
+# The fifth independent review proved the cost of conflating them: on a clean
+# restored archive, saving one further legitimate report made `verify` exit 3,
+# `replay` exit 2 and the month lose its calendar credit. Keying every kind by
+# (kind, id) made two reports for one assembly collide, because a report was
+# logged under the id of the assembly it describes.
+EXTERNAL_REPORT_KINDS = frozenset({"replay_report"})
+
+
+def report_identity(assembly_id: str, digest: str) -> str:
+    """The id an external report is logged under: distinct, and still linked.
+
+    The assembly stays legible at the front -- an operator reading the ledger
+    can still see which assembly a report describes -- and the report's own
+    digest makes it distinct from every other report of that assembly.
+    """
+    return f"{assembly_id}#{digest}"
+
+
+def report_subject(entry: dict) -> str:
+    """Which assembly an external report entry describes.
+
+    Reads the explicit field when present, and otherwise recovers it from the
+    id -- a bare assembly id in the records written before report identities
+    were distinct, or the linked form written since.
+    """
+    subject = entry.get("assembly_id")
+    if subject:
+        return subject
+    identifier = entry.get("id") or ""
+    return identifier.split("#", 1)[0]
+
 
 def canonical_identity(archive, relative: str, *, digest: str = None):
     """The ``(kind, id)`` a ledger record for this path is obliged to carry.
@@ -980,7 +1044,15 @@ def ledger_index(log, archive=None):
     picking a side.
     """
     index, contradictions, poisoned = {}, [], set()
-    for entry in log.entries():
+    for number, entry in enumerate(log.entries(), start=1):
+        fault = ledger_record_shape_fault(entry, line=number)
+        if fault is not None:
+            # A record that is not a record cannot be indexed, and guessing
+            # what it meant would be the silent repair this whole mechanism
+            # exists to prevent. It is reported and the key it might have
+            # carried stays empty.
+            contradictions.append(fault)
+            continue
         kind = entry.get("kind")
         identifier = entry.get("id")
         relative = entry.get("relative_path")
@@ -988,6 +1060,15 @@ def ledger_index(log, archive=None):
                 and archive is not None:
             relative = str(archive.raw_relpath(entry["sha256"]))
             entry = dict(entry, relative_path=relative)
+        if kind in EXTERNAL_REPORT_KINDS:
+            # Identity by content, so two different reports of one assembly
+            # are two records and not a contradiction, and the same report
+            # recorded twice is still one. Records written before report
+            # identities were distinct key the same way, so old lines keep
+            # their meaning without being rewritten.
+            key = (kind, entry.get("sha256"))
+            index.setdefault(key, entry)
+            continue
         key = (kind, identifier)
         previous = index.get(key)
         if previous is None:
@@ -1000,9 +1081,9 @@ def ledger_index(log, archive=None):
         poisoned.add(key)
         contradictions.append(
             f"the trusted log records {kind} {identifier!r} twice and the "
-            f"lines disagree: {previous.get('relative_path')!r} at "
+            f"lines disagree: {_entry_location(previous)!r} at "
             f"{previous.get('sha256')!r} against "
-            f"{entry.get('relative_path')!r} at {entry.get('sha256')!r}. A log "
+            f"{_entry_location(entry)!r} at {entry.get('sha256')!r}. A log "
             "that contradicts itself cannot settle anything about that "
             "object, and which line came first must not decide the answer.")
     for key in poisoned:
@@ -1010,6 +1091,40 @@ def ledger_index(log, archive=None):
         # rather than to whichever the reader reached last.
         index.pop(key, None)
     return index, contradictions
+
+
+def _entry_location(entry: dict):
+    """Where a record says its bytes are.
+
+    Archive objects carry ``relative_path``; an external report carries
+    ``path``, because it lives outside the archive. Reading only the first
+    reported both sides of a disagreement as ``None``, which named neither
+    file and told an operator nothing.
+    """
+    return entry.get("relative_path") or entry.get("path")
+
+
+def ledger_record_shape_fault(entry, *, line: int):
+    """Why this line cannot be used as a custody record, or ``None``.
+
+    Checked at the reader, before any decision consults the index. A JSON
+    ``null`` row, a list, or a record missing the fields that give it meaning
+    used to reach code that assumed a dict with a kind and a digest, and the
+    failure surfaced as an ``AttributeError`` or an unbound local rather than
+    as a refusal naming the damaged line.
+    """
+    if not isinstance(entry, dict):
+        kind = type(entry).__name__
+        return (f"line {line} of the custody ledger is a JSON {kind}, not a "
+                "record. A line that is not an object cannot say what it "
+                "vouches for.")
+    missing = [field for field in ("kind", "id", "sha256")
+               if not isinstance(entry.get(field), str) or not entry[field]]
+    if missing:
+        return (f"line {line} of the custody ledger is missing "
+                f"{', '.join(missing)}. A record without those says nothing "
+                "about any object.")
+    return None
 
 
 def trusted_index(log) -> dict:
