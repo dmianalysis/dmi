@@ -3527,3 +3527,252 @@ class TestR3OneRuleSetForWhatANumberMayBe(R2Case):
         self.assertTrue(manifest["complete"])
         self.assertEqual(manifest["reconciliation"]["status"],
                          "pending_no_reference")
+
+
+class TestR3EveryDecisionAsksTheLedger(R2Case):
+    """C01, C04-C05: four isolated changes, three different answers.
+
+    SUPERSEDED CONTRACT. ``due``'s trusted lookup previously stopped at "this
+    id is in the log", ``verify`` counted raw objects through the receipts
+    that named them, and assembly scanned the receipt files and consulted no
+    ledger at all. The third independent review recorded what each decision
+    said for each fault, and only ``replay`` refused all four.
+    """
+
+    def _assembled(self):
+        return sorted((self.base / "archive" / "assemblies").glob("*.json"))
+
+    def _verify(self):
+        return self.run_cli("verify", fixtures=False)[0]
+
+    def _assemble(self):
+        return self.run_cli("assemble", "--period", "2026-12", fixtures=False)
+
+    def _all_four_refuse(self):
+        """verify, due, assembly: each must refuse, and seal nothing."""
+        self.assertIn(self._verify(), (2, 3))
+        code, row = self.due_row()
+        self.assertIn(code, (2, 3))
+        self.assertFalse(row.get("complete"))
+        assemble_code, text = self._assemble()
+        self.assertIn(assemble_code, (2, 3), text)
+        self.assertEqual(self._assembled(), [],
+                         "a refused assembly still wrote a manifest")
+
+    def _receipt_paths(self):
+        return sorted((self.base / "archive" / "receipts").glob("*.json"))
+
+    def _ledger_lines(self):
+        return (self.base / "custody" / "log").read_text().splitlines()
+
+    def _rewrite_ledger(self, lines):
+        path = self.base / "custody" / "log"
+        path.chmod(0o600)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def _edit_receipt(self, path, change):
+        path.chmod(0o600)
+        document = json.loads(path.read_bytes())
+        change(document)
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+    def test_a_receipt_edited_after_sealing_is_refused_everywhere(self):
+        self.capture_both()
+        self._edit_receipt(self._receipt_paths()[0],
+                           lambda d: d.update(source_vintage="changed after seal"))
+        self._all_four_refuse()
+
+    def test_relabelling_the_source_mode_is_refused_everywhere(self):
+        """Fixture receipts relabelled live: the bytes are fine, the record is not."""
+        self.capture_both()
+        for path in self._receipt_paths():
+            self._edit_receipt(path, lambda d: d.update(source_mode="live_api"))
+        self._all_four_refuse()
+
+    def test_a_receipt_with_no_ledger_line_is_refused_everywhere(self):
+        self.capture_both()
+        lines = self._ledger_lines()
+        position = next(i for i, line in enumerate(lines)
+                        if json.loads(line).get("kind") == "receipt")
+        self._rewrite_ledger([l for i, l in enumerate(lines) if i != position])
+        self._all_four_refuse()
+
+    def test_a_raw_object_with_no_ledger_line_is_refused_everywhere(self):
+        """verify exited 0 here while replay exited 2. They must agree."""
+        self.capture_both()
+        lines = self._ledger_lines()
+        position = next(i for i, line in enumerate(lines)
+                        if json.loads(line).get("kind") == "raw")
+        self._rewrite_ledger([l for i, l in enumerate(lines) if i != position])
+        self._all_four_refuse()
+
+    def test_the_unaltered_archive_still_passes_every_decision(self):
+        """The control. These checks must refuse faults, not evidence."""
+        self.capture_both()
+        self.assertEqual(self._verify(), 0)
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        self.assertTrue(row["complete"])
+        self.assertEqual(self._assemble()[0], 0)
+        self.assertEqual(len(self._assembled()), 1)
+
+    def test_equal_bytes_from_two_origins_resolve_the_way_due_resolves_them(self):
+        """due credited the API capture; assembly took the fixture."""
+        # Fixture first, then the same bytes through the mocked API.
+        self.capture_both()
+        self.assertEqual(self.live("capture-labor", "--period", "2026-12",
+                                   "--attempt", "2")[0], 0)
+        self.assertEqual(self.live("capture-prices", "--period", "2026-12",
+                                   "--attempt", "2")[0], 0)
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        chosen_by_due = {role: row["dispositions"][role]["receipt_id"]
+                         for role in ("u3", "u6", "cpi")}
+        self.assertEqual(self._assemble()[0], 0)
+        manifest = json.loads(self._assembled()[0].read_bytes())
+        chosen_by_assembly = {m["role"]: m["receipt_id"]
+                              for m in manifest["members"]}
+        self.assertEqual(chosen_by_assembly, chosen_by_due)
+        self.assertEqual({m["source_mode"] for m in manifest["members"]},
+                         {"live_api"})
+
+
+class TestR3RevisionHistorySaysWhatChanged(R2Case):
+    """C04-C05: a verified record that stated the opposite of what happened."""
+
+    def _assemblies(self):
+        return sorted((self.base / "archive" / "assemblies").glob("*.json"))
+
+    def _reference_for(self, manifest, **overrides):
+        document = {
+            "source": "Synthetic test",
+            "source_url_or_citation": "Synthetic offline fixture",
+            "release_date": "2027-01-13",
+            "vintage": "test",
+            "retrieved_at_utc": "2027-01-13T15:00:00Z",
+            "values": dict(manifest["selection"]["values"]),
+        }
+        document["values"].update(overrides)
+        path = self.base / "ref.json"
+        if path.exists():
+            path.chmod(0o600)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return path
+
+    def _first(self):
+        self.capture_both()
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        return json.loads(self._assemblies()[0].read_bytes())
+
+    def test_a_revised_labor_figure_is_named_rather_than_denied(self):
+        first = self._first()
+        path = self.fixtures / "u6.json"
+        document = json.loads(path.read_bytes())
+        document["Results"]["series"][0]["data"][0]["value"] = "8.2"
+        path.write_text(json.dumps(document))
+        self.assertEqual(self.live("capture-labor", "--period", "2026-12",
+                                   "--attempt", "2")[0], 0)
+        earlier = {m["receipt_id"] for m in first["members"]}
+        replacement = next(
+            p.stem for p in (self.base / "archive" / "receipts").glob("rcpt-u6*")
+            if p.stem not in earlier)
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--use-u6", replacement,
+                               "--supersedes", first["assembly_id"])
+        self.assertEqual(code, 0, text)
+        successor = next(json.loads(p.read_bytes()) for p in self._assemblies()
+                         if json.loads(p.read_bytes()).get("supersedes"))
+        basis = successor["revision_basis"]
+        # It said "the members are unchanged and the predecessor is
+        # byte-identical", with a reference it had not been given.
+        self.assertNotIn("members are unchanged", basis)
+        self.assertNotIn("reference was added", basis)
+        self.assertIn("U6", basis)
+        self.assertIn(replacement, basis)
+        self.assertIn("8.1", basis)
+        self.assertIn("8.2", basis)
+
+    def test_correcting_a_disputed_reference_makes_a_distinct_successor(self):
+        first = self._first()
+        cell = sorted(first["selection"]["values"])[0]
+        path = self._reference_for(first, **{cell: "987"})
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--reference", str(path),
+                               "--supersedes", first["assembly_id"])
+        self.assertEqual(code, 0, text)
+        disputed = next(json.loads(p.read_bytes()) for p in self._assemblies()
+                        if json.loads(p.read_bytes()).get("supersedes"))
+        self.assertEqual(disputed["reconciliation"]["status"], "disputed")
+        # Correcting 987 to 988 collided with the earlier id and was refused
+        # as a rewrite of a sealed object.
+        path = self._reference_for(first, **{cell: "988"})
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--reference", str(path),
+                               "--supersedes", disputed["assembly_id"])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self._assemblies()), 3)
+        ids = {json.loads(p.read_bytes())["assembly_id"]
+               for p in self._assemblies()}
+        self.assertEqual(len(ids), 3)
+
+    def test_an_identical_retry_is_still_idempotent(self):
+        """The control: a truly identical claim must not be a refusal."""
+        first = self._first()
+        path = self._reference_for(first)
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--reference", str(path),
+                               "--supersedes", first["assembly_id"])
+        self.assertEqual(code, 0, text)
+        before = len(self._assemblies())
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--reference", str(path),
+                               "--supersedes", first["assembly_id"])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self._assemblies()), before)
+
+    def test_a_predecessor_with_no_ledger_line_refuses_before_writing(self):
+        first = self._first()
+        lines = (self.base / "custody" / "log").read_text().splitlines()
+        kept = [l for l in lines
+                if json.loads(l).get("id") != first["assembly_id"]]
+        log = self.base / "custody" / "log"
+        log.chmod(0o600)
+        log.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        path = self._reference_for(first)
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--reference", str(path),
+                               "--supersedes", first["assembly_id"])
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_SUPERSEDES_UNVERIFIED", text)
+        self.assertEqual(len(self._assemblies()), 1,
+                         "a successor was sealed on an unverifiable predecessor")
+
+    def test_a_predecessor_whose_member_is_gone_refuses_before_writing(self):
+        first = self._first()
+        lines = (self.base / "custody" / "log").read_text().splitlines()
+        position = next(i for i, line in enumerate(lines)
+                        if json.loads(line).get("kind") == "raw")
+        log = self.base / "custody" / "log"
+        log.chmod(0o600)
+        log.write_text("\n".join(l for i, l in enumerate(lines)
+                                 if i != position) + "\n", encoding="utf-8")
+        path = self._reference_for(first)
+        code, text = self.live("assemble", "--period", "2026-12",
+                               "--reference", str(path),
+                               "--supersedes", first["assembly_id"])
+        self.assertIn(code, (2, 3), text)
+        self.assertEqual(len(self._assemblies()), 1)
+
+    def test_the_predecessor_stays_byte_identical(self):
+        """The control the review kept, through both successors."""
+        first = self._first()
+        original = self._assemblies()[0].read_bytes()
+        cell = sorted(first["selection"]["values"])[0]
+        path = self._reference_for(first, **{cell: "987"})
+        self.assertEqual(self.live("assemble", "--period", "2026-12",
+                                   "--reference", str(path),
+                                   "--supersedes", first["assembly_id"])[0], 0)
+        same = next(p for p in self._assemblies()
+                    if json.loads(p.read_bytes())["assembly_id"]
+                    == first["assembly_id"])
+        self.assertEqual(same.read_bytes(), original)

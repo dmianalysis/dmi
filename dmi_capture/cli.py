@@ -342,7 +342,7 @@ def cmd_assemble(args) -> int:
     archive = _archive(args)
     log = _log(args, archive)
     chosen = {"u3": args.use_u3, "u6": args.use_u6, "cpi": args.use_cpi}
-    predecessor = _check_supersedes(archive, args.period, args.supersedes)
+    predecessor = _check_supersedes(archive, args.period, args.supersedes, log)
     labor = {role: _choose_receipt(archive, args.period, role, chosen, log)
              for role in ("u3", "u6")}
     cpi = _choose_receipt(archive, args.period, "cpi", chosen, log)
@@ -394,6 +394,7 @@ def cmd_assemble(args) -> int:
         selection=selection,
         reconciliation=report,
         supersedes=args.supersedes,
+        predecessor=predecessor,
     )
     stored = archive.put_assembly(manifest, log)
     print(f"sealed {stored['id']}  complete={manifest['complete']}  "
@@ -421,7 +422,8 @@ def cmd_assemble(args) -> int:
     return EXIT_OK
 
 
-def _check_supersedes(archive, period: str, assembly_id: Optional[str]) -> Optional[dict]:
+def _check_supersedes(archive, period: str, assembly_id: Optional[str],
+                      log=None) -> Optional[dict]:
     """``--supersedes`` must name a real, readable, compatible predecessor.
 
     It was recorded verbatim with nothing checked, so the independent review
@@ -452,6 +454,52 @@ def _check_supersedes(archive, period: str, assembly_id: Optional[str]) -> Optio
             f"not {period!r}. One month's capture does not supersede "
             "another's.",
             "CAPTURE_SUPERSEDES_WRONG_PERIOD")
+
+    # The predecessor and its whole chain must be sound BEFORE a successor is
+    # written. The review removed only the predecessor's ledger line:
+    # verification failed and a successor was sealed anyway, so the archive
+    # gained a record whose own history it could not vouch for. Succeeding a
+    # record you cannot verify records nothing.
+    if log is not None:
+        from dmi_capture.select import ledger_record_fault
+
+        try:
+            trusted = {e.get("id"): e for e in log.entries()}
+        except Exception as exc:
+            raise SelectionError(
+                f"--supersedes names {assembly_id!r}, and the custody ledger "
+                f"cannot be read ({type(exc).__name__}), so the predecessor "
+                "cannot be verified.",
+                "CAPTURE_SUPERSEDES_UNVERIFIED") from None
+        fault = ledger_record_fault(
+            archive, trusted.get(assembly_id), object_id=assembly_id,
+            kind="assembly", relative_path=f"assemblies/{assembly_id}.json",
+            what="assembly")
+        if fault is not None:
+            raise SelectionError(
+                f"--supersedes names {assembly_id!r}, which cannot be "
+                f"verified: {fault}. A successor to an unverifiable record "
+                "carries its uncertainty forward without recording it.",
+                "CAPTURE_SUPERSEDES_UNVERIFIED")
+        # And every member the predecessor rests on.
+        for member in predecessor.get("members") or []:
+            receipt_id = member.get("receipt_id")
+            fault = ledger_record_fault(
+                archive, trusted.get(receipt_id), object_id=receipt_id,
+                kind="receipt", relative_path=f"receipts/{receipt_id}.json",
+                what="receipt")
+            if fault is None:
+                fault = ledger_record_fault(
+                    archive, trusted.get(member.get("sha256")),
+                    object_id=member.get("sha256"), kind="raw",
+                    relative_path=member.get("raw_relative_path") or "",
+                    what="payload")
+            if fault is not None:
+                raise SelectionError(
+                    f"--supersedes names {assembly_id!r}, whose "
+                    f"{member.get('role', '?').upper()} member cannot be "
+                    f"verified: {fault}",
+                    "CAPTURE_SUPERSEDES_UNVERIFIED")
     return predecessor
 
 
@@ -617,9 +665,15 @@ def cmd_due(args) -> int:
                 have["u3"] and have["u6"]),
             "prices_overdue": today >= schedule["prices"] and not have["cpi"],
             "complete": all(have.values()),
+            # The receipt id and mode travel with the verdict. The third
+            # review asked for them per role through replay: without the id,
+            # "complete" names no object an operator can go and look at, and
+            # without the mode a demonstration reads like a capture.
             "dispositions": {role: {"usable": d["usable"],
                                     "disposition": d["disposition"],
-                                    "detail": d["detail"]}
+                                    "detail": d["detail"],
+                                    "receipt_id": d.get("receipt_id"),
+                                    "source_mode": d.get("source_mode")}
                              for role, d in dispositions.items()},
             # Evidence that exists and cannot be used is the actionable case:
             # something was captured and something is now wrong with it.

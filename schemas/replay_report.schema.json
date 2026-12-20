@@ -5,27 +5,28 @@
   "description": "One recomputation of both specifications from an archived assembly, in a fresh directory with the network denied, no API key, no staging tree and the live U-6 fallback replaced by a function that raises. The report's own digest is recorded separately from the archive, so a reader can tell whether the report was edited after the fact.",
   "type": "object",
   "required": [
-    "schema_version",
-    "replayed_at_utc",
-    "assembly_id",
-    "reference_period",
-    "base_period",
-    "archive_verified",
-    "inputs",
-    "selection_digest",
-    "cell_count",
-    "weights_binding",
-    "network",
     "api_key",
-    "u6_live_fallback",
-    "staging_tree",
-    "specifications",
-    "results",
+    "archive_verified",
+    "assembly_id",
+    "base_period",
+    "cell_count",
     "compared",
-    "tolerance",
-    "source_mode",
     "eligible_for_publication",
-    "environment_verified"
+    "environment_verified",
+    "inputs",
+    "network",
+    "reference_period",
+    "replayed_at_utc",
+    "results",
+    "schema_version",
+    "selected_receipts",
+    "selection_digest",
+    "source_mode",
+    "specifications",
+    "staging_tree",
+    "tolerance",
+    "u6_live_fallback",
+    "weights_binding"
   ],
   "properties": {
     "schema_version": {
@@ -183,6 +184,38 @@
     },
     "environment": {
       "type": "object"
+    },
+    "selected_receipts": {
+      "type": "object",
+      "description": "The receipt chosen for each role, with its origin.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "receipt_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "receipt_id",
+          "source_mode"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "$defs": {

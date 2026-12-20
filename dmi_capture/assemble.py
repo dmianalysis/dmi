@@ -268,6 +268,104 @@ def _refuse_mixed_origins(members: list, *, allow_mixed: bool = False) -> None:
                             for m in members]})
 
 
+def _revision_basis(*, supersedes, predecessor, members, selection,
+                    reconciliation, reconciliation_identity):
+    """What distinguishes this assembly from its predecessor, in words.
+
+    Derived from the actual differences. It used to be chosen from whether a
+    reconciliation was present at all, so a U-6 revision from 8.1 to 8.2 --
+    different bytes, a different receipt, a different figure -- was recorded
+    as "the members are unchanged and the predecessor is byte-identical",
+    with a reference it had not been given. The third independent review
+    found that sentence on a verified record, which is worse than no sentence:
+    an audit trail that states the opposite of what happened.
+    """
+    if not supersedes:
+        return None
+    if predecessor is None:
+        # Nothing to compare against; say that rather than assert a reason.
+        return (f"supersedes {supersedes}; the predecessor was not available "
+                "to this assembly, so what changed is not recorded here")
+
+    changes = []
+    before = {m.get("receipt_id"): m.get("sha256")
+              for m in predecessor.get("members") or []}
+    after = {m.get("receipt_id"): m.get("sha256") for m in members}
+    added = sorted(set(after) - set(before))
+    dropped = sorted(set(before) - set(after))
+    by_role_before = {m.get("role"): m for m in predecessor.get("members") or []}
+    by_role_after = {m.get("role"): m for m in members}
+    replaced = sorted(
+        role for role in set(by_role_before) & set(by_role_after)
+        if by_role_before[role].get("sha256") != by_role_after[role].get("sha256"))
+    new_roles = sorted(set(by_role_after) - set(by_role_before))
+
+    if new_roles:
+        changes.append(
+            f"{', '.join(r.upper() for r in new_roles)} was added to a "
+            "capture that did not carry it")
+    if replaced:
+        changes.append(
+            f"{', '.join(r.upper() for r in replaced)} was replaced by a "
+            "different capture of the same cell")
+    for role in replaced:
+        changes.append(
+            f"{role.upper()}: receipt {by_role_before[role].get('receipt_id')} "
+            f"-> {by_role_after[role].get('receipt_id')}")
+    if dropped and not replaced and not new_roles:
+        changes.append(f"{len(dropped)} member(s) were dropped")
+    elif added and not replaced and not new_roles and not dropped:
+        changes.append(f"{len(added)} member(s) were added")
+
+    # What the figures themselves did, which is what a reader cares about.
+    # A stored selection keeps its values as the source gave them, as text; a
+    # fresh selection holds floats. Comparing those directly reported every
+    # cell as changed and printed "133.215 -> 133.215", which is how this
+    # comparison announced it was wrong.
+    def _same(a, b) -> bool:
+        if a == b:
+            return True
+        try:
+            return float(str(a)) == float(str(b))
+        except (TypeError, ValueError):
+            return False
+
+    old_values = ((predecessor.get("selection") or {}).get("values")) or {}
+    new_values = ((selection or {}).get("values")) or {}
+    moved = sorted(k for k in set(old_values) & set(new_values)
+                   if not _same(old_values[k], new_values[k]))
+    if moved:
+        detail = "; ".join(f"{k} {old_values[k]} -> {new_values[k]}"
+                           for k in moved[:4])
+        changes.append(
+            f"{len(moved)} selected value(s) changed ({detail}"
+            + (", and others" if len(moved) > 4 else "") + ")")
+
+    # And what happened to the corroboration, said separately. "Added" is
+    # about whether anything was actually compared, not about whether a
+    # reconciliation block exists: an unreconciled assembly already carries
+    # one, recording that no reference was supplied and nothing was compared.
+    old_rec = predecessor.get("reconciliation") or {}
+    was, now = old_rec.get("status"), (reconciliation or {}).get("status")
+    compared_before = old_rec.get("compared") or 0
+    compared_now = (reconciliation or {}).get("compared") or 0
+    if predecessor.get("reconciliation_identity") != reconciliation_identity:
+        if compared_now and not compared_before:
+            changes.append("a reconciliation against an attributed published "
+                           f"reference was added (status {now!r})")
+        elif compared_before and not compared_now:
+            changes.append("the reconciliation was removed")
+        elif reconciliation_identity:
+            changes.append("the reference it is compared against changed "
+                           f"(status {was!r} -> {now!r})")
+
+    if not changes:
+        return (f"supersedes {supersedes}; no difference in members, selected "
+                "values or reconciliation was found, which an identical "
+                "retry would also show")
+    return "; ".join(changes)
+
+
 def assemble(
     *,
     reference_period: str,
@@ -279,6 +377,7 @@ def assemble(
     root: Optional[Path] = None,
     supersedes: Optional[str] = None,
     allow_mixed: bool = False,
+    predecessor: Optional[dict] = None,
 ) -> dict:
     """Build an assembly manifest. ``cpi_receipt=None`` makes a partial one."""
     from dmi_capture.select import base_period
@@ -313,17 +412,31 @@ def assemble(
     # Including the reconciliation digest makes a reconciled assembly a
     # distinct versioned successor: the original stays byte-identical, the
     # successor names it under `supersedes`, and both remain in the archive.
+    # The reconciliation identity covers the full reference CONTENT, not a
+    # summary of it. It used to cover status, compared and attribution alone,
+    # so correcting a reference figure from 987 to 988 while the comparison
+    # stayed disputed produced the same identity and the archive refused the
+    # write as a rewrite of a sealed object. A correction to the thing being
+    # compared against is exactly the case a succession record exists for.
     reconciliation_identity = None
     if reconciliation:
         reconciliation_identity = sha256_bytes(canonical_json({
             "status": reconciliation.get("status"),
             "compared": reconciliation.get("compared"),
             "attribution": reconciliation.get("reference_attribution"),
+            "reference_values": reconciliation.get("reference_values"),
+            "disagreements": reconciliation.get("disagreements"),
+            "agreements": reconciliation.get("agreements"),
         }))[:16]
+    # Identity binds the predecessor and the receipts actually selected, as
+    # well as the bytes. Two assemblies differing only in which receipt was
+    # chosen, or in what they supersede, are different records.
     digest_source = canonical_json({
         "reference_period": reference_period,
         "members": [m["sha256"] for m in members],
+        "receipts": [m["receipt_id"] for m in members],
         "reconciliation": reconciliation_identity,
+        "supersedes": supersedes,
     })
     assembly_id = (f"asm-{reference_period}-"
                    f"{sha256_bytes(digest_source)[:16]}"
@@ -341,12 +454,10 @@ def assemble(
         "supersedes": supersedes,
         # What distinguishes this assembly from its predecessor, in words,
         # so the audit trail does not have to be inferred from two digests.
-        "revision_basis": (
-            None if not supersedes else
-            "a reconciliation against an attributed published reference was "
-            "added; the members are unchanged and the predecessor is "
-            "byte-identical" if reconciliation_identity else
-            "prices were added to a labor-only capture"),
+        "revision_basis": _revision_basis(
+            supersedes=supersedes, predecessor=predecessor, members=members,
+            selection=selection, reconciliation=reconciliation,
+            reconciliation_identity=reconciliation_identity),
         "reconciliation_identity": reconciliation_identity,
         "order": [
             "Labor was captured and sealed first, on its own release day.",

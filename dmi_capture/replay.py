@@ -598,6 +598,14 @@ def replay(
         # question is the one a number has to survive.
         "source_mode": source_mode,
         "member_source_modes": member_modes,
+        # Per role, not only as a set. The review asked for the selected
+        # receipt id and mode to travel through replay: a set of modes says
+        # the assembly was all-live, and names no object to go and look at.
+        "selected_receipts": {
+            m.get("role"): {"receipt_id": m.get("receipt_id"),
+                            "source_mode": m.get("source_mode"),
+                            "sha256": m.get("sha256")}
+            for m in manifest.get("members", []) if m.get("role")},
         "eligible_for_publication": False,
         "eligibility_basis": (
             "the publication hold is in force; no replay output is eligible "
