@@ -37,6 +37,7 @@ temporary directory it owns.
 from __future__ import annotations
 
 import argparse
+import collections
 import csv
 import hashlib
 import json
@@ -157,16 +158,43 @@ class Verifier:
                    shipped == expected,
                    packet_cases=shipped.get("case_count"),
                    checkout_cases=expected.get("case_count"))
-        pinned = {(row, node) for row, nodes in expected["rows"].items()
-                  for node in nodes}
-        for interpreter in sorted({r["interpreter"] for r in rows}):
-            mine = {(r["row"], r["node_id"]) for r in rows
-                    if r["interpreter"] == interpreter and r["pinned"] == "yes"}
-            self.check(f"every pinned case is reported for {interpreter}",
-                       mine == pinned, interpreter=interpreter,
-                       reported=len(mine), pinned=len(pinned),
-                       missing=sorted(pinned - mine)[:3],
-                       unexpected=sorted(mine - pinned)[:3])
+        Counter = collections.Counter
+        pinned = Counter((row, node) for row, nodes in expected["rows"].items()
+                         for node in nodes)
+        interpreters = sorted({r["interpreter"] for r in rows})
+
+        # The matrix is a CROSS-interpreter artifact: its whole claim is that
+        # the same cases pass on each. Iterating over the interpreters that
+        # happen to appear cannot notice one that stopped appearing, and the
+        # fourth independent review deleted every 3.13 row and the stage
+        # passed. A missing interpreter is the absence of evidence, which is
+        # exactly what a verifier exists to report.
+        self.check("the matrix covers at least two interpreters",
+                   len(interpreters) >= 2, interpreters=interpreters)
+
+        for interpreter in interpreters:
+            # Counted, not collected into a set. A set of (row, node) pairs
+            # silently absorbs a repeated assignment, and the review added one
+            # row twice and the stage passed. Multiplicity is the point: each
+            # pinned case is reported once per interpreter, and a case counted
+            # twice is a case whose second report nobody looked at.
+            mine = Counter((r["row"], r["node_id"]) for r in rows
+                           if r["interpreter"] == interpreter
+                           and r["pinned"] == "yes")
+            duplicated = sorted(k for k, n in mine.items() if n > 1)
+            self.check(
+                f"every pinned case is reported exactly once for {interpreter}",
+                mine == pinned, interpreter=interpreter,
+                reported=sum(mine.values()), pinned=sum(pinned.values()),
+                distinct_reported=len(mine), distinct_pinned=len(pinned),
+                duplicated=duplicated[:5],
+                missing=sorted(set(pinned) - set(mine))[:3],
+                unexpected=sorted(set(mine) - set(pinned))[:3])
+
+        unpinned = [r for r in rows if r["pinned"] != "yes"]
+        self.check("no case row is reported as unpinned",
+                   not unpinned,
+                   rows=[r["node_id"] for r in unpinned][:5])
         self.check("no case row reports a failure",
                    all(r["actual_outcome"] == "PASSED" for r in rows),
                    failures=[r["node_id"] for r in rows
@@ -192,6 +220,21 @@ class Verifier:
                    not changed and not removed,
                    files=len(files), changed=changed[:5], removed=removed[:5],
                    added=added[:10], added_count=len(added))
+
+        # An addition is not automatically harmless. Round four taught that a
+        # new schema or fixture under a protected prefix is not a change to
+        # protected data -- and the fourth review then declared a new file
+        # under data/outputs/ and the stage passed, because "added" had become
+        # a free pass. A new PUBLISHED OUTPUT is exactly the thing the hold
+        # exists to prevent, whether it replaces a file or appears beside one.
+        permitted_prefixes = ("schemas/", "tests/fixtures/")
+        unauthorized = [n for n in added
+                        if not n.startswith(permitted_prefixes)]
+        self.check("every added protected path is an approved kind",
+                   not unauthorized,
+                   unauthorized=unauthorized[:10],
+                   permitted_prefixes=list(permitted_prefixes),
+                   added_count=len(added))
 
     # -- the archive inside it -----------------------------------------
 
@@ -300,6 +343,38 @@ class Verifier:
             "simulated", "archive_verified", "environment_verified",
             "agrees_with_reference", "reference_independent",
             "independently_confirmed", "eligible_for_publication")}
+
+        # A replay that exits 0 while reporting its own archive unverified is
+        # reporting two incompatible things, and the fourth review fed exactly
+        # that back through this method and every assertion passed: each
+        # verdict was checked on its own and none against another. Integrity
+        # first, because a report about an archive that failed verification
+        # describes nothing.
+        self.check(f"{identifier} verified its archive on {version}",
+                   verdicts["archive_verified"] is True, **verdicts)
+        self.check(f"{identifier} verified its environment on {version}",
+                   verdicts["environment_verified"] is True, **verdicts)
+        status = (report.get("reconciliation") or {}).get("status")
+        self.check(
+            f"{identifier} agrees only when it reconciled, on {version}",
+            verdicts["agrees_with_reference"] == (status == "reconciled"),
+            reconciliation_status=status, **verdicts)
+        self.check(
+            f"{identifier} claims independence only from a published "
+            f"reference, on {version}",
+            verdicts["reference_independent"] == bool(
+                (report.get("reconciliation") or {})
+                .get("reference_establishes_independence")),
+            provenance=(report.get("reconciliation") or {})
+            .get("reference_provenance"), **verdicts)
+        self.check(
+            f"{identifier} confirms only when it both agrees and is "
+            f"independent, on {version}",
+            verdicts["independently_confirmed"] == (
+                verdicts["agrees_with_reference"] is True
+                and verdicts["reference_independent"] is True
+                and verdicts["simulated"] is not True),
+            **verdicts)
         self.check(f"{identifier} is marked simulated on {version}",
                    verdicts["simulated"] is True, **verdicts)
         self.check(f"{identifier} is publication-ineligible on {version}",
