@@ -60,6 +60,14 @@ CROSS_INTERPRETER_TOLERANCE = 1e-12
 SPECS = ("baseline", "slack_plus")
 SPEC_SLACK = {"baseline": "u3", "slack_plus": "u6"}
 
+#: The income groups every result set reports, in order. The calculator fixes
+#: these, and `tests/test_private_capture.py` asserts this tuple against what
+#: a real replay actually produces, so a change there cannot leave this stale.
+#: Naming them is what lets a comparison notice a MISSING quintile: the sixth
+#: review dropped Q5 from the expected document and got a disagreement report
+#: rather than a refusal, because a shorter list compared fine against itself.
+RESULT_GROUPS = ("Q1", "Q2", "Q3", "Q4", "Q5")
+
 
 class _DeniedSocket:
     def __init__(self, *args, **kwargs):

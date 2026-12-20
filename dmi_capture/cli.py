@@ -604,9 +604,25 @@ def _expected_results(args) -> Optional[dict]:
             f"the expected-results file {target} cannot be read "
             f"({type(exc).__name__}).",
             "CAPTURE_EXPECTED_UNREADABLE") from None
+    from dmi_capture.strictjson import DuplicateKey
+    from dmi_capture.strictjson import load_bytes as strict_load_bytes
+
     try:
-        document = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        document = strict_load_bytes(payload)
+    except DuplicateKey as exc:
+        # Decoding keeps the last of two entries sharing a key, so the
+        # validation below would have run on a document missing a value it
+        # was given. The sixth review put both 99 and the real score under
+        # two "dmi" keys in one Q1 object and got exit 0 with agrees=true:
+        # agreement about the number the decoder had already discarded, and
+        # the worst answer this code can give because nothing looks wrong.
+        raise ReplayError(
+            f"the expected-results file {target} gives {exc.key!r} twice in "
+            "one object. Two values were supplied for one field and only one "
+            "can be meant; comparing against either would be a verdict about "
+            "a number nobody asked about.",
+            "CAPTURE_EXPECTED_DUPLICATE_FIELD") from None
+    except (UnicodeDecodeError, ValueError) as exc:
         raise ReplayError(
             f"the expected-results file {target} is not readable JSON "
             f"({type(exc).__name__}). A comparison needs results to compare "
@@ -691,12 +707,44 @@ def _expected_results(args) -> Optional[dict]:
 #: What a specification must hold for a comparison to mean anything: the two
 #: lists the verdicts are computed from, and the leaf in each that carries the
 #: number. Anything else in the document is compared as it stands.
-REQUIRED_RESULT_LISTS = {"dmi_by_group": ("group_id", "dmi"),
-                         "inflation_contributions": ("contribution",)}
+#: field -> the leaves each row must carry. Every leaf named here is read by
+#: the comparison, the ranking or the displayed view, so a row missing one
+#: cannot be compared even though it looks like a row.
+REQUIRED_RESULT_LISTS = {
+    "dmi_by_group": ("group_id", "dmi", "inflation", "slack"),
+    "inflation_contributions": ("category_id", "contribution", "group_id"),
+}
+
+#: Leaves that must hold a real number, as against an identifier.
+_NUMERIC_LEAVES = frozenset({"dmi", "inflation", "slack", "contribution"})
+
+#: Specification keys the verdicts are drawn from. `summary_metrics` carries
+#: the spread and tilt a release quotes; the sixth review removed it and the
+#: comparison still reported a disagreement, as though a document missing the
+#: metrics were a finding about the metrics.
+REQUIRED_SPEC_KEYS = ("dmi_by_group", "inflation_contributions",
+                      "summary_metrics")
 
 
 def _structure_fault(spec: dict, *, path: str):
-    """Why this specification is not a result set, or ``None``."""
+    """Why this specification is not a result set, or ``None``.
+
+    Types, identities and cardinalities, all before any calculation runs. The
+    sixth review supplied five separately malformed documents -- a dropped
+    quintile, absent summary metrics, a null inflation, a null group id, and a
+    contribution missing its category -- and every one of them came back as
+    exit 3 with a written report and a new ledger line. Each is a fault in the
+    question, not a finding about the results, and the difference matters: a
+    disagreement report is evidence about the archive, and these documents
+    support no evidence about anything.
+    """
+    for field in REQUIRED_SPEC_KEYS:
+        if field not in spec:
+            return f"{path}.{field} is absent"
+    metrics = spec.get("summary_metrics")
+    if not isinstance(metrics, dict) or not metrics:
+        return (f"{path}.summary_metrics is "
+                f"{type(metrics).__name__}, not a non-empty object")
     for field, leaves in sorted(REQUIRED_RESULT_LISTS.items()):
         rows = spec.get(field)
         if rows is None:
@@ -712,11 +760,33 @@ def _structure_fault(spec: dict, *, path: str):
                 if leaf not in row:
                     return f"{path}.{field}[{index}].{leaf} is absent"
                 value = row[leaf]
-                if leaf in ("dmi", "contribution") and (
+                if leaf in _NUMERIC_LEAVES and (
                         isinstance(value, bool)
                         or not isinstance(value, (int, float))):
                     return (f"{path}.{field}[{index}].{leaf} is "
                             f"{type(value).__name__}, not a number")
+                if leaf not in _NUMERIC_LEAVES and (
+                        not isinstance(value, str) or not value):
+                    return (f"{path}.{field}[{index}].{leaf} is "
+                            f"{type(value).__name__}, not an identifier")
+    # Cardinality. Each of these lists is indexed by income group, and a list
+    # that is merely self-consistent compares equal to itself however many
+    # rows it has.
+    from dmi_capture.replay import RESULT_GROUPS
+
+    reported = [row["group_id"] for row in spec["dmi_by_group"]]
+    if tuple(reported) != RESULT_GROUPS:
+        return (f"{path}.dmi_by_group reports groups "
+                f"{', '.join(reported) or 'none'} where the results carry "
+                f"{', '.join(RESULT_GROUPS)}")
+    covered = {row["group_id"] for row in spec["inflation_contributions"]}
+    absent = [group for group in RESULT_GROUPS if group not in covered]
+    unknown = sorted(covered - set(RESULT_GROUPS))
+    if absent or unknown:
+        return (f"{path}.inflation_contributions covers groups "
+                + (f"without {', '.join(absent)}" if absent else "")
+                + ("; " if absent and unknown else "")
+                + (f"and unknown {', '.join(unknown)}" if unknown else ""))
     return None
 
 
