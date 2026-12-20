@@ -82,19 +82,74 @@ def _positive(value) -> bool:
         return True
 
 
-def _protected_paths(root: Path):
-    """Every tracked protected path in this checkout, from git."""
+def _git(root: Path, *args, text=True):
+    """Run git in `root`, returning its output, or None if it could not run."""
     import subprocess
     try:
-        listing = subprocess.run(
-            ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "HEAD"],
-            capture_output=True, text=True, timeout=60)
+        done = subprocess.run(["git", "-C", str(root), *args],
+                              capture_output=True, text=text, timeout=120)
     except (OSError, subprocess.SubprocessError):
-        return []
-    if listing.returncode != 0:
-        return []
-    return [name for name in listing.stdout.split()
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _protected_paths(root: Path, revision: str = "HEAD"):
+    """Every tracked protected path at `revision`, from git.
+
+    Returns None when git could not answer, which is NOT the same as an empty
+    tree and must not read as one: a disposable `git archive` checkout has no
+    history, the derivation silently returned [], and the completeness check
+    below then passed because it had nothing to expect. A check that cannot
+    run has not passed.
+    """
+    listing = _git(root, "ls-tree", "-r", "--name-only", revision)
+    if listing is None:
+        return None
+    return [name for name in listing.split()
             if name.startswith(PROTECTED_PREFIXES)]
+
+
+def _git_blob_digests(root: Path, revision: str, paths):
+    """sha256 of each path's blob at `revision`, from the object store.
+
+    Git's own bytes, so a symlink hashes as its target text rather than as
+    whatever the link resolves to in the working tree, and a path absent at
+    that revision maps to None. Nothing here reads the working tree, which is
+    the point: the inventory's claims are checked against the objects, not
+    against the numbers the inventory supplied for itself.
+    """
+    import subprocess
+    names = list(paths)
+    if not names:
+        return {}
+    request = "".join(f"{revision}:{name}\n" for name in names)
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            input=request.encode(), capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return {name: None for name in names}
+    if done.returncode != 0:
+        return {name: None for name in names}
+    # One header line per request, then that many bytes, then a newline. A
+    # path absent at the revision answers "<spec> missing" with no body.
+    digests, stream = {}, done.stdout
+    position = 0
+    for name in names:
+        end = stream.find(b"\n", position)
+        if end < 0:
+            digests[name] = None
+            continue
+        header = stream[position:end].decode("utf-8", "replace").split()
+        position = end + 1
+        if len(header) < 3 or not header[-1].isdigit():
+            digests[name] = None
+            continue
+        size = int(header[-1])
+        digests[name] = hashlib.sha256(
+            stream[position:position + size]).hexdigest()
+        position += size + 1
+    return digests
 
 
 def sha256_file(path: Path) -> str:
@@ -184,6 +239,43 @@ class Verifier:
                    document.get("payload_count") == len(listed),
                    manifest_says=document.get("payload_count"),
                    listing_says=len(listed))
+
+        # The manifest's own entries, against the bytes and against the
+        # checksum list. Only the COUNT was reconciled, so the sixth review
+        # zeroed the first payload's sha256 in manifest.json and the stage
+        # passed -- two manifests ship precisely so that each can catch the
+        # other, and one of them was not being read.
+        entries = document.get("payloads")
+        self.check("the manifest lists its payloads individually",
+                   isinstance(entries, list) and len(entries) == len(listed),
+                   entries=len(entries) if isinstance(entries, list) else None)
+        if isinstance(entries, list):
+            sums = {name: digest for digest, name in listed}
+            wrong_digest, wrong_size, unlisted = [], [], []
+            for entry in entries:
+                name = (entry or {}).get("path")
+                if name not in sums:
+                    unlisted.append(name)
+                    continue
+                target = root / name
+                if entry.get("sha256") != sha256_file(target):
+                    wrong_digest.append(name)
+                elif entry.get("sha256") != sums[name]:
+                    wrong_digest.append(name)
+                if entry.get("bytes") != target.stat().st_size:
+                    wrong_size.append(name)
+            self.check("every manifest entry names a listed payload",
+                       not unlisted, unlisted=unlisted[:5])
+            self.check("every manifest digest matches the bytes and the "
+                       "checksum list", not wrong_digest,
+                       mismatched=wrong_digest[:5])
+            self.check("every manifest size matches the bytes",
+                       not wrong_size, mismatched=wrong_size[:5])
+            self.check("the manifest's byte total matches its entries",
+                       document.get("payload_bytes") == sum(
+                           (root / e["path"]).stat().st_size for e in entries
+                           if (e or {}).get("path") in sums),
+                       manifest_says=document.get("payload_bytes"))
         self.record["payloads"] = len(listed)
         self.record["payload_bytes"] = sum(
             (root / name).stat().st_size for _, name in listed)
@@ -308,19 +400,58 @@ class Verifier:
         # asked whether any entry was bad rather than whether the inventory
         # described the tree. The expected paths are derived here, from this
         # checkout, independently of whatever the packet chose to list.
-        expected_paths = sorted(_protected_paths(ROOT))
+        head_revision = document.get("head") or "HEAD"
+        base_revision = document.get("base")
+        derived = _protected_paths(ROOT, head_revision)
+        # A derivation that could not run is a problem in its own right. It
+        # used to return an empty list, which made the completeness check pass
+        # by having nothing to expect -- the quietest possible failure, and
+        # one this round reproduced by accident in a `git archive` checkout.
+        self.check("the protected paths can be derived from git at "
+                   f"{str(head_revision)[:12]}",
+                   derived is not None, revision=head_revision)
+        expected_paths = sorted(derived or [])
         listed = sorted(files)
         self.check("the protected inventory is not empty",
                    bool(files), listed=len(files))
         self.check("the protected inventory agrees with its own count",
                    document.get("file_count") == len(files),
                    file_count=document.get("file_count"), listed=len(files))
+        self.check("the derived protected path list is not empty",
+                   bool(expected_paths), derived=len(expected_paths))
         absent = [n for n in expected_paths if n not in files]
         self.check("the protected inventory covers every protected path in "
                    "this checkout",
-                   not absent, expected=len(expected_paths),
+                   not absent and bool(expected_paths),
+                   expected=len(expected_paths),
                    listed=len(listed), absent=absent[:10],
                    absent_count=len(absent))
+
+        # Every digest recomputed from the object store, at both revisions.
+        # The checks below read `base_sha256` and `head_sha256` as given, so a
+        # pair that agrees with ITSELF satisfied them however the numbers were
+        # arrived at: the sixth review set both of calculator's digests to
+        # zeros and the stage passed, reporting no change because the two
+        # fabrications matched. The inventory is evidence about the tree, so
+        # the tree is what it is checked against.
+        if expected_paths and base_revision:
+            truth_head = _git_blob_digests(ROOT, head_revision, listed)
+            truth_base = _git_blob_digests(ROOT, base_revision, listed)
+            misreported = sorted(
+                f"{name}.{side}"
+                for name in listed
+                for side, claimed, actual in (
+                    ("head_sha256", files[name].get("head_sha256"),
+                     truth_head.get(name)),
+                    ("base_sha256", files[name].get("base_sha256"),
+                     truth_base.get(name)))
+                if claimed != actual)
+            self.check("every protected digest matches the git object at its "
+                       "own revision", not misreported,
+                       misreported=misreported[:10],
+                       misreported_count=len(misreported),
+                       base=str(base_revision)[:12],
+                       head=str(head_revision)[:12])
         # Added, removed and changed are three different things, and only the
         # last two are defects. A pull request that adds a schema or a fixture
         # under a protected prefix has not modified protected data, and an
@@ -481,15 +612,33 @@ class Verifier:
 
     def _replay_verdicts(self, python, version, restored, manifest) -> None:
         identifier = manifest["assembly_id"]
+        # Both modes, each on its own. Only the cross-interpreter replay used
+        # to run, so the sixth review made the ORDINARY replay refuse while
+        # the cross-interpreter one succeeded and the stage passed: an
+        # assembly that cannot be replayed plainly is not replayable, and
+        # cross-interpreter agreement is a further claim on top of that, not
+        # a substitute for it.
+        plain = self.run(python, restored, "replay", "--assembly", identifier)
+        self.check(f"ordinary replay of {identifier} on {version}",
+                   plain[0] == 0, exit_code=plain[0], stderr=plain[2][-400:])
         code, out, err = self.run(python, restored, "replay",
                                   "--assembly", identifier,
                                   "--cross-interpreter")
-        if code != 0:
+        if code != 0 or plain[0] != 0:
             self.check(f"replay {identifier} on {version}", False,
-                       exit_code=code, stderr=err[-400:])
+                       exit_code=code, ordinary_exit=plain[0],
+                       stderr=(err or plain[2])[-400:])
             return
         report = json.loads(out[out.index("{"):out.rindex("}") + 1])
         self.check(f"replay {identifier} on {version}", True, exit_code=0)
+        # Which assembly the answer is about. Every check below reads this
+        # report as evidence for `identifier`, and nothing established that it
+        # was: the sixth review relabelled the successor's response with the
+        # pending assembly's id and the whole stage passed, comparing one
+        # assembly's numbers against the other's expectations.
+        self.check(f"the replay of {identifier} answers about it on {version}",
+                   report.get("assembly_id") == identifier,
+                   requested=identifier, answered=report.get("assembly_id"))
         self.check(f"{identifier} reproduces both specifications on {version}",
                    sorted(report.get("specifications") or [])
                    == ["baseline", "slack_plus"],
@@ -551,13 +700,17 @@ class Verifier:
         self.check(f"{identifier} names a receipt for every role on {version}",
                    set(selected) == set(members) == {"u3", "u6", "cpi"},
                    report_roles=sorted(selected), manifest_roles=sorted(members))
+        # Identity, mode AND digest. The digest was not compared, so the
+        # sixth review set the U-6 receipt's sha256 to zeros and the stage
+        # passed: the report named the right receipt and vouched for
+        # different bytes of it.
+        fields = ("receipt_id", "source_mode", "sha256")
         disagreeing = sorted(
-            role for role, entry in selected.items()
-            if entry.get("receipt_id") != members.get(role, {}).get("receipt_id")
-            or entry.get("source_mode") != members.get(role, {}).get("source_mode"))
+            f"{role}.{field}" for role in selected for field in fields
+            if selected[role].get(field) != members.get(role, {}).get(field))
         self.check(
-            f"{identifier} agrees with its manifest about every receipt "
-            f"and mode on {version}", not disagreeing,
+            f"{identifier} agrees with its manifest about every receipt, "
+            f"mode and digest on {version}", not disagreeing,
             disagreeing=disagreeing, selected=selected)
         self.check(f"{identifier} binds 18 cells on {version}",
                    report.get("cell_count") == 18,
@@ -689,6 +842,20 @@ class Verifier:
         if isinstance(left, bool) or isinstance(right, bool):
             return (0.0, path) if left == right else (None, path)
         if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            # Before the subtraction. `abs(nan - x)` is nan, and `nan > worst`
+            # is False, so a NaN used to be dropped on the way past and the
+            # whole comparison reported no difference at all. The sixth
+            # review put NaN into one slack_plus contribution and the stage
+            # passed. A value that is not a number cannot be within a
+            # tolerance of anything.
+            for side, value in (("expected", left), ("reported", right)):
+                try:
+                    converted = float(value)
+                except (OverflowError, ValueError):
+                    return None, f"{path} ({side} has no float value)"
+                if converted != converted or converted in (
+                        float("inf"), float("-inf")):
+                    return None, f"{path} ({side} is {converted})"
             return abs(float(left) - float(right)), path
         return (0.0, path) if left == right else (None, path)
 
