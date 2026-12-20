@@ -57,6 +57,8 @@ from dmi_capture.destination import (
     validate_destination,
 )
 from dmi_capture.errors import ArchiveError, IntegrityError
+from dmi_capture.strictjson import DuplicateKey
+from dmi_capture.strictjson import loads as strict_loads
 
 ARCHIVE_SCHEMA = "dmi.capture_archive/1"
 RECEIPT_SCHEMA = "dmi.capture_receipt/1"
@@ -204,13 +206,39 @@ class ReceiptLog:
         if not self.path.exists():
             return []
         out = []
-        for number, line in enumerate(
-                self.path.read_text(encoding="utf-8").splitlines(), start=1):
+        # Read as bytes and decode here, so a damaged byte is an IntegrityError
+        # naming the log rather than a UnicodeDecodeError escaping from under
+        # whichever consumer happened to touch the file first. The sixth
+        # review appended a single 0xFF and got exit 1 with a traceback out of
+        # verify and replay, where due had refused cleanly.
+        try:
+            text = self.path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise IntegrityError(
+                f"{self.path}: byte {exc.start} is not valid UTF-8 "
+                f"({exc.reason}). A trusted record that cannot be decoded "
+                "cannot be read, and decoding it with replacements would "
+                "invent characters nobody wrote.",
+                "CAPTURE_LOG_CORRUPT",
+            ) from exc
+        for number, line in enumerate(text.splitlines(), start=1):
             line = line.strip()
             if not line:
                 continue
             try:
-                record = json.loads(line)
+                record = strict_loads(line)
+            except DuplicateKey as exc:
+                # Decoding would have kept the last of the two and handed a
+                # consumer a record it could not tell was ambiguous. One
+                # repeated "id" was enough for verify, due and replay to
+                # credit the archive on the surviving value.
+                raise IntegrityError(
+                    f"{self.path}: line {number} gives {exc.key!r} twice. "
+                    "Two values were recorded for one field of a trusted "
+                    "record and only one can be meant; choosing either would "
+                    "be the silent repair this log exists to prevent.",
+                    "CAPTURE_LOG_CORRUPT",
+                ) from None
             except ValueError as exc:
                 raise IntegrityError(
                     f"{self.path}: line {number} is not valid JSON ({exc}). A "
@@ -555,9 +583,20 @@ def verify(archive: Archive, log: ReceiptLog,
     # One validated index, the same one every other decision consults. It
     # reports a log that disagrees with itself whichever line came first,
     # which is what the path-keyed map below could not do.
-    from dmi_capture.select import canonical_identity, ledger_index
+    from dmi_capture.select import (canonical_identity, ledger_index,
+                                    ledger_record_shape_fault)
     index, contradictions = ledger_index(log, archive)
     problems.extend(contradictions)
+
+    # The sweep below reads the raw lines, because it has to notice a line the
+    # index deliberately dropped. It must not then USE a dropped line: a
+    # list-valued relative_path reached `trusted.get(relative)` and raised
+    # `TypeError: unhashable type: 'list'` out of verify and replay, where due
+    # had refused cleanly. The fault is already reported through
+    # contradictions, so the record is skipped here rather than reported
+    # twice.
+    entries = [entry for number, entry in enumerate(entries, start=1)
+               if ledger_record_shape_fault(entry, line=number) is None]
 
     seen_raw = set()
     #: relative path -> digest, as the trusted log records it. This is what

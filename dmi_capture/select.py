@@ -1124,6 +1124,36 @@ def ledger_record_shape_fault(entry, *, line: int):
         return (f"line {line} of the custody ledger is missing "
                 f"{', '.join(missing)}. A record without those says nothing "
                 "about any object.")
+    # The location fields. A list-valued relative_path reached a set, where
+    # every consumer but due died with `TypeError: unhashable type: 'list'`;
+    # a path that is not a path cannot name the object it vouches for, which
+    # is the whole content of the record.
+    for field in ("relative_path", "path"):
+        if field in entry and not isinstance(entry[field], str):
+            kind = type(entry[field]).__name__
+            return (f"line {line} of the custody ledger gives {field} as a "
+                    f"{kind}, not a string. A record whose location is not a "
+                    "path cannot name what it vouches for.")
+    # A new external report carries its subject and its digest inside its own
+    # identity. The three must agree, because the index keys reports by digest
+    # alone: changing only the assembly link, or only the digest suffix, left
+    # verify exiting 0 on a record that contradicted itself. Nothing is read
+    # from outside the ledger to check this -- the record is checked against
+    # itself.
+    if entry["kind"] in EXTERNAL_REPORT_KINDS and "#" in entry["id"]:
+        subject, _, suffix = entry["id"].partition("#")
+        declared = entry.get("assembly_id")
+        if isinstance(declared, str) and declared and subject != declared:
+            return (f"line {line} of the custody ledger identifies report "
+                    f"{entry['id'][:24]}… as belonging to {subject}, but "
+                    f"records its assembly as {declared}. A record that "
+                    "disagrees with itself about its subject vouches for "
+                    "nothing.")
+        if suffix != entry["sha256"]:
+            return (f"line {line} of the custody ledger identifies a report "
+                    f"by digest {suffix[:16]}… but records its digest as "
+                    f"{entry['sha256'][:16]}…. The identity and the digest "
+                    "are the same claim written twice, and they differ.")
     return None
 
 
