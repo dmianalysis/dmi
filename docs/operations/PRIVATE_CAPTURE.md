@@ -379,3 +379,104 @@ An earlier version reported `verified_in_repository` on the strength of
 `exists()` alone, so any file at that path was reported as verified
 provenance. The independent review demonstrated it with a file containing the
 bytes `not a CE workbook`.
+
+## One rule set for what a number may be
+
+The value rules — placeholder, numeral, finiteness, CPI positivity, the
+0–100 labor range — live in one function, `value_fault`, and are asked two
+ways: `_parse_value` raises from it at assembly, `observation_faults`
+collects from it at capture. Neither holds a copy.
+
+They used to be written twice, and the capture copy stopped after
+finiteness. A U-3 of −1 per cent, a U-6 of 101 per cent, a CPI level of zero
+and a year-earlier level of −1 all captured clean and were refused days
+later, which on a release day is too late to re-request. Both CPI endpoints
+are checked, not only the current one. A genuine zero unemployment rate is
+valid: zero is a number, not a fault.
+
+## Every decision asks the ledger
+
+`verify`, `due`, `assemble` and `replay` answer the same custody question
+from the same function, because they once answered it four different ways.
+
+A ledger record vouches for an object only if it is the right **kind**, names
+the **path** the object is actually at, and carries the **digest** its bytes
+hash to. Membership is not custody: the lookup once stopped at "this id is in
+the log", so a receipt edited after sealing kept its id and its payload and
+the month still read complete.
+
+A raw payload needs **its own** ledger line. A receipt that names it is not
+enough: the receipt lives inside the archive and cannot vouch for the
+archive. Only the independently held ledger records that a write completed,
+which is the whole reason it is held somewhere else.
+
+The index is keyed by `(kind, id)`, not by id — a replay report is logged
+under the id of the assembly it describes, so keying by id alone made an
+assembly lookup find a `replay_report`.
+
+### Two captures of the same cell
+
+Identical bytes are a retry. Identical bytes under **different source modes**
+are not: a live capture outranks a fixture, which is the rule `due` already
+applies, so the checklist and the assembly name the same receipt.
+`--use-<role>` overrides it, and the chosen receipt id and mode are reported
+by `due` and by `replay`, per role.
+
+## A demonstration says so
+
+`--simulated` creates an archive as a demonstration. The label goes into the
+archive marker and into every receipt, member and manifest, so it survives
+the archive being copied somewhere else.
+
+This is about the **run**, not the fetch. `scripts/capture_exercise.py`
+drives the live code path with the transport replaced, so its receipts
+record `live_api` — correctly, because that is the path that ran. Without a
+separate label a restored copy of that archive is indistinguishable from a
+real capture, and `due` credited the operational calendar from one.
+
+`due` refuses to credit a simulated archive. `replay` reports it. An archive
+not created as a simulation cannot be relabelled as one afterwards.
+
+## Agreeing, independence, and confirmation
+
+Three claims, reported separately, because they were one field:
+
+- `agrees_with_reference` — the figures match.
+- `reference_independent` — the reference is independent of this capture.
+- `independently_confirmed` — both, and no member is simulated.
+
+Content cannot establish independence. Exact agreement is what a true match
+looks like **and** what a copy looks like, so the reference document declares
+its `provenance`:
+
+| provenance | establishes independence |
+| --- | --- |
+| `published_release` | yes — transcribed from an attributed release |
+| `synthetic` | no — agreement shows the comparison works |
+| `derived_from_capture` | no — the capture agreeing with itself |
+| `unstated` | no — it does not say where the figures came from |
+
+Anything else is refused rather than assumed. A reconciled comparison against
+a reference copied out of the assembly's own selection reported independent
+confirmation of a capture against itself; it now reports agreement with the
+reason independence was not established.
+
+## A successor is checked before it is written
+
+`--supersedes` verifies the predecessor's own ledger record **and** every
+member it rests on, before anything is sealed. A successor to a record that
+cannot be verified carries that uncertainty forward without recording it.
+
+The assembly identity covers the period, the member digests, the receipts
+selected, the predecessor, and the full reference content — not a summary of
+the comparison. Correcting a reference figure from 987 to 988 while the
+comparison stayed disputed once produced the same id and was refused as a
+rewrite; a correction to the thing being compared against is exactly the case
+a succession record exists for.
+
+`revision_basis` is derived from the actual differences: which roles were
+added or replaced, which receipt replaced which, which values moved and from
+what to what, and separately what became of the corroboration. It used to be
+chosen from whether a reconciliation existed at all, so a U-6 revision from
+8.1 to 8.2 was recorded as "the members are unchanged", with a reference it
+had not been given.

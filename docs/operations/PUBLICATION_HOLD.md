@@ -193,3 +193,23 @@ Private capture and offline replay are described in
 Asking for a held action is not an error on your part and will not break
 anything — you will get a specific, recorded refusal naming the policy and the
 reason. That is the intended way to find out.
+
+## A hold needs a job that finished, on the right workflow
+
+A gate **step** records that a decision was reached. The **job** records
+whether it stood, and the **run** records which workflow file and which
+revision produced it. The watchdog read only the step and the receipt, so
+four different contradictions each produced `PUBLICATION_HELD` with no
+alert: a cancelled gate job, two gate steps with conflicting conclusions, a
+job whose revision differed from its run's, and a run of
+`monthly_dmi.yml.backup`.
+
+It now requires exactly one job named exactly `Publication hold`, completed
+and successful, declaring exactly one gate step, at the same revision as its
+run, started from exactly `monthly_dmi.yml`. Steps are counted before they
+are indexed by name, because a mapping keeps only the last step of a given
+name and a second, skipped gate step simply disappeared.
+
+With monthly preparation disabled, the watchdog may report a missing
+schedule. That is a true statement about the schedule and must not be read as
+a fault in the hold; the private capture calendar is kept separately.
