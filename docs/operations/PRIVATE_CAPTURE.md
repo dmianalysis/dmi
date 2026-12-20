@@ -617,3 +617,76 @@ the caller is one guard.
 
 An invalid input and a genuine disagreement stay distinguishable: a refusal is
 exit 2 and writes nothing; a disagreement is exit 3 and writes its report.
+
+## An external report has its own identity
+
+An archive object is written once, so a second record under its identity is a
+contradiction and stays fatal in either order. An **external report is not an
+archive object**: a replay may legitimately be saved more than once for one
+assembly — an ordinary report and a cross-interpreter one, or the same report
+copied to a second destination — and each is another true statement about that
+assembly, not a competing claim about one immutable thing.
+
+Round five keyed every kind by `(kind, id)`, and a report was logged under the
+id of the assembly it describes. The cost needed no corrupted input: on a clean
+restored archive, saving one further legitimate report made `verify` exit 3,
+`replay` exit 2 and `due` exit 2, and a valid month lost its calendar credit.
+
+A report is now logged as `<assembly>#<digest>`, with `assembly_id` in its own
+field, and the index keys external reports by content:
+
+| | |
+| --- | --- |
+| two different reports of one assembly | two records |
+| the same bytes recorded twice | one record, an identical retry |
+| a record written before the identity existed | keyed the same way, meaning preserved |
+
+No ledger line is ever removed to make an archive verify. The diagnostic for a
+real disagreement now reads `path` as well as `relative_path`, because an
+external report carries the former and both sides used to print as `None`.
+
+## A damaged ledger refuses, in every consumer's voice
+
+Shape is checked **at the reader**, once, so `verify`, `due`, `assemble`,
+`--supersedes` and `replay` all refuse the same way and all name the damaged
+line. Valid JSON is not yet a record: a bare `null` parses cleanly and used to
+travel as far as `.get()`, where each consumer died with an `AttributeError`.
+
+A read failure is handled **before** contradictions are consulted: a ledger
+that could not be read has no index to disagree with itself, and reporting a
+disagreement would describe a comparison that never happened. Round five bound
+`contradictions` only inside the `try`, so a truncated final line exited 1 with
+an `UnboundLocalError` where it had previously given a controlled refusal.
+
+Assembly stops too. Its receipt scan caught every ledger exception and carried
+on with an empty index — asking the filesystem a question only the ledger can
+answer, which is the defect that scan exists to close — so a record missing its
+fields was refused by `verify` and `due` and sealed by `assemble`.
+
+## The comparison keys on structure, not on how a path prints
+
+Flattened paths are **tuples** of steps: dict keys as strings, list positions
+as integers. Rendering happens on the way out, for the reader, never on the way
+in.
+
+Rendering first made two locations share one key. A dict key spelled
+`inflation_contributions[0].contribution` produces exactly the text the real
+nested leaf produces, so one overwrote the other, and a baseline contribution
+changed to 99 with the old value under that literal key gave **exit 0 with
+`agrees: true`** — agreement about a number the comparison never looked at.
+`("inflation_contributions", 0, "contribution")` and
+`("inflation_contributions[0].contribution",)` are different paths whatever
+they look like printed.
+
+### The whole document is validated before anything runs
+
+| refused, exit 2, nothing written | why |
+| --- | --- |
+| a missing or unexpected specification | a comparison against half a document is not a comparison |
+| a specification that is not a result set | the fault is in the question, not the results |
+| a leaf that carries no number | `None` is not a value to compare |
+| a non-finite value, or an integer with no float | `10**400` is finite as an integer and died inside `float()` |
+| a field name that reads as a path elsewhere | two printed paths cannot mean two things each |
+
+A genuine disagreement stays distinct: **exit 3** with its report, against a
+refusal's **exit 2** with nothing written at all.

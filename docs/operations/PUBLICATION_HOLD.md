@@ -282,3 +282,44 @@ recorded**, with no fallback to the branch. `main` moves: reading from it
 answers what the policy says now, when the question a receipt raises is what
 it said when the decision was taken. If no run records a revision, that
 absence is reported rather than papered over.
+
+## The receipt names a commit
+
+A hold receipt is **v2**, and carries `revision`: the immutable commit the gate
+ran at. `workflow` ends at a branch ref and `ref` is a branch name, so between
+them a v1 receipt said which file on which branch and never which bytes. The
+format changed, so the version changed with it — one version covering two
+shapes is the ambiguity this record exists to avoid. A v1 receipt still parses,
+and is still refused, for the stated reason: it genuinely lacks the evidence.
+
+## Bytes that are actually the gate
+
+A digest proves bytes were fetched, not that they are the gate. The watchdog
+computed one and then asked only whether it existed, so **empty bytes** and an
+**unrelated workflow** both produced a clean hold. The gate's identity is what
+it declares, so that is what is checked: the job the receipt is attributed to,
+the step that takes the decision, and the schedule that makes it run
+unprompted.
+
+A revision that is not a 40-character commit is refused **before any lookup**.
+Both revision fields set to `main` led to a fetch at that moving reference and
+a silent hold; bytes read at a branch answer what the workflow says now, not
+what it said when the decision was taken.
+
+A gate step reporting `success` while still `in_progress` is a contradiction,
+not a decision.
+
+## No exemption for missing identifiers
+
+Round four reasoned that GitHub always sends `run_id` and `run_attempt`, so an
+alert invented from an unsent field would make the watchdog cry wolf. That
+reasoning was wrong. "The API always sends it" is an assumption about the
+source, and a watchdog whose whole job is to notice that the evidence does not
+add up cannot extend the source the benefit of the doubt about the very fields
+the evidence rests on. An absent `run_id` is not a contradicting `run_id` — it
+is no evidence at all, and a hold asserted on no evidence is the thing being
+watched for.
+
+Each identifier is now required separately, with its own sentence, and a run
+that records no attempt of its own is refused rather than defaulted to 1 —
+defaulting manufactured the evidence the comparison then relied on.

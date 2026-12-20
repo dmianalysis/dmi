@@ -97,6 +97,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
             "tests/test_private_capture.py::TestR3OneRuleSetForWhatANumberMayBe",
             "tests/test_private_capture.py::TestR4StructureIsCheckedBeforeCrediting",
+            "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
+            "tests/test_private_capture.py::TestR5ADamagedLedgerRefusesRatherThanCrashes",
         ],
     ),
     "C01": (
@@ -145,6 +147,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged",
             "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
             "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
+            "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
+            "tests/test_private_capture.py::TestR5ADamagedLedgerRefusesRatherThanCrashes",
         ],
     ),
     "C05": (
@@ -162,6 +166,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged",
             "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
             "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
+            "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
+            "tests/test_private_capture.py::TestR5ADamagedLedgerRefusesRatherThanCrashes",
         ],
     ),
     "C06": (
@@ -181,6 +187,9 @@ MATRIX = {
             "tests/test_private_capture.py::TestR3AMissingExpectedFileIsARefusal",
             "tests/test_private_capture.py::TestR4ExpectedResultsAreValidatedBeforeAnythingRuns",
             "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
+            "tests/test_private_capture.py::TestR5ASecondReportIsNotACustodyFailure",
+            "tests/test_private_capture.py::TestR5TheComparisonCannotAgreeAboutAValueItNeverSaw",
+            "tests/test_evidence_packet.py::TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow",
         ],
     ),
     "C08": (
@@ -193,6 +202,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestR2CorroborationArrivesLaterWithoutRewritingHistory",
             "tests/test_private_capture.py::TestR3SyntheticAgreementIsNotConfirmation",
             "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
+            "tests/test_evidence_packet.py::TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow",
         ],
     ),
     "E01": (
@@ -215,6 +225,7 @@ MATRIX = {
             "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage",
             "tests/test_evidence_packet.py::TestE02ThePacketVerifier",
             "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks",
+            "tests/test_evidence_packet.py::TestR5TheVerifierCannotMissASuccessorOrAMislabelledRow",
         ],
     ),
 }
