@@ -480,3 +480,22 @@ what to what, and separately what became of the corroboration. It used to be
 chosen from whether a reconciliation existed at all, so a U-6 revision from
 8.1 to 8.2 was recorded as "the members are unchanged", with a reference it
 had not been given.
+
+## Verifying a sealed packet
+
+`scripts/verify_capture_packet.py <packet.zip> --python … --python …` checks a
+packet from a fresh extraction: the manifest and every digest, the matrix CSV
+against this checkout's pinned case list, the protected-path digest pairs, a
+restoration of the archive and the **backup** ledger into a location of its
+own, a replay of every complete assembly and both specifications on every
+interpreter given, the tamper controls, and the simulation, agreement,
+independence, confirmation and eligibility verdicts **stated explicitly**. A
+successful exit proves no verdict; the verdicts are in the report.
+
+It is the documented adapter for the third review's `packet_check.py`, which
+is retained unchanged and is pinned by construction to one ZIP digest and to
+the case list as it stood at `6253dbc` — so re-pinning the matrix invalidates
+it, and its outcome at that revision is preserved in the packet instead.
+
+Each stage reports its own failure rather than raising, because a packet with
+one corrupted payload fails several stages and the list is the finding.

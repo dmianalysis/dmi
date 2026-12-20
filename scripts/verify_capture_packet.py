@@ -1,0 +1,424 @@
+"""Verify a sealed capture packet, and the archive inside it, independently.
+
+The documented adapter for the third independent review's ``packet_check.py``.
+
+That driver is retained unchanged as historical evidence. It is pinned to one
+ZIP digest and to the acceptance case list as it stood at
+``6253dbc3d1b7c00a98924af82ec9d6a897c7a2b1``, so re-pinning the matrix
+invalidates it by construction: its line
+
+    assert read(m/'acceptance_cases.json')==expected
+
+compares the packet's copy of the case list with the checkout's, and those
+differ as soon as a case is added. Its original outcome at that revision is
+preserved in the evidence packet: **exit 0 on 3.12.16 and 3.13.18**, with
+``synthetic_due = [0, true]`` and ``independently_confirmed = true`` on the
+reconciled successor beside ``copied_reference = true``. Those two verdicts
+were the finding, not the exit code.
+
+This performs the equivalent assertions against a current packet, and adds
+the ones that round asked for:
+
+* the manifest, the payload count and every digest, from a fresh extraction;
+* the matrix CSV against the checkout's pinned case list;
+* the protected-path digest pairs;
+* a restoration of the supplied archive and the **backup** ledger into a
+  fresh location, kept separate from the originals;
+* a replay of every complete assembly and both specifications, with the
+  maximum numeric difference and where it was found;
+* the simulation, agreement, independence, confirmation and eligibility
+  verdicts asserted **explicitly** -- a successful exit alone proves no
+  verdict, which is the whole point of the exercise;
+* the tamper controls repeated.
+
+Read-only with respect to the packet. Everything it writes goes to a
+temporary directory it owns.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+class Verifier:
+    def __init__(self, packet: Path, workdir: Path, pythons):
+        self.packet_arg = packet
+        self.work = workdir
+        self.pythons = pythons
+        self.problems: list = []
+        self.record: dict = {"packet": str(packet.name), "checks": []}
+
+    def stage(self, name: str, function, *args):
+        """Run one stage, turning a crash into a reported problem.
+
+        A verifier that exits on a traceback tells the reader less than one
+        that names the stage that failed: a packet with a corrupted payload
+        is exactly the case where later stages will also fall over, and the
+        list of what failed is the finding.
+        """
+        try:
+            return function(*args)
+        except Exception as exc:  # noqa: BLE001 - the report IS the handling
+            self.check(f"{name} completed without raising", False,
+                       error=f"{type(exc).__name__}: {exc}")
+            return None
+
+    def check(self, name: str, ok: bool, **facts) -> bool:
+        self.record["checks"].append(
+            {"check": name, "ok": bool(ok), **facts})
+        if not ok:
+            self.problems.append(name)
+        return bool(ok)
+
+    # -- the packet itself ---------------------------------------------
+
+    def extract(self) -> Path:
+        """Into a new empty directory, never beside the original."""
+        target = self.work / "extracted"
+        target.mkdir(parents=True)
+        if self.packet_arg.is_dir():
+            root = self.packet_arg
+            self.check("the packet is a directory, not a sealed ZIP", True,
+                       note="digest and byte-count checks are skipped")
+            shutil.copytree(root, target / root.name)
+            return target / root.name
+        with zipfile.ZipFile(self.packet_arg) as archive:
+            names = archive.namelist()
+            self.check("no duplicate members in the ZIP",
+                       len(set(names)) == len(names), members=len(names))
+            archive.extractall(target)
+        self.check("the ZIP's own digest and size are recorded", True,
+                   zip_bytes=self.packet_arg.stat().st_size,
+                   zip_sha256=sha256_file(self.packet_arg))
+        roots = [p for p in target.iterdir() if p.is_dir()]
+        if len(roots) != 1:
+            self.check("the ZIP holds exactly one packet directory", False,
+                       found=[p.name for p in roots])
+            raise SystemExit(self.finish())
+        return roots[0]
+
+    def manifest(self, root: Path) -> dict:
+        packet = root / "packet"
+        listed = [line.split("  ", 1) for line in
+                  (packet / "SHA256SUMS.txt").read_text().splitlines() if line]
+        present = {p.relative_to(root).as_posix()
+                   for p in packet.rglob("*") if p.is_file()}
+        excluded = {"packet/SHA256SUMS.txt", "packet/manifest.json"}
+        payloads = present - excluded
+        self.check("every payload is listed exactly once, and nothing else is",
+                   {name for _, name in listed} == payloads
+                   and len({name for _, name in listed}) == len(listed),
+                   declared=len(listed), present=len(payloads))
+        bad = [name for digest, name in listed
+               if sha256_file(root / name) != digest]
+        self.check("every listed payload hashes to its recorded digest",
+                   not bad, mismatched=bad[:5])
+        document = json.loads((packet / "manifest.json").read_text())
+        self.check("the manifest's payload count agrees with the listing",
+                   document.get("payload_count") == len(listed),
+                   manifest_says=document.get("payload_count"),
+                   listing_says=len(listed))
+        self.record["payloads"] = len(listed)
+        self.record["payload_bytes"] = sum(
+            (root / name).stat().st_size for _, name in listed)
+        self.record["head"] = document.get("head")
+        return document
+
+    def matrix(self, root: Path) -> None:
+        packet = root / "packet" / "03-test-matrix"
+        rows = list(csv.DictReader((packet / "cases.csv").open()))
+        self.record["case_rows"] = len(rows)
+        expected = json.loads(
+            (ROOT / "tests" / "acceptance_cases.json").read_text())
+        shipped = json.loads((packet / "acceptance_cases.json").read_text())
+        # Unlike the historical driver, a difference here is reported rather
+        # than asserted: a packet sealed before a case was added is stale, not
+        # wrong, and saying which is more use than an AssertionError.
+        self.check("the packet's case list matches this checkout's",
+                   shipped == expected,
+                   packet_cases=shipped.get("case_count"),
+                   checkout_cases=expected.get("case_count"))
+        pinned = {(row, node) for row, nodes in expected["rows"].items()
+                  for node in nodes}
+        for interpreter in sorted({r["interpreter"] for r in rows}):
+            mine = {(r["row"], r["node_id"]) for r in rows
+                    if r["interpreter"] == interpreter and r["pinned"] == "yes"}
+            self.check(f"every pinned case is reported for {interpreter}",
+                       mine == pinned, interpreter=interpreter,
+                       reported=len(mine), pinned=len(pinned),
+                       missing=sorted(pinned - mine)[:3],
+                       unexpected=sorted(mine - pinned)[:3])
+        self.check("no case row reports a failure",
+                   all(r["actual_outcome"] == "PASSED" for r in rows),
+                   failures=[r["node_id"] for r in rows
+                             if r["actual_outcome"] != "PASSED"][:5])
+
+    def protected(self, root: Path) -> None:
+        path = (root / "packet" / "01-baseline-and-scope"
+                / "protected-tree-digests.json")
+        document = json.loads(path.read_text())
+        files = document["files"]
+        equal = sum(1 for m in files.values()
+                    if m["base_sha256"] == m["head_sha256"])
+        self.check("every protected-path digest pair agrees",
+                   equal == len(files) and not document["mismatches"],
+                   files=len(files), equal=equal,
+                   mismatches=document["mismatches"][:5])
+
+    # -- the archive inside it -----------------------------------------
+
+    def restore(self, root: Path) -> Path:
+        """The supplied archive and the BACKUP ledger, in a fresh location.
+
+        Separately from the originals, which are never written to: the point
+        of a restoration exercise is that it starts from the bytes in the
+        packet and not from the directory they were produced in.
+        """
+        exercise = root / "packet" / "04-capture-and-recovery" / "exercise"
+        if not exercise.is_dir():
+            self.check("the packet carries the exercise artifacts", False)
+            return None
+        self.check("the packet carries the exercise artifacts", True)
+        backup = exercise / "backup" / "ledger.jsonl"
+        live = exercise / "custody" / "ledger.jsonl"
+        self.check("the retained backup ledger matches the working one",
+                   backup.is_file() and live.is_file()
+                   and sha256_file(backup) == sha256_file(live))
+        restored = self.work / "restored"
+        shutil.copytree(exercise / "archive", restored / "archive")
+        shutil.copyfile(backup, restored / "ledger")
+        for item in (restored / "archive").rglob("*"):
+            if item.is_file():
+                item.chmod(0o600)
+        self.check("the restoration is independent of the original directory",
+                   restored.resolve() != exercise.resolve()
+                   and not any(p.is_symlink()
+                               for p in restored.rglob("*")))
+        return restored
+
+    def run(self, python: str, restored: Path, *args):
+        environment = {k: v for k, v in os.environ.items()
+                       if k != "BLS_API_KEY"}
+        environment["PYTHONPATH"] = str(ROOT)
+        done = subprocess.run(
+            [python, "-B", "-m", "dmi_capture",
+             "--archive", str(restored / "archive"),
+             "--receipt-log", str(restored / "ledger"), *args],
+            capture_output=True, text=True, cwd=str(ROOT), env=environment)
+        return done.returncode, done.stdout, done.stderr
+
+    def verdicts(self, restored: Path) -> None:
+        """Replay every complete assembly, on every interpreter, explicitly."""
+        manifests = [json.loads(p.read_bytes()) for p in
+                     sorted((restored / "archive" / "assemblies").glob("*.json"))]
+        complete = [m for m in manifests if m.get("complete")]
+        self.check("the archive holds at least one complete assembly",
+                   bool(complete), complete=len(complete),
+                   total=len(manifests))
+
+        simulated = all(m.get("simulated") for m in manifests)
+        self.check("every assembly in a demonstration archive says so",
+                   simulated,
+                   labelled=[m["assembly_id"] for m in manifests
+                             if m.get("simulated")],
+                   unlabelled=[m["assembly_id"] for m in manifests
+                               if not m.get("simulated")])
+
+        for python in self.pythons:
+            version = subprocess.run(
+                [python, "-c", "import sys; print(sys.version.split()[0])"],
+                capture_output=True, text=True).stdout.strip()
+            code, out, err = self.run(python, restored, "verify")
+            self.check(f"verify passes the restored archive on {version}",
+                       code == 0, exit_code=code, stderr=err[-400:])
+            # A demonstration must never satisfy the operational calendar.
+            code, out, err = self.run(python, restored, "due",
+                                      "--period", "2026-12",
+                                      "--today", "2027-01-20", "--json")
+            row = None
+            try:
+                text = out or err
+                row = json.JSONDecoder().raw_decode(
+                    text[text.index("{"):])[0]["rows"][0]
+            except (ValueError, KeyError, IndexError):
+                pass
+            self.check(
+                f"a demonstration does not satisfy the calendar on {version}",
+                code != 0 and row is not None and not row.get("complete"),
+                exit_code=code,
+                complete=None if row is None else row.get("complete"),
+                unusable=None if row is None else row.get("unusable"))
+
+            for manifest in complete:
+                self._replay_verdicts(python, version, restored, manifest)
+
+    def _replay_verdicts(self, python, version, restored, manifest) -> None:
+        identifier = manifest["assembly_id"]
+        code, out, err = self.run(python, restored, "replay",
+                                  "--assembly", identifier,
+                                  "--cross-interpreter")
+        if code != 0:
+            self.check(f"replay {identifier} on {version}", False,
+                       exit_code=code, stderr=err[-400:])
+            return
+        report = json.loads(out[out.index("{"):out.rindex("}") + 1])
+        self.check(f"replay {identifier} on {version}", True, exit_code=0)
+        self.check(f"{identifier} reproduces both specifications on {version}",
+                   sorted(report.get("specifications") or [])
+                   == ["baseline", "slack_plus"],
+                   specifications=report.get("specifications"))
+        # Every verdict stated, not inferred from the exit code.
+        verdicts = {k: report.get(k) for k in (
+            "simulated", "archive_verified", "environment_verified",
+            "agrees_with_reference", "reference_independent",
+            "independently_confirmed", "eligible_for_publication")}
+        self.check(f"{identifier} is marked simulated on {version}",
+                   verdicts["simulated"] is True, **verdicts)
+        self.check(f"{identifier} is publication-ineligible on {version}",
+                   verdicts["eligible_for_publication"] is False, **verdicts)
+        self.check(
+            f"{identifier} claims no independent confirmation on {version}",
+            verdicts["independently_confirmed"] is False,
+            basis=report.get("independence_basis"), **verdicts)
+        self.check(f"{identifier} records its selected receipts on {version}",
+                   bool(report.get("selected_receipts")),
+                   selected=report.get("selected_receipts"))
+
+        # Against the report the packet shipped: maximum difference and where.
+        shipped = (restored.parent / "extracted")
+        original = None
+        for candidate in shipped.rglob("reports/replay.json"):
+            original = json.loads(candidate.read_bytes())
+            break
+        if original and original.get("assembly_id") == identifier:
+            worst, where = self._largest(original.get("results"),
+                                         report.get("results"))
+            self.check(
+                f"{identifier} matches the shipped results on {version}",
+                worst is not None and worst <= 1e-12,
+                max_difference=worst, located_at=where)
+
+    def _largest(self, left, right, path="results"):
+        """The largest numeric difference and the path it was found at."""
+        if isinstance(left, dict) and isinstance(right, dict):
+            if set(left) != set(right):
+                return None, path
+            worst, where = 0.0, path
+            for key in sorted(left):
+                if str(key).startswith("computed_at"):
+                    continue
+                value, at = self._largest(left[key], right[key],
+                                          f"{path}.{key}")
+                if value is None:
+                    return None, at
+                if value > worst:
+                    worst, where = value, at
+            return worst, where
+        if isinstance(left, list) and isinstance(right, list):
+            if len(left) != len(right):
+                return None, path
+            worst, where = 0.0, path
+            for index, (a, b) in enumerate(zip(left, right)):
+                value, at = self._largest(a, b, f"{path}[{index}]")
+                if value is None:
+                    return None, at
+                if value > worst:
+                    worst, where = value, at
+            return worst, where
+        if isinstance(left, bool) or isinstance(right, bool):
+            return (0.0, path) if left == right else (None, path)
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            return abs(float(left) - float(right)), path
+        return (0.0, path) if left == right else (None, path)
+
+    def tamper(self, restored: Path) -> None:
+        """The controls repeated: a changed raw object must be refused."""
+        python = self.pythons[0]
+        target = next((restored / "archive" / "raw").rglob("*.bin"))
+        original = target.read_bytes()
+        target.chmod(0o600)
+        target.write_bytes(original + b" ")
+        verify = self.run(python, restored, "verify")[0]
+        due = self.run(python, restored, "due", "--period", "2026-12",
+                       "--today", "2027-01-20")[0]
+        identifier = next(
+            json.loads(p.read_bytes())["assembly_id"]
+            for p in (restored / "archive" / "assemblies").glob("*.json")
+            if json.loads(p.read_bytes()).get("complete"))
+        replay = self.run(python, restored, "replay",
+                          "--assembly", identifier)[0]
+        self.check("a changed raw object is refused by verify, due and replay",
+                   verify != 0 and due != 0 and replay != 0,
+                   verify=verify, due=due, replay=replay)
+        target.chmod(0o600)
+        target.write_bytes(original)
+        self.check("the control restored the archive it borrowed",
+                   sha256_file(target) == hashlib.sha256(original).hexdigest())
+
+    def finish(self) -> int:
+        self.record["problems"] = self.problems
+        self.record["ok"] = not self.problems
+        print(json.dumps(self.record, indent=2, sort_keys=True))
+        if self.problems:
+            print(f"\n{len(self.problems)} PROBLEM(S):", file=sys.stderr)
+            for problem in self.problems:
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
+        total = len(self.record["checks"])
+        print(f"\nok  {total} checks passed; every verdict stated above was "
+              "asserted, not inferred from an exit code.", file=sys.stderr)
+        return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("packet", type=Path,
+                        help="the sealed packet ZIP, or an extracted tree")
+    parser.add_argument("--python", action="append", default=[],
+                        help="an interpreter to replay with; repeatable. "
+                             "Defaults to the one running this script.")
+    parser.add_argument("--keep", type=Path,
+                        help="keep the working directory here instead of "
+                             "discarding it")
+    args = parser.parse_args(argv)
+
+    pythons = args.python or [sys.executable]
+    holder = tempfile.TemporaryDirectory(prefix="dmi-packet-")
+    work = Path(args.keep) if args.keep else Path(holder.name)
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        verifier = Verifier(args.packet.resolve(), work, pythons)
+        root = verifier.extract()
+        verifier.stage("the manifest check", verifier.manifest, root)
+        verifier.stage("the matrix check", verifier.matrix, root)
+        verifier.stage("the protected-path check", verifier.protected, root)
+        restored = verifier.stage("the restoration", verifier.restore, root)
+        if restored is not None:
+            verifier.stage("the verdict replays", verifier.verdicts, restored)
+            verifier.stage("the tamper controls", verifier.tamper, restored)
+        return verifier.finish()
+    finally:
+        holder.cleanup()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
