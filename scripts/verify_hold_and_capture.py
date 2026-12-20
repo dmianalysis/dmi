@@ -135,7 +135,11 @@ MATRIX = {
     "C04": (
         "Repeat capture, revised value, concurrent writers, interruption and "
         "a full destination",
-        ["tests/test_private_capture.py::TestC04AppendOnly"],
+        [
+            "tests/test_private_capture.py::TestC04AppendOnly",
+            "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger",
+            "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged",
+        ],
     ),
     "C05": (
         "Edited bytes, manifest, receipt or identity, both payload and local "

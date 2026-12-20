@@ -135,7 +135,19 @@
       "tests/test_private_capture.py::TestC04AppendOnly::test_only_a_complete_receipt_is_selectable",
       "tests/test_private_capture.py::TestC04AppendOnly::test_overwriting_an_object_with_different_bytes_is_reported",
       "tests/test_private_capture.py::TestC04AppendOnly::test_retry_and_supersession_history_is_retained",
-      "tests/test_private_capture.py::TestC04AppendOnly::test_the_archive_never_overwrites"
+      "tests/test_private_capture.py::TestC04AppendOnly::test_the_archive_never_overwrites",
+      "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger::test_a_raw_object_with_no_ledger_line_is_refused_everywhere",
+      "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger::test_a_receipt_edited_after_sealing_is_refused_everywhere",
+      "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger::test_a_receipt_with_no_ledger_line_is_refused_everywhere",
+      "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger::test_equal_bytes_from_two_origins_resolve_the_way_due_resolves_them",
+      "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger::test_relabelling_the_source_mode_is_refused_everywhere",
+      "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger::test_the_unaltered_archive_still_passes_every_decision",
+      "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged::test_a_predecessor_whose_member_is_gone_refuses_before_writing",
+      "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged::test_a_predecessor_with_no_ledger_line_refuses_before_writing",
+      "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged::test_a_revised_labor_figure_is_named_rather_than_denied",
+      "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged::test_an_identical_retry_is_still_idempotent",
+      "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged::test_correcting_a_disputed_reference_makes_a_distinct_successor",
+      "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged::test_the_predecessor_stays_byte_identical"
     ],
     "C05": [
       "tests/test_private_capture.py::TestC05Verification::test_a_contradictory_trusted_log_verifies_nothing",
@@ -620,5 +632,5 @@
       "tests/test_python_runtime_policy.py::TestPublicationHoldGateExemption::test_the_same_shape_is_rejected_for_an_unlisted_job"
     ]
   },
-  "case_count": 583
+  "case_count": 595
 }
