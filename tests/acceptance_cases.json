@@ -368,6 +368,7 @@
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_derivation_that_cannot_run_is_not_a_pass",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_fabricated_equal_pair_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_manifest_that_lists_nothing_is_detected",
+      "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_manifest_written_with_the_alias_is_still_reconciled",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_nan_contribution_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_refused_ordinary_replay_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_response_about_the_requested_assembly_passes",
@@ -495,6 +496,7 @@
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_derivation_that_cannot_run_is_not_a_pass",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_fabricated_equal_pair_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_manifest_that_lists_nothing_is_detected",
+      "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_manifest_written_with_the_alias_is_still_reconciled",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_nan_contribution_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_refused_ordinary_replay_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_response_about_the_requested_assembly_passes",
@@ -706,6 +708,7 @@
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_derivation_that_cannot_run_is_not_a_pass",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_fabricated_equal_pair_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_manifest_that_lists_nothing_is_detected",
+      "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_manifest_written_with_the_alias_is_still_reconciled",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_nan_contribution_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_refused_ordinary_replay_is_detected",
       "tests/test_evidence_packet.py::TestR6TheVerifierChecksWhatItClaimsToProve::test_a_response_about_the_requested_assembly_passes",
@@ -1069,5 +1072,5 @@
       "tests/test_python_runtime_policy.py::TestPublicationHoldGateExemption::test_the_same_shape_is_rejected_for_an_unlisted_job"
     ]
   },
-  "case_count": 1032
+  "case_count": 1035
 }
