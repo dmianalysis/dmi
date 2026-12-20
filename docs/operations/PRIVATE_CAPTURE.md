@@ -538,3 +538,82 @@ it, and its outcome at that revision is preserved in the packet instead.
 
 Each stage reports its own failure rather than raising, because a packet with
 one corrupted payload fails several stages and the list is the finding.
+
+## One validated ledger index, for all five decisions
+
+`verify`, `due`, `assemble`, `--supersedes` and `replay` consult
+`select.ledger_index`. They used to consult four different things, and one
+archive gave five different answers.
+
+A record vouches for an object only if it **names that object**: the right
+kind, the id the object's location and content oblige it to carry, the path it
+is actually at, and the digest its bytes hash to. `canonical_identity` derives
+that identity from where the object sits — a raw object's id is its own
+digest, a file under `receipts/` is a receipt, one under `incomplete/` is an
+attempt — so a log line naming a *different* object cannot stand in for this
+one however well its path and digest match.
+
+### A log that disagrees with itself
+
+A repeated `(kind, id)` is examined, not overwritten:
+
+| the two lines | result |
+| --- | --- |
+| same path, same digest | an identical retry; kept |
+| anything else disagrees | a contradiction; the key resolves to **nothing** |
+
+Keeping the last line made the **order** decide: a conflicting digest placed
+before the valid record left the month reading complete, and the same line
+after it refused. Neither line is trustworthy, so no decision gets to settle
+it by picking a side. A contradictory ledger is its own disposition in `due`,
+separate from an unreadable one — they are different faults and send an
+operator looking in different places.
+
+## Structure is checked before anything is credited
+
+Capture runs `observations()`, the parser assembly runs, rather than a second
+copy of its rules.
+
+The per-month check asks whether the months the capture was *for* hold one
+usable value each. A numeric target year, an `M13` annual average, an invalid
+`M14` period and a contradictory duplicate of an earlier month all sit outside
+those months, so it never looked at any of them: four captures exited 0, `due`
+called the period complete, and only assembly refused — days after the window
+to re-request had closed. The rules were not missing; they were asked too late
+to act on.
+
+A refused capture still archives the bytes as evidence, logs a partial receipt
+as an `attempt` under `incomplete/`, credits nothing, and `due` names the
+vintage problem in both the table and the JSON with the instruction to
+re-request.
+
+## Succession verifies every ancestor
+
+`--supersedes` walks the whole chain and verifies each generation's own ledger
+record and every member it rests on, before anything is written. Verifying
+only the immediate predecessor let a third version seal over a grandparent
+whose record had been removed, while `verify` exited 3 both before and after.
+A cycle, a generation missing from the archive, and an ancestor belonging to
+another month each get their own named refusal.
+
+`revision_basis` is generated from the same `provenance` the confirmation
+fields use. It said "an attributed published reference" whatever the reference
+was, so one manifest described a published reference while its own structured
+provenance recorded `derived_from_capture` — two readers, opposite
+conclusions, depending which they trusted.
+
+## An expected-results file is validated before anything runs
+
+Parsing is not validating. A null specification let the comparator reach into
+it and the process died with an `AttributeError` traceback and exit 1; a NaN
+in one inflation contribution is not greater than the tolerance, so the pair
+was recorded as agreeing — exit 0, `agrees: true`, and a written report.
+
+Every specification must be a non-empty object and every nested numeric field
+finite, checked before any calculation or write, with a named diagnostic and
+exit 2. The comparator **independently** refuses non-finite operands and
+reports them as `nonfinite` differences with their paths, because one guard in
+the caller is one guard.
+
+An invalid input and a genuine disagreement stay distinguishable: a refusal is
+exit 2 and writes nothing; a disagreement is exit 3 and writes its report.

@@ -253,3 +253,32 @@ name and a second, skipped gate step simply disappeared.
 With monthly preparation disabled, the watchdog may report a missing
 schedule. That is a true statement about the schedule and must not be read as
 a fault in the hold; the private capture calendar is kept separately.
+
+## Positive evidence of which revision, run and attempt decided
+
+Four more contradictions produced `PUBLICATION_HELD` with no alert.
+
+* **No job revision at all.** The comparison fired only when both sides were
+  present and differed, so an absent job `head_sha` read as agreement. Absence
+  of evidence is not evidence of agreement, and a positive revision is now
+  required.
+* **A job naming another run,** and **a job from another attempt.** A job's own
+  account of which execution it belongs to was not read. A re-run is a
+  different execution: the earlier attempt's gate says nothing about this one.
+* **A second job named `Publication hold` with no gate step.** The collection
+  recorded only jobs that *declared* the step, so an impostor without one was
+  invisible to the count. Jobs are counted **by name, before any step
+  filtering**; two jobs wearing the gate's name is ambiguous evidence whether
+  or not the second declares the step.
+
+A job that omits the run metadata entirely is not penalised — GitHub always
+sends it, and inventing an alert from a field the API did not send would make
+the watchdog cry wolf. The revision, which says what ran, is still required.
+
+### The bytes of the revision that decided
+
+The policy and the gate workflow are read at the **immutable commit the run
+recorded**, with no fallback to the branch. `main` moves: reading from it
+answers what the policy says now, when the question a receipt raises is what
+it said when the decision was taken. If no run records a revision, that
+absence is reported rather than papered over.

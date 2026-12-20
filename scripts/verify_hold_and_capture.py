@@ -86,6 +86,7 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestR52AReceiptMustBeAboutThisCycle",
             "tests/test_monthly_release_watchdog.py::TestR2TheHoldDecisionMustBeTheRightOnesDecision",
             "tests/test_monthly_release_watchdog.py::TestR3AHoldNeedsAJobThatFinishedOnTheRightWorkflow",
+            "tests/test_monthly_release_watchdog.py::TestR4MonitoringNeedsCompleteAndConsistentEvidence",
         ],
     ),
     "H06": (
@@ -95,6 +96,7 @@ MATRIX = {
             "tests/test_monthly_release_watchdog.py::TestNoPublicationAuthority",
             "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
             "tests/test_private_capture.py::TestR3OneRuleSetForWhatANumberMayBe",
+            "tests/test_private_capture.py::TestR4StructureIsCheckedBeforeCrediting",
         ],
     ),
     "C01": (
@@ -107,6 +109,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestR2TheLedgerIsHeldToTheSamePrivacyRules",
             "tests/test_private_capture.py::TestR2OriginSurvivesIntoTheManifestAndReplay",
             "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger",
+            "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
         ],
     ),
     "C02": (
@@ -130,6 +133,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestR52PricesWithoutLaborRefusesCleanly",
             "tests/test_private_capture.py::TestR2OverdueReportingNeedsUsableEvidence",
             "tests/test_private_capture.py::TestR3OneRuleSetForWhatANumberMayBe",
+            "tests/test_private_capture.py::TestR4StructureIsCheckedBeforeCrediting",
         ],
     ),
     "C04": (
@@ -139,6 +143,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestC04AppendOnly",
             "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger",
             "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged",
+            "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
+            "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
         ],
     ),
     "C05": (
@@ -154,6 +160,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR2TheLedgerIsHeldToTheSamePrivacyRules",
             "tests/test_private_capture.py::TestR3EveryDecisionAsksTheLedger",
             "tests/test_private_capture.py::TestR3RevisionHistorySaysWhatChanged",
+            "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
+            "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
         ],
     ),
     "C06": (
@@ -171,6 +179,8 @@ MATRIX = {
             "tests/test_private_capture.py::TestR2CorroborationArrivesLaterWithoutRewritingHistory",
             "tests/test_private_capture.py::TestR3WhatAReaderSeesIsPartOfTheComparison",
             "tests/test_private_capture.py::TestR3AMissingExpectedFileIsARefusal",
+            "tests/test_private_capture.py::TestR4ExpectedResultsAreValidatedBeforeAnythingRuns",
+            "tests/test_private_capture.py::TestR4OneValidatedLedgerIndexForEveryDecision",
         ],
     ),
     "C08": (
@@ -182,6 +192,7 @@ MATRIX = {
             "tests/test_private_capture.py::TestR52ReconciliationNeedsAnAttributedReference",
             "tests/test_private_capture.py::TestR2CorroborationArrivesLaterWithoutRewritingHistory",
             "tests/test_private_capture.py::TestR3SyntheticAgreementIsNotConfirmation",
+            "tests/test_private_capture.py::TestR4EveryAncestorIsVerifiedBeforeSealing",
         ],
     ),
     "E01": (
@@ -193,6 +204,7 @@ MATRIX = {
             "tests/test_unavailable_periods_gate.py::TestWorkflowsCannotReachTheRegistry",
             "tests/test_monthly_release_watchdog.py::TestR2TheHoldDecisionMustBeTheRightOnesDecision",
             "tests/test_monthly_release_watchdog.py::TestR3AHoldNeedsAJobThatFinishedOnTheRightWorkflow",
+            "tests/test_monthly_release_watchdog.py::TestR4MonitoringNeedsCompleteAndConsistentEvidence",
         ],
     ),
     "E02": (
@@ -202,6 +214,7 @@ MATRIX = {
         [
             "tests/test_evidence_packet.py::TestE02ProtectedPathsAndLeakage",
             "tests/test_evidence_packet.py::TestE02ThePacketVerifier",
+            "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks",
         ],
     ),
 }
