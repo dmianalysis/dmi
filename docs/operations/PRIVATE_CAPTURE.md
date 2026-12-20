@@ -690,3 +690,79 @@ they look like printed.
 
 A genuine disagreement stays distinct: **exit 3** with its report, against a
 refusal's **exit 2** with nothing written at all.
+
+## No value offered to the reader is discarded
+
+`json.loads` resolves a repeated key by keeping the last entry. That is the
+documented behaviour of the decoder and it is the right behaviour for
+configuration. It is the wrong behaviour for evidence, because a document can
+then offer two values for one field and be read as offering one, with nothing
+in the result to show that anything was dropped.
+
+Every document this tool treats as evidence — the custody ledger and the
+expected-results file — is decoded through `dmi_capture.strictjson`, which
+refuses a repeated key at any depth and names the field.
+
+A duplicate key is never a recoverable reading. Both values were written, only
+one can be meant, and picking either is exactly the silent repair the custody
+log exists to prevent. The refusals are `CAPTURE_LOG_CORRUPT` for a ledger
+line and `CAPTURE_EXPECTED_DUPLICATE_FIELD` for a comparison, both at exit 2,
+and both before anything is credited or written.
+
+The decoder names the field and not the location. The caller knows where it
+is reading — a ledger names the damaged line, a comparison names the file —
+and a path reported by a function that cannot determine it would be a guess
+dressed as evidence.
+
+## A malformed question is not a finding about the results
+
+An exit 3 says the archive disagrees with an expectation. A document that is
+missing a quintile, missing its summary metrics, or carrying a null where a
+number or an identifier belongs supports no statement about the archive at
+all, and recording one as a disagreement puts a finding in the custody log
+that no evidence backs.
+
+Before any calculation runs, an expected-results document must have:
+
+* both specifications present and named;
+* each specification holding `dmi_by_group`, `inflation_contributions` and a
+  non-empty `summary_metrics`;
+* every row carrying every leaf the comparison, the ranking and the displayed
+  view read;
+* numbers where numbers belong and non-empty strings where identifiers belong;
+* the five quintiles of `RESULT_GROUPS`, in order, and contributions covering
+  exactly those groups.
+
+Cardinality is checked because self-consistency cannot catch a dropped
+quintile: a shorter list compares equal to itself perfectly well.
+`RESULT_GROUPS` records what the calculator produces, and a test asserts the
+tuple against a real replay, so the constant cannot drift stale while looking
+authoritative.
+
+## A record that contradicts itself is not credit
+
+A new report record carries three statements about its own subject: the
+`assembly_id` field, and both halves of its `<assembly_id>#<sha256>` identity.
+The index keys external reports by digest alone, so a record changed in only
+one of those places used to verify cleanly.
+
+All three must agree, checked against the record itself with nothing read from
+outside the ledger, reported against the line that holds it, and before the
+record grants credit or anything is written. Identities written before the
+convention existed carry no `#` and are untouched, as are raw objects,
+receipts, attempts and assemblies.
+
+## A damaged record is read, not run into
+
+The ledger is read as bytes and decoded here, so a damaged byte arrives as an
+`IntegrityError` naming the log rather than escaping as a `UnicodeDecodeError`
+from under whichever consumer touched the file first. A `relative_path` or
+`path` that is not a string is refused at the reader: a record whose location
+is not a path cannot name what it vouches for, which is the whole content of
+the record.
+
+`verify`'s sweep reads the raw lines rather than the validated index, because
+it must notice a line the index dropped. It must not then *use* one. A record
+the shape check rejected is reported through the contradictions it already
+raised and then skipped, rather than reported twice or indexed as though it
+were sound.

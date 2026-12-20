@@ -323,3 +323,42 @@ watched for.
 Each identifier is now required separately, with its own sentence, and a run
 that records no attempt of its own is refused rather than defaulted to 1 —
 defaulting manufactured the evidence the comparison then relied on.
+
+## The gate is authenticated as wiring, not as a set of labels
+
+A workflow was accepted as the publication gate when its text contained the
+job name, the step name and the word `schedule:`. All three can be true of a
+workflow that decides nothing. A comment is not wiring, and a label is not an
+invocation.
+
+What is required now is structure the runner would act on: the job exists and
+is named, the step exists inside that job, the step's `run` body invokes
+`scripts.publication_hold decide`, and the workflow is scheduled. Comments are
+stripped first, including inside the shell body, because a command commented
+out there has not run either.
+
+`scripts/workflow_shape.py` does the reading with the standard library alone.
+The watchdog must be able to answer when dependency installation is exactly
+what has broken, so it cannot import PyYAML, and
+`tests/test_python_runtime_policy.py` enforces that. The module is therefore
+not a YAML parser and does not claim to be: it answers a fixed set of
+structural questions about workflow files, and its tests check every answer
+against PyYAML for every workflow in the repository, so the narrower reader
+cannot drift from the real one unnoticed.
+
+## One commit, across the receipt, the run, its job and the bytes
+
+The receipt's revision was checked for being shaped like a commit, and never
+for being this one. A receipt naming a different valid commit, while the run,
+its job and the byte lookup agreed on another, held quietly.
+
+The receipt, the run, the job that produced the receipt, and the revision the
+gate's bytes were read at must now be a single commit. A receipt pointing at
+other bytes is evidence about some other decision, whatever it says about this
+one, and the watchdog alerts rather than treating it as cover.
+
+The gate writes its receipt at the `GITHUB_SHA` of the run executing it, so
+the four cannot disagree by accident. A fixture that makes them disagree is
+describing a state the gate cannot produce, which is why the test double's
+unpinned receipt follows its run: a test that wants a disagreement pins the
+revision deliberately.
