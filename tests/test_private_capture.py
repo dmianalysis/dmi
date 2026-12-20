@@ -3266,3 +3266,148 @@ class TestR2CorroborationArrivesLaterWithoutRewritingHistory(R2Case):
         self.assertIn(code, (2, 3), text)
         self.assertIn("CAPTURE_REFERENCE_NOT_A_FILE", text)
         self.assertNotIn("Traceback", text)
+
+
+class TestR3WhatAReaderSeesIsPartOfTheComparison(R2Case):
+    """C07: ranking, rendered values and tie groups, compared exactly.
+
+    The third independent review built two results sets at the 6.815
+    boundary whose every leaf sat inside the cross-interpreter tolerance,
+    and which a reader would read differently. The leaf comparison passed
+    both. The quintiles are stored in fixed order, so comparing
+    ``dmi_by_group[1].group_id`` always matches: the order the groups take
+    once sorted by value is nowhere in the leaves.
+    """
+
+    MID = 6.815
+    DELTA = 2e-13
+
+    def _spec(self):
+        # Spread so that no two groups render alike by accident: the first
+        # attempt used steps of 0.02 and Q4 printed 6.82 as well, which made
+        # the tie assertion about the fixture instead of the behaviour.
+        return {"dmi_by_group": [{"group_id": f"Q{i}", "dmi": 7.00 + i * 0.10,
+                                  "inflation": 2.5, "slack": 4.3}
+                                 for i in range(1, 6)],
+                "summary_metrics": {"dmi_median": 7.30,
+                                    "most_pressured_group": "Q5"}}
+
+    def _compare(self, left, right):
+        from dmi_capture.replay import compare, CROSS_INTERPRETER_TOLERANCE
+        return compare(left, right, tolerance=CROSS_INTERPRETER_TOLERANCE)
+
+    def test_a_ranking_reversal_inside_the_tolerance_is_a_difference(self):
+        from copy import deepcopy
+        left, right = deepcopy(self._spec()), deepcopy(self._spec())
+        q2, q3 = left["dmi_by_group"][1:3]
+        t2, t3 = right["dmi_by_group"][1:3]
+        q2["dmi"] = t3["dmi"] = self.MID + self.DELTA
+        q3["dmi"] = t2["dmi"] = self.MID - self.DELTA
+        outcome = self._compare(left, right)
+        self.assertFalse(outcome["identical"])
+        self.assertFalse(outcome["derived_view_identical"])
+        # The numbers really do agree; it is the order that does not.
+        self.assertLess(outcome["max_numeric_difference"], 1e-12)
+        self.assertNotEqual(outcome["derived_view_left"]["ranking"],
+                            outcome["derived_view_right"]["ranking"])
+        self.assertTrue(any(d.get("field") == "ranking"
+                            for d in outcome["differences"]))
+
+    def test_a_displayed_tie_that_stops_being_a_tie_is_a_difference(self):
+        from copy import deepcopy
+        left, right = deepcopy(self._spec()), deepcopy(self._spec())
+        q2, q3 = left["dmi_by_group"][1:3]
+        t2, t3 = right["dmi_by_group"][1:3]
+        q2["dmi"] = t2["dmi"] = self.MID + 0.001
+        q3["dmi"], t3["dmi"] = self.MID + self.DELTA, self.MID - self.DELTA
+        outcome = self._compare(left, right)
+        self.assertFalse(outcome["identical"])
+        self.assertFalse(outcome["derived_view_identical"])
+        self.assertLess(outcome["max_numeric_difference"], 1e-12)
+        self.assertEqual(outcome["derived_view_left"]["tie_groups"],
+                         [["Q2", "Q3"]])
+        self.assertEqual(outcome["derived_view_right"]["tie_groups"], [])
+
+    def test_rendered_values_are_compared_at_the_published_precision(self):
+        from copy import deepcopy
+        from dmi_capture.replay import DISPLAY_PRECISION
+        self.assertEqual(DISPLAY_PRECISION, 2)
+        left, right = deepcopy(self._spec()), deepcopy(self._spec())
+        # Crosses the rounding boundary without crossing the tolerance.
+        left["dmi_by_group"][0]["dmi"] = 6.815 + self.DELTA
+        right["dmi_by_group"][0]["dmi"] = 6.815 - self.DELTA
+        outcome = self._compare(left, right)
+        self.assertNotEqual(outcome["derived_view_left"]["rendered_dmi"],
+                            outcome["derived_view_right"]["rendered_dmi"])
+        self.assertFalse(outcome["identical"])
+
+    def test_identical_results_still_agree(self):
+        """The control: the new view must not make every replay a failure."""
+        from copy import deepcopy
+        outcome = self._compare(deepcopy(self._spec()), deepcopy(self._spec()))
+        self.assertTrue(outcome["identical"], outcome["differences"])
+        self.assertTrue(outcome["derived_view_identical"])
+
+    def test_a_real_drift_is_still_caught_by_the_numbers(self):
+        """The prior control, which the review kept: larger drift fails."""
+        from copy import deepcopy
+        left, right = deepcopy(self._spec()), deepcopy(self._spec())
+        right["dmi_by_group"][1]["dmi"] += 1e-8
+        outcome = self._compare(left, right)
+        self.assertFalse(outcome["identical"])
+        self.assertTrue(any(d.get("kind") == "numeric"
+                            for d in outcome["differences"]))
+
+    def test_a_non_numeric_value_leaves_the_derived_view_empty(self):
+        """It must not guess: the leaf comparison reports that case."""
+        from copy import deepcopy
+        left, right = deepcopy(self._spec()), deepcopy(self._spec())
+        right["dmi_by_group"][0]["dmi"] = "n/a"
+        outcome = self._compare(left, right)
+        self.assertFalse(outcome["identical"])
+        self.assertEqual(outcome["derived_view_right"], {})
+
+
+class TestR3AMissingExpectedFileIsARefusal(R2Case):
+    """C07: --expected went out of the process as a traceback."""
+
+    def _replay_with_expected(self, expected_path):
+        self.capture_both()
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        assembly = json.loads(self.only_assembly().read_bytes())
+        return self.run_cli("replay", "--assembly", assembly["assembly_id"],
+                            "--expected", str(expected_path), fixtures=False)
+
+    def test_an_absent_expected_file_is_named_and_exits_two(self):
+        code, text = self._replay_with_expected(self.base / "nowhere.json")
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_EXPECTED_ABSENT", text)
+        self.assertNotIn("Traceback", text)
+        # No result: a replay that compared against nothing reports nothing.
+        self.assertNotIn("archive_verified", text)
+
+    def test_malformed_json_is_named_and_exits_two(self):
+        path = self.base / "broken.json"
+        path.write_text("{not json", encoding="utf-8")
+        code, text = self._replay_with_expected(path)
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_EXPECTED_MALFORMED", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_a_directory_is_named_and_exits_two(self):
+        path = self.base / "a-directory.json"
+        path.mkdir()
+        code, text = self._replay_with_expected(path)
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_EXPECTED_NOT_A_FILE", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_json_that_is_not_results_is_named_and_exits_two(self):
+        path = self.base / "a-list.json"
+        path.write_text("[]", encoding="utf-8")
+        code, text = self._replay_with_expected(path)
+        self.assertEqual(code, 2, text)
+        self.assertIn("CAPTURE_EXPECTED_NOT_RESULTS", text)
+        self.assertNotIn("Traceback", text)

@@ -378,6 +378,55 @@ def _check_supersedes(archive, period: str, assembly_id: Optional[str]) -> Optio
     return predecessor
 
 
+def _expected_results(args) -> Optional[dict]:
+    """The results to replay against, if the operator supplied any.
+
+    --expected went straight to read_text() and json.loads(). An absent file
+    raised FileNotFoundError out of the process as a traceback and exit 1,
+    and malformed JSON raised JSONDecodeError the same way. The third review
+    found both: a mistyped path is an ordinary operator error and gets the
+    same named diagnostic and exit 2 as every other one, with no result
+    printed, because a replay that compared against nothing has compared
+    against nothing.
+    """
+    from dmi_capture.errors import ReplayError
+
+    path = getattr(args, "expected", None)
+    if not path:
+        return None
+    target = Path(path).expanduser()
+    try:
+        payload = target.read_bytes()
+    except FileNotFoundError:
+        raise ReplayError(
+            f"the expected-results file {target} does not exist. --expected "
+            "names a results document from an earlier replay or release to "
+            "compare against; check the path.",
+            "CAPTURE_EXPECTED_ABSENT") from None
+    except IsADirectoryError:
+        raise ReplayError(
+            f"the expected-results path {target} is a directory, not a "
+            "document.", "CAPTURE_EXPECTED_NOT_A_FILE") from None
+    except OSError as exc:
+        raise ReplayError(
+            f"the expected-results file {target} cannot be read "
+            f"({type(exc).__name__}).",
+            "CAPTURE_EXPECTED_UNREADABLE") from None
+    try:
+        document = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReplayError(
+            f"the expected-results file {target} is not readable JSON "
+            f"({type(exc).__name__}). A comparison needs results to compare "
+            "against.", "CAPTURE_EXPECTED_MALFORMED") from None
+    if not isinstance(document, dict) or not document:
+        raise ReplayError(
+            f"the expected-results file {target} holds "
+            f"{type(document).__name__}, not an object of specifications.",
+            "CAPTURE_EXPECTED_NOT_RESULTS") from None
+    return document
+
+
 def _reference(args) -> Optional[dict]:
     """The attributed reference document, if the operator supplied one."""
     path = getattr(args, "reference", None)
@@ -534,9 +583,7 @@ def cmd_replay(args) -> int:
 
     archive = _archive(args)
     log = _log(args, archive)
-    expected = None
-    if args.expected:
-        expected = json.loads(Path(args.expected).read_text(encoding="utf-8"))
+    expected = _expected_results(args)
     tolerance = (CROSS_INTERPRETER_TOLERANCE if args.cross_interpreter else EXACT)
     if args.output:
         validate_output_file(args.output, what="replay report",

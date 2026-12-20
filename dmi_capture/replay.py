@@ -165,8 +165,72 @@ def _flatten(results: dict, prefix: str = "") -> dict:
 VOLATILE_SUFFIXES = ("computed_at", "generated_at", "created_at")
 
 
+#: The precision the DMI is published at, in the dashboard (``toFixed(2)``)
+#: and in the calculator's own output (``:.2f``). Two results can agree to
+#: within the numeric tolerance and still render differently here, and what
+#: renders differently is what a reader sees.
+DISPLAY_PRECISION = 2
+
+
+def rendered(value) -> str:
+    """What the published surface would print for this number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    return format(float(value), f".{DISPLAY_PRECISION}f")
+
+
+def derived_view(spec: dict) -> dict:
+    """The claims a reader draws from one specification's results.
+
+    A leaf-by-leaf numeric comparison cannot see these, because every leaf
+    can sit inside the tolerance while the conclusions invert. The quintiles
+    are stored in fixed order, so comparing ``dmi_by_group[1].group_id``
+    always matches: the ORDER the groups take once sorted by their value is
+    nowhere in the leaves. Neither is whether two groups render as a tie.
+
+    The third independent review built both cases at the 6.815 boundary. A
+    Q2/Q3 reversal and a displayed tie becoming 6.82 against 6.81 both
+    passed, on a largest difference of about 4e-13.
+    """
+    rows = spec.get("dmi_by_group")
+    if not isinstance(rows, list):
+        return {}
+    usable = [r for r in rows
+              if isinstance(r, dict) and isinstance(r.get("dmi"), (int, float))
+              and not isinstance(r.get("dmi"), bool)]
+    if len(usable) != len(rows):
+        # Something is not a number; the leaf comparison will say so, and a
+        # derived view built from it would be guesswork.
+        return {}
+    # Most pressured first, the order the dashboard and the commentary use.
+    order = [r.get("group_id") for r in
+             sorted(usable, key=lambda r: (-float(r["dmi"]), str(r.get("group_id"))))]
+    shown = {str(r.get("group_id")): rendered(r["dmi"]) for r in usable}
+    # Groups that print the same figure read as a tie, whatever the
+    # underlying floats do.
+    ties = {}
+    for group, text in shown.items():
+        ties.setdefault(text, []).append(group)
+    tie_groups = sorted(sorted(g) for g in ties.values() if len(g) > 1)
+    metrics = spec.get("summary_metrics")
+    shown_metrics = {}
+    if isinstance(metrics, dict):
+        shown_metrics = {k: rendered(v) for k, v in sorted(metrics.items())}
+    return {
+        "ranking": order,
+        "rendered_dmi": dict(sorted(shown.items())),
+        "tie_groups": tie_groups,
+        "rendered_summary_metrics": shown_metrics,
+    }
+
+
 def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
-    """Compare two result sets leaf by leaf and name every difference."""
+    """Compare two result sets leaf by leaf and name every difference.
+
+    Numbers are compared to ``tolerance``; the derived view a reader is shown
+    -- ranking, rendered values and tie groups -- is compared exactly, because
+    a difference there is a difference in what the series says.
+    """
     flat_left = _flatten(left)
     flat_right = _flatten(right)
     ignored = sorted(
@@ -201,6 +265,15 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
         if a != b:
             differences.append({"path": key, "left": a, "right": b,
                                 "kind": "value"})
+    # The derived view, compared exactly and separately from the numbers.
+    view_left, view_right = derived_view(left), derived_view(right)
+    view_differences = []
+    for field in sorted(set(view_left) | set(view_right)):
+        a, b = view_left.get(field), view_right.get(field)
+        if a != b:
+            view_differences.append({"field": field, "left": a, "right": b,
+                                     "kind": "derived_view"})
+    differences.extend(view_differences)
     return {
         "identical": not differences,
         "compared_leaves": len(set(flat_left) & set(flat_right)),
@@ -208,6 +281,10 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
         "max_numeric_difference": numeric_max,
         "ignored_volatile_paths": ignored,
         "differences": differences,
+        "derived_view_identical": not view_differences,
+        "derived_view_left": view_left,
+        "derived_view_right": view_right,
+        "display_precision": DISPLAY_PRECISION,
     }
 
 
