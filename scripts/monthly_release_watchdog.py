@@ -65,6 +65,12 @@ from scripts.unavailable_periods import (  # noqa: E402
     month_index,
     release_id_for,
 )
+from scripts.workflow_shape import (  # noqa: E402
+    block as _wf_block,
+    jobs as _wf_jobs,
+    steps as _wf_steps,
+    top_level as _wf_top,
+)
 from scripts.publication_hold import (  # noqa: E402
     POLICY_RELATIVE_PATH as HOLD_POLICY_PATH,
     parse_receipt,
@@ -591,14 +597,25 @@ def _receipt_revision(run):
     return receipt.get("revision") or None
 
 
+#: What the gate step must actually invoke. A step that carries the right name
+#: and prints a message instead of deciding is not the gate.
+HOLD_COMMAND = "scripts.publication_hold"
+HOLD_SUBCOMMAND = "decide"
+
+
 def _hold_workflow_fault(payload: bytes):
     """Why these bytes are not the publication-hold gate, or ``None``.
 
-    The gate's identity is what it declares, so that is what is checked: the
-    job the receipt is attributed to, the step that takes the decision, and
-    the schedule that makes it run unprompted. Empty bytes and an unrelated
-    workflow both hash to something, and a digest that exists was the only
-    test this used to apply.
+    Read as structure, not searched as text. Round six looked for the job
+    name, the step name and the word ``schedule:`` anywhere in the file, and
+    the sixth independent review satisfied all three without a gate existing:
+    it replaced the decision command with ``echo disconnected``, and supplied
+    a workflow whose only occurrence of the three strings was one comment.
+
+    A comment is not wiring and a label is not an invocation. The questions
+    asked here are about blocks the runner would act on, through
+    `scripts.workflow_shape` -- standard library only, because the watchdog
+    has to answer when dependency installation is what has broken.
     """
     if not payload:
         return ("is empty, so it declares no gate at all; empty bytes hash "
@@ -607,15 +624,32 @@ def _hold_workflow_fault(payload: bytes):
         text = payload.decode("utf-8")
     except UnicodeDecodeError:
         return "is not UTF-8 text, so it is not a workflow definition"
-    missing = [name for name in (HOLD_JOB, HOLD_STEP) if name not in text]
-    if missing:
-        return ("does not declare "
-                + " or ".join(repr(name) for name in missing)
-                + ", so it is not the workflow that took this decision")
-    if "schedule:" not in text:
-        return ("declares no schedule, so it cannot be the workflow that "
-                "runs the monthly gate unprompted")
-    return None
+
+    if "jobs" not in _wf_top(text):
+        return "declares no jobs, so nothing in it can have decided anything"
+    if not _wf_block(text, "on", "schedule"):
+        return ("declares no scheduled trigger, so it cannot be the workflow "
+                "that runs the monthly gate unprompted")
+    declared = _wf_jobs(text)
+    gate_ids = [job for job, name in declared.items() if name == HOLD_JOB]
+    if not gate_ids:
+        return (f"declares no job named {HOLD_JOB!r}, so it is not the "
+                "workflow that took this decision")
+    for job_id in gate_ids:
+        entries = _wf_steps(text, job_id)
+        gate_steps = [item for item in entries
+                      if item.get("name") == HOLD_STEP]
+        if not gate_steps:
+            continue
+        for item in gate_steps:
+            command = item.get("run") or ""
+            if HOLD_COMMAND in command and HOLD_SUBCOMMAND in command:
+                return None
+        return (f"the {HOLD_STEP!r} step of job {job_id!r} does not invoke "
+                f"{HOLD_COMMAND} {HOLD_SUBCOMMAND}; a step that carries the "
+                "gate's name and prints a message instead has decided nothing")
+    return (f"has no step named {HOLD_STEP!r} inside a {HOLD_JOB!r} job, so "
+            "the decision this receipt reports has no author")
 
 
 #: A 40-character hex string is a commit. Anything else -- a branch, a tag,
@@ -1164,6 +1198,30 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
         problems.append(f"run {run.id}: the receipt names revision "
                         f"{revision!r}, which is not a commit. A moving "
                         "reference cannot fix what was decided")
+    else:
+        # One commit, named the same way by all four. Round six checked that
+        # the receipt's revision was SHAPED like a commit and never that it
+        # was THIS one, so the sixth review set the receipt to a different
+        # valid commit while the run, the job and the lookup all agreed on
+        # another, and the watchdog held without an alert. A receipt is
+        # evidence about the decision it was written by; pointing at other
+        # bytes makes it evidence about something else.
+        elsewhere = {
+            "the run": run.head_sha,
+            "its job": run.hold_job_head_sha,
+            "the gate and policy lookup": ev.hold_policy_ref,
+        }
+        disagreeing = sorted(
+            (name, value) for name, value in elsewhere.items()
+            if value and value != revision)
+        if disagreeing:
+            detail = "; ".join(f"{name} {value[:12]}"
+                               for name, value in disagreeing)
+            problems.append(
+                f"run {run.id}: the receipt names revision "
+                f"{revision[:12]}, but {detail}. The receipt, the run, its "
+                "job and the bytes read must be one commit, or the receipt "
+                "is evidence about a decision other than this one")
 
     if run.hold_job_name != HOLD_JOB:
         problems.append(f"run {run.id}: the hold decision is attributed to "
