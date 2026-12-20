@@ -614,21 +614,31 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
             "reference_independent": False,
             "independently_confirmed": False,
             "eligible_for_publication": False,
-            "selected_receipts": {"u3": {"receipt_id": "r"}},
+            "cell_count": 18,
+            "selected_receipts": {
+                role: {"receipt_id": f"rcpt-{role}",
+                       "source_mode": "synthetic_fixture"}
+                for role in ("u3", "u6", "cpi")},
+            "results": {spec: {"dmi_by_group": [
+                {"group_id": f"Q{n}", "dmi": 6.9 - n / 50}
+                for n in range(1, 6)]}
+                for spec in ("baseline", "slack_plus")},
             "reconciliation": {"status": "pending_no_reference",
                                "reference_establishes_independence": False,
                                "reference_provenance": None},
-            "results": {},
         }
         report.update(overrides)
         return report
 
     def _verdicts_on(self, report):
         verifier = self._verifier()
+        manifest = {"assembly_id": report["assembly_id"],
+                    "members": [{"role": role, "receipt_id": f"rcpt-{role}",
+                                 "source_mode": "synthetic_fixture"}
+                                for role in ("u3", "u6", "cpi")]}
         with patch.object(verifier, "run",
                           return_value=(0, json.dumps(report), "")):
-            verifier._replay_verdicts("python", "test", self.root,
-                                      {"assembly_id": report["assembly_id"]})
+            verifier._replay_verdicts("python", "test", self.root, manifest)
         return verifier
 
     def test_a_consistent_pending_replay_passes_the_verdict_stage(self):
@@ -678,6 +688,40 @@ class TestR4TheCapturePacketVerifierDetectsWhatItChecks(unittest.TestCase):
                             "reference_establishes_independence": True,
                             "reference_provenance": "published_release"}))
         self.assertEqual(verifier.problems, [])
+
+    def test_a_wrong_cell_count_is_detected(self):
+        verifier = self._verdicts_on(self._report(cell_count=17))
+        self.assertTrue(any("binds 18 cells" in p for p in verifier.problems),
+                        verifier.problems)
+
+    def test_a_receipt_the_manifest_does_not_name_is_detected(self):
+        report = self._report()
+        report["selected_receipts"]["u6"] = {"receipt_id": "rcpt-somebody-else",
+                                            "source_mode": "synthetic_fixture"}
+        verifier = self._verdicts_on(report)
+        self.assertTrue(any("agrees with its manifest" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_a_mode_the_manifest_does_not_agree_with_is_detected(self):
+        report = self._report()
+        report["selected_receipts"]["cpi"]["source_mode"] = "live_api"
+        verifier = self._verdicts_on(report)
+        self.assertTrue(any("agrees with its manifest" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_a_missing_role_is_detected(self):
+        report = self._report()
+        del report["selected_receipts"]["u3"]
+        verifier = self._verdicts_on(report)
+        self.assertTrue(any("a receipt for every role" in p
+                            for p in verifier.problems), verifier.problems)
+
+    def test_a_missing_quintile_is_detected(self):
+        report = self._report()
+        report["results"]["baseline"]["dmi_by_group"].pop()
+        verifier = self._verdicts_on(report)
+        self.assertTrue(any("five quintiles for baseline" in p
+                            for p in verifier.problems), verifier.problems)
 
     def test_a_missing_specification_is_detected(self):
         verifier = self._verdicts_on(

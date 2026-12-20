@@ -470,12 +470,17 @@
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_consistent_pending_replay_passes_the_verdict_stage",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_digest_failure_cannot_stand_in_for_a_stage_result",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_failing_row_is_detected",
+      "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_missing_quintile_is_detected",
+      "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_missing_role_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_missing_specification_is_detected",
+      "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_mode_the_manifest_does_not_agree_with_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_protected_file_changed_in_place_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_protected_file_removed_is_detected",
+      "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_receipt_the_manifest_does_not_name_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_reconciled_published_reference_is_accepted",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_valid_matrix_passes_the_matrix_stage",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_valid_protected_inventory_passes",
+      "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_a_wrong_cell_count_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_agreement_without_a_reconciliation_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_an_added_published_output_is_detected",
       "tests/test_evidence_packet.py::TestR4TheCapturePacketVerifierDetectsWhatItChecks::test_an_added_schema_is_still_permitted",
@@ -778,5 +783,5 @@
       "tests/test_python_runtime_policy.py::TestPublicationHoldGateExemption::test_the_same_shape_is_rejected_for_an_unlisted_job"
     ]
   },
-  "case_count": 741
+  "case_count": 746
 }
