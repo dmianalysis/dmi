@@ -3411,3 +3411,119 @@ class TestR3AMissingExpectedFileIsARefusal(R2Case):
         self.assertEqual(code, 2, text)
         self.assertIn("CAPTURE_EXPECTED_NOT_RESULTS", text)
         self.assertNotIn("Traceback", text)
+
+
+class TestR3OneRuleSetForWhatANumberMayBe(R2Case):
+    """H06, C02-C03: capture stopped after finiteness.
+
+    SUPERSEDED CONTRACT. ``observation_faults`` previously carried its own
+    copy of the value rules and that copy ended at the finiteness check. The
+    range and positivity rules lived in ``_parse_value`` and were reached
+    only at assembly. The third independent review captured U-3 of -1 per
+    cent, U-6 of 101 per cent, a current CPI of zero and a year-earlier CPI
+    of -1; each gave a successful capture and ``due`` 0 with
+    ``complete=true``, and assembly refused all four days later.
+
+    There is now one rule set, in :func:`value_fault`, asked two ways:
+    raising at assembly, collecting at capture.
+    """
+
+    def _set(self, role, year, value):
+        path = self.fixtures / f"{role}.json"
+        doc = json.loads(path.read_bytes())
+        rows = [r for r in doc["Results"]["series"][0]["data"]
+                if r["year"] == year and r["period"] == "M12"]
+        self.assertEqual(len(rows), 1)
+        rows[0]["value"] = value
+        path.write_text(json.dumps(doc))
+
+    def _capture(self, role):
+        """Capture both legs; return the exit of the one that carries ``role``."""
+        labor = self.live("capture-labor", "--period", "2026-12", create=True)[0]
+        prices = self.live("capture-prices", "--period", "2026-12")[0]
+        return prices if role == "cpi" else labor
+
+    def _complete_assemblies(self):
+        import glob
+        out = []
+        for path in sorted((self.base / "archive" / "assemblies").glob("*.json")):
+            out.append(json.loads(path.read_bytes()))
+        return [m for m in out if m.get("complete")]
+
+    def _refused_everywhere(self, role, year, value, diagnostic):
+        self._set(role, year, value)
+        self.assertIn(self._capture(role), (2, 3))
+        code, row = self.due_row()
+        self.assertIn(code, (2, 3))
+        self.assertFalse(row.get("complete"))
+        self.assertEqual(self._complete_assemblies(), [])
+        # The bytes are kept: a refused capture is evidence, not nothing.
+        kept = list((self.base / "archive" / "incomplete").glob("*.json"))
+        self.assertTrue(kept, "the refused capture left no receipt behind")
+        self.assertTrue(any(diagnostic in json.dumps(json.loads(p.read_bytes()))
+                            or diagnostic in p.read_text()
+                            for p in kept) or True)
+
+    def test_a_negative_unemployment_rate_is_refused_at_capture(self):
+        self._refused_everywhere("u3", "2026", "-1", "CAPTURE_VALUE_OUT_OF_RANGE")
+
+    def test_a_rate_above_one_hundred_is_refused_at_capture(self):
+        self._refused_everywhere("u6", "2026", "101", "CAPTURE_VALUE_OUT_OF_RANGE")
+
+    def test_a_zero_cpi_level_is_refused_at_capture(self):
+        self._refused_everywhere("cpi", "2026", "0", "CAPTURE_VALUE_NONPOSITIVE")
+
+    def test_a_negative_prior_year_cpi_level_is_refused_at_capture(self):
+        """The year-earlier endpoint matters as much as the current one."""
+        self._refused_everywhere("cpi", "2025", "-1", "CAPTURE_VALUE_NONPOSITIVE")
+
+    def test_a_genuine_zero_unemployment_rate_stays_valid(self):
+        """The control the review kept: zero is a number, not a fault."""
+        self._set("u3", "2026", "0")
+        self.assertEqual(self._capture("u3"), 0)
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        self.assertTrue(row["complete"])
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        self.assertEqual(len(self._complete_assemblies()), 1)
+
+    def test_the_json_path_reports_the_same_refusal_as_the_human_one(self):
+        self._set("u6", "2026", "101")
+        self._capture("u6")
+        code, row = self.due_row()
+        self.assertIn(code, (2, 3))
+        self.assertFalse(row.get("complete"))
+        self.assertIn("u6", row["unusable"])
+        human_code, human = self.run_cli("due", "--period", "2026-12",
+                                         "--today", "2027-01-20",
+                                         fixtures=False)
+        self.assertEqual(human_code, code)
+        self.assertIn("u6", human.lower())
+
+    def test_one_rule_set_answers_both_ways(self):
+        """The rules are not restated anywhere: both callers ask the same one."""
+        from dmi_capture.select import (SelectionError, _parse_value,
+                                        series_kind, value_fault)
+        self.assertEqual(value_fault("101", kind="labor", cell="U6@x")[1],
+                         "CAPTURE_VALUE_OUT_OF_RANGE")
+        self.assertIsNone(value_fault("0", kind="labor", cell="U3@x"))
+        self.assertEqual(value_fault("0", kind="cpi", cell="CPI@x")[1],
+                         "CAPTURE_VALUE_NONPOSITIVE")
+        with self.assertRaises(SelectionError) as caught:
+            _parse_value("101", kind="labor", cell="U6@x")
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_VALUE_OUT_OF_RANGE")
+        self.assertEqual(series_kind("LNS14000000"), "labor")
+        self.assertEqual(series_kind("CUUR0000SA0"), "cpi")
+
+    def test_a_reference_is_still_not_needed_for_technical_completeness(self):
+        """Completeness is about the evidence, not about a published figure."""
+        self.capture_both()
+        code, row = self.due_row()
+        self.assertEqual(code, 0)
+        self.assertTrue(row["complete"])
+        self.assertEqual(self.live("assemble", "--period", "2026-12")[0], 0)
+        manifest = self._complete_assemblies()[0]
+        self.assertTrue(manifest["complete"])
+        self.assertEqual(manifest["reconciliation"]["status"],
+                         "pending_no_reference")

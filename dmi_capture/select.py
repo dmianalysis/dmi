@@ -148,34 +148,54 @@ def _period_key(year, period) -> Optional[str]:
     return f"{year}-{period[1:]}"
 
 
-def _parse_value(text, *, kind: str, cell: str) -> float:
+def value_fault(text, *, kind: str, cell: str):
+    """Why this observation cannot be used, or ``None``.
+
+    The single rule set, so that capture, ``due``, assembly and replay cannot
+    disagree about what a usable number is. They did: the third independent
+    review captured U-3 of −1 per cent, U-6 of 101 per cent, a current CPI of
+    zero and a year-earlier CPI of −1, and each gave a successful capture and
+    ``due`` 0 with ``complete=true``, while assembly refused all four. The
+    range and positivity rules existed here and were reached only at
+    assembly, days after release day.
+
+    Returns ``(sentence, diagnostic)`` or ``None``. Callers that must raise
+    use :func:`_parse_value`; callers that must collect, such as capture, use
+    :func:`observation_faults`. Neither carries a copy of the rules.
+    """
     if text is None or (isinstance(text, str) and text.strip() in PLACEHOLDER_VALUES):
-        raise SelectionError(
-            f"{cell}: the observation carries the placeholder {text!r} instead "
-            "of a value. The existing client drops these silently; a dropped "
-            "cell is a missing cell.",
-            "CAPTURE_VALUE_PLACEHOLDER")
+        return (f"{cell}: the observation carries the placeholder {text!r} "
+                "instead of a value. The existing client drops these "
+                "silently; a dropped cell is a missing cell.",
+                "CAPTURE_VALUE_PLACEHOLDER")
     try:
         value = float(str(text).replace(",", ""))
     except (TypeError, ValueError):
-        raise SelectionError(f"{cell}: value {text!r} is not a number",
-                             "CAPTURE_VALUE_NOT_NUMERIC") from None
+        return (f"{cell}: value {text!r} is not a number",
+                "CAPTURE_VALUE_NOT_NUMERIC")
     if math.isnan(value) or math.isinf(value):
-        raise SelectionError(
-            f"{cell}: value {text!r} is not finite. A NaN propagates through "
-            "every quintile and publishes as a blank rather than a failure.",
-            "CAPTURE_VALUE_NOT_FINITE")
+        return (f"{cell}: value {text!r} is not finite. A NaN propagates "
+                "through every quintile and publishes as a blank rather than "
+                "a failure.", "CAPTURE_VALUE_NOT_FINITE")
     if kind == "cpi" and value <= 0:
-        raise SelectionError(
-            f"{cell}: CPI index level {value} is not positive. The inflation "
-            "method takes a log change, so a nonpositive level is undefined, "
-            "not merely unusual.",
-            "CAPTURE_VALUE_NONPOSITIVE")
+        return (f"{cell}: CPI index level {value} is not positive. The "
+                "inflation method takes a log change, so a nonpositive level "
+                "is undefined, not merely unusual.",
+                "CAPTURE_VALUE_NONPOSITIVE")
     if kind == "labor" and not (0.0 <= value <= 100.0):
-        raise SelectionError(
-            f"{cell}: unemployment rate {value} is outside 0–100 per cent.",
-            "CAPTURE_VALUE_OUT_OF_RANGE")
-    return value
+        # Zero is valid: a genuine zero unemployment rate is a number, not a
+        # fault, and the review keeps a control for it.
+        return (f"{cell}: unemployment rate {value} is outside 0–100 per cent.",
+                "CAPTURE_VALUE_OUT_OF_RANGE")
+    return None
+
+
+def _parse_value(text, *, kind: str, cell: str) -> float:
+    fault = value_fault(text, kind=kind, cell=cell)
+    if fault is not None:
+        sentence, diagnostic = fault
+        raise SelectionError(sentence, diagnostic)
+    return float(str(text).replace(",", ""))
 
 
 def read_document(payload: bytes, *, label: str) -> dict:
@@ -571,6 +591,17 @@ def _precision_of(value) -> Optional[int]:
     return len(text.split(".", 1)[1])
 
 
+def series_kind(series_id: str) -> str:
+    """Which rule set applies to this series: ``labor`` or ``cpi``.
+
+    One mapping, so capture and assembly cannot disagree about whether a
+    number is a rate bounded by 0–100 or an index level that must be
+    positive. ``observation_faults`` applied neither, because it never asked
+    the question.
+    """
+    return "labor" if series_id in set(LABOR_SERIES.values()) else "cpi"
+
+
 def observation_faults(locators, series_ids, required_periods) -> list:
     """Why the required observations in a response are not usable, if they aren't.
 
@@ -621,23 +652,14 @@ def observation_faults(locators, series_ids, required_periods) -> list:
                         "There is no rule for choosing between two eligible "
                         "observations, so neither can be used.")
                 continue
-            text = values[0]
-            if text is None or (isinstance(text, str)
-                                and text.strip() in PLACEHOLDER_VALUES):
-                faults.append(
-                    f"{series_id} {month}: the observation carries the "
-                    f"placeholder {text!r} instead of a value. A dropped cell "
-                    "is a missing cell.")
-                continue
-            try:
-                number = float(str(text).replace(",", ""))
-            except (TypeError, ValueError):
-                faults.append(f"{series_id} {month}: value {text!r} is not a "
-                              "number.")
-                continue
-            if math.isnan(number) or math.isinf(number):
-                faults.append(f"{series_id} {month}: value {text!r} is not "
-                              "finite.")
+            # The same rules assembly applies, asked here rather than
+            # restated here. The previous copy stopped after finiteness, so a
+            # rate of 101 per cent and an index level of zero both captured
+            # clean and were refused days later.
+            fault = value_fault(values[0], kind=series_kind(series_id),
+                                cell=f"{series_id} {month}")
+            if fault is not None:
+                faults.append(fault[0])
     return faults
 
 
