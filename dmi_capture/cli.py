@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
@@ -41,7 +42,7 @@ from dmi_capture.archive import Archive, ReceiptLog, storage_assessment, verify
 from dmi_capture.destination import (describe_permissions,
                                      validate_output_file,
                                      write_private_output)
-from dmi_capture.errors import CaptureError, SelectionError
+from dmi_capture.errors import CaptureError, IntegrityError, SelectionError
 from dmi_capture.acquire import SOURCE_MODE_FIXTURE, SOURCE_MODE_LIVE
 from dmi_capture.select import (LABOR_SERIES, ROLE_ABSENT, base_period,
                                 trusted_index,
@@ -201,14 +202,34 @@ def _find_receipt(archive: Archive, period: str, dataset: str,
     It now applies the same check ``due`` applies, from the same function, so
     assembly and the checklist cannot disagree about which evidence exists.
     """
-    from dmi_capture.select import _receipt_is_usable
+    from dmi_capture.select import _receipt_is_usable, ledger_index
 
     trusted = {}
     if log is not None:
+        # A ledger that cannot be read, or that disagrees with itself, stops
+        # assembly. Swallowing the failure and carrying on with an empty
+        # index asked the filesystem a question only the ledger can answer --
+        # which is the defect this scan was written to close -- and it let a
+        # malformed record seal an assembly while verify and due refused.
         try:
-            trusted = trusted_index(log)
-        except Exception:
-            trusted = {}
+            trusted, contradictions = ledger_index(log)
+        except IntegrityError as exc:
+            raise SelectionError(
+                f"the custody ledger cannot be read, so no receipt can be "
+                f"vouched for and nothing may be sealed: {exc}",
+                "CAPTURE_LOG_CORRUPT") from None
+        except Exception as exc:
+            raise SelectionError(
+                f"the custody ledger cannot be read "
+                f"({type(exc).__name__}), so no receipt can be vouched for "
+                "and nothing may be sealed.",
+                "CAPTURE_LOG_CORRUPT") from None
+        if contradictions:
+            raise SelectionError(
+                "the custody ledger contradicts itself, so it cannot "
+                "establish which bytes were committed, and nothing may be "
+                "sealed against it: " + contradictions[0],
+                "CAPTURE_LOG_CONTRADICTORY")
     candidates = []
     for receipt_id in archive.receipts():
         receipt = archive.receipt(receipt_id)
@@ -604,6 +625,24 @@ def _expected_results(args) -> Optional[dict]:
     # comparison is only as good as the thing compared against, so the whole
     # structure is checked before any calculation runs or anything is
     # written.
+    from dmi_capture.replay import SPECS
+
+    # Both specifications, named exactly. The fifth review removed
+    # `slack_plus` and the comparison reported a disagreement with a written
+    # report and a new ledger line -- a half-document answered as though it
+    # were a finding about the results, when it is a fault in the question.
+    missing = [name for name in SPECS if name not in document]
+    unknown = sorted(set(document) - set(SPECS))
+    if missing or unknown:
+        raise ReplayError(
+            f"the expected-results file {target} must give exactly the "
+            f"specifications {', '.join(SPECS)}"
+            + (f"; missing {', '.join(missing)}" if missing else "")
+            + (f"; unexpected {', '.join(unknown)}" if unknown else "")
+            + ". A comparison against half a document is not a comparison.",
+            "CAPTURE_EXPECTED_SPECIFICATIONS",
+            detail={"missing": missing, "unexpected": unknown}) from None
+
     for name, spec in sorted(document.items()):
         if not isinstance(spec, dict) or not spec:
             raise ReplayError(
@@ -625,7 +664,84 @@ def _expected_results(args) -> Optional[dict]:
                 "than reported.",
                 "CAPTURE_EXPECTED_NOT_FINITE",
                 detail={"field": where, "value": repr(value)}) from None
+        fault = _structure_fault(spec, path=name)
+        if fault is not None:
+            raise ReplayError(
+                f"the expected-results file {target} does not hold results "
+                f"for {name!r}: {fault}. A document that is not shaped like a "
+                "result set cannot be compared against one; the fifth review "
+                "replaced a specification with a single unrelated field and "
+                "the comparison answered with a disagreement rather than "
+                "refusing the question.",
+                "CAPTURE_EXPECTED_STRUCTURE",
+                detail={"specification": name, "fault": fault}) from None
+        fault = _ambiguous_path(spec, path=name)
+        if fault is not None:
+            raise ReplayError(
+                f"the expected-results file {target} holds a field name that "
+                f"reads as a path to somewhere else: {fault}. Two locations "
+                "that print alike cannot both be answered for, so the "
+                "document is refused rather than resolved in one of their "
+                "favours.",
+                "CAPTURE_EXPECTED_AMBIGUOUS_FIELD",
+                detail={"specification": name, "field": fault}) from None
     return document
+
+
+#: What a specification must hold for a comparison to mean anything: the two
+#: lists the verdicts are computed from, and the leaf in each that carries the
+#: number. Anything else in the document is compared as it stands.
+REQUIRED_RESULT_LISTS = {"dmi_by_group": ("group_id", "dmi"),
+                         "inflation_contributions": ("contribution",)}
+
+
+def _structure_fault(spec: dict, *, path: str):
+    """Why this specification is not a result set, or ``None``."""
+    for field, leaves in sorted(REQUIRED_RESULT_LISTS.items()):
+        rows = spec.get(field)
+        if rows is None:
+            return f"{path}.{field} is absent"
+        if not isinstance(rows, list) or not rows:
+            return (f"{path}.{field} is {type(rows).__name__}, not a "
+                    "non-empty list")
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                return (f"{path}.{field}[{index}] is "
+                        f"{type(row).__name__}, not an object")
+            for leaf in leaves:
+                if leaf not in row:
+                    return f"{path}.{field}[{index}].{leaf} is absent"
+                value = row[leaf]
+                if leaf in ("dmi", "contribution") and (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))):
+                    return (f"{path}.{field}[{index}].{leaf} is "
+                            f"{type(value).__name__}, not a number")
+    return None
+
+
+def _ambiguous_path(value, *, path: str):
+    """A field name that renders as a path into another location, or ``None``.
+
+    The comparison keys on structural tuples, so such a name no longer
+    collides there. It is still refused here: a document carrying both a
+    nested leaf and a flat field that prints identically cannot be reported
+    on without one of the two printed paths meaning two things.
+    """
+    if isinstance(value, dict):
+        for key in sorted(value, key=str):
+            if isinstance(key, str) and ("[" in key or "." in key):
+                return f"{path}.{key}"
+            found = _ambiguous_path(value[key], path=f"{path}.{key}")
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found = _ambiguous_path(item, path=f"{path}[{index}]")
+            if found is not None:
+                return found
+    return None
 
 
 def _nonfinite_field(value, *, path: str):
@@ -635,14 +751,21 @@ def _nonfinite_field(value, *, path: str):
     element of one specification's ``inflation_contributions`` list. A booby
     trap at depth is still a booby trap.
     """
-    import math
-
     if isinstance(value, bool):
         return None
     if isinstance(value, float):
         return None if math.isfinite(value) else (path, value)
     if isinstance(value, int):
-        return None
+        # 10**400 is an exact integer and perfectly finite as an integer; it
+        # simply has no float. The comparison arithmetic is float arithmetic,
+        # so this is where that is caught -- the fifth review's 10**400 got
+        # past here and died inside `float(a)` with an OverflowError
+        # traceback at exit 1.
+        try:
+            converted = float(value)
+        except (OverflowError, ValueError):
+            return (path, value)
+        return None if math.isfinite(converted) else (path, value)
     if isinstance(value, dict):
         for key in sorted(value, key=str):
             found = _nonfinite_field(value[key], path=f"{path}.{key}")
@@ -841,7 +964,16 @@ def cmd_replay(args) -> int:
         print(f"replay report -> {destination}")
         print(f"report sha256   {digest}")
         if args.receipt_log:
-            log.append("replay_report", report["assembly_id"], digest,
+            # Each saved report gets its own identity, linked to the assembly
+            # it describes. Logging every report under the bare assembly id
+            # made a second legitimate report -- an ordinary one and a
+            # cross-interpreter one, say -- read as two competing claims
+            # about one object, and the archive failed its next verification.
+            from dmi_capture.select import report_identity
+            log.append("replay_report",
+                       report_identity(report["assembly_id"], digest),
+                       digest,
+                       assembly_id=report["assembly_id"],
                        path=str(destination))
     else:
         print(rendered)

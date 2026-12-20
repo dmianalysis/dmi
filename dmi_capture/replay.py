@@ -146,18 +146,50 @@ def compute(selection: dict, weights_rows: list, *, spec: str) -> dict:
     )
 
 
-def _flatten(results: dict, prefix: str = "") -> dict:
-    """Every comparable leaf, keyed by path. Lists keep their order."""
+def _flatten(results: dict, prefix: tuple = ()) -> dict:
+    """Every comparable leaf, keyed by its structural path.
+
+    The path is a **tuple** of steps -- dict keys as strings, list positions
+    as integers -- not a rendered string. Rendering first made two different
+    locations share one key: a dict key spelled
+    ``inflation_contributions[0].contribution`` flattened to exactly the text
+    that the real nested leaf flattens to, so one overwrote the other and the
+    comparison agreed about a value it had never seen. The fifth independent
+    review changed a baseline contribution to 99, put the old value under that
+    literal key, and got exit 0 with ``agrees: true``.
+
+    Tuples cannot collide: ``("inflation_contributions", 0, "contribution")``
+    and ``("inflation_contributions[0].contribution",)`` are different paths
+    whatever they look like printed.
+    """
     out = {}
     if isinstance(results, dict):
-        for key in sorted(results):
-            out.update(_flatten(results[key], f"{prefix}.{key}" if prefix else str(key)))
+        for key in sorted(results, key=str):
+            out.update(_flatten(results[key], prefix + (str(key),)))
     elif isinstance(results, (list, tuple)):
         for index, item in enumerate(results):
-            out.update(_flatten(item, f"{prefix}[{index}]"))
+            out.update(_flatten(item, prefix + (index,)))
     else:
         out[prefix] = results
     return out
+
+
+def render_path(path) -> str:
+    """A structural path, written the way a reader expects to see it.
+
+    Display only. Two distinct paths may render alike -- that is the whole
+    reason the comparison keys on the tuple -- so a rendered path is never
+    used to look anything up.
+    """
+    if isinstance(path, str):
+        return path
+    text = ""
+    for step in path:
+        if isinstance(step, int):
+            text += f"[{step}]"
+        else:
+            text += f".{step}" if text else str(step)
+    return text
 
 #: Fields that legitimately differ between two runs of the same inputs and are
 #: therefore excluded from the comparison, by exact path suffix. Anything not
@@ -235,25 +267,27 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
     flat_left = _flatten(left)
     flat_right = _flatten(right)
     ignored = sorted(
-        key for key in set(flat_left) | set(flat_right)
-        if any(key.split(".")[-1].startswith(s) for s in VOLATILE_SUFFIXES))
+        (key for key in set(flat_left) | set(flat_right)
+         if key and isinstance(key[-1], str)
+         and any(key[-1].startswith(s) for s in VOLATILE_SUFFIXES)),
+        key=render_path)
     for key in ignored:
         flat_left.pop(key, None)
         flat_right.pop(key, None)
 
     differences = []
-    for key in sorted(set(flat_left) - set(flat_right)):
-        differences.append({"path": key, "left": flat_left[key],
+    for key in sorted(set(flat_left) - set(flat_right), key=render_path):
+        differences.append({"path": render_path(key), "left": flat_left[key],
                             "right": None, "kind": "missing_on_right"})
-    for key in sorted(set(flat_right) - set(flat_left)):
-        differences.append({"path": key, "left": None,
+    for key in sorted(set(flat_right) - set(flat_left), key=render_path):
+        differences.append({"path": render_path(key), "left": None,
                             "right": flat_right[key], "kind": "missing_on_left"})
     numeric_max = 0.0
-    for key in sorted(set(flat_left) & set(flat_right)):
+    for key in sorted(set(flat_left) & set(flat_right), key=render_path):
         a, b = flat_left[key], flat_right[key]
         if isinstance(a, bool) or isinstance(b, bool):
             if a != b:
-                differences.append({"path": key, "left": a, "right": b,
+                differences.append({"path": render_path(key), "left": a, "right": b,
                                     "kind": "boolean"})
             continue
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
@@ -265,17 +299,17 @@ def compare(left: dict, right: dict, *, tolerance: float = EXACT) -> dict:
             # caller is one guard; the fourth review's NaN reached exit 0 and
             # agrees=true through this line.
             if not (math.isfinite(a) and math.isfinite(b)):
-                differences.append({"path": key, "left": a, "right": b,
+                differences.append({"path": render_path(key), "left": a, "right": b,
                                     "kind": "nonfinite"})
                 continue
             delta = abs(float(a) - float(b))
             numeric_max = max(numeric_max, delta)
             if delta > tolerance:
-                differences.append({"path": key, "left": a, "right": b,
+                differences.append({"path": render_path(key), "left": a, "right": b,
                                     "delta": delta, "kind": "numeric"})
             continue
         if a != b:
-            differences.append({"path": key, "left": a, "right": b,
+            differences.append({"path": render_path(key), "left": a, "right": b,
                                 "kind": "value"})
     # The derived view, compared exactly and separately from the numbers.
     view_left, view_right = derived_view(left), derived_view(right)
