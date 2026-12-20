@@ -790,15 +790,67 @@ def _all_receipts(archive) -> list:
     """
     import json as _json
 
-    out = [archive.receipt(i) for i in archive.receipts()]
+    out = []
+    for receipt_id in archive.receipts():
+        document = archive.receipt(receipt_id)
+        # Where it actually is, so the ledger record can be checked against
+        # the path rather than against a guess. A partial receipt lives under
+        # incomplete/, and assuming receipts/ reported every honest refusal
+        # as untrusted.
+        document["_relative_path"] = f"receipts/{receipt_id}.json"
+        out.append(document)
     incomplete = archive.root / "incomplete"
     if incomplete.is_dir():
         for path in sorted(incomplete.glob("*.json")):
             try:
-                out.append(_json.loads(path.read_bytes()))
+                document = _json.loads(path.read_bytes())
             except ValueError:
                 continue
+            document["_relative_path"] = \
+                path.relative_to(archive.root).as_posix()
+            out.append(document)
     return out
+
+
+def ledger_record_fault(archive, entry, *, object_id: str, kind: str,
+                        relative_path: str, what: str):
+    """Why this ledger record does not vouch for this object, or ``None``.
+
+    Membership is not custody. The lookup here used to stop at "the id is in
+    the log", which the third independent review exploited twice: it edited a
+    receipt's vintage after sealing, and separately relabelled three
+    receipts' source mode from fixture to live. Both receipts kept their ids
+    and their raw payloads, so ``due`` went on calling the period complete
+    while ``verify`` exited 3 — the ledger had recorded a digest nobody was
+    comparing.
+
+    The record must be the right kind, name the path the object is actually
+    at, and carry the digest the object's own bytes hash to.
+    """
+    from dmi_capture.archive import sha256_file
+
+    if entry is None:
+        return (f"{what} {object_id!r} is in the archive but the trusted log "
+                "carries no record of it")
+    if entry.get("kind") != kind:
+        return (f"the trusted log records {object_id!r} as a "
+                f"{entry.get('kind')!r}, not a {kind!r}. A record of one kind "
+                "of object says nothing about another")
+    if entry.get("relative_path") != relative_path:
+        return (f"the trusted log records {what} {object_id!r} at "
+                f"{entry.get('relative_path')!r}, but it is at "
+                f"{relative_path!r}")
+    target = archive.root / relative_path
+    if not target.exists():
+        return (f"the trusted log records {what} {object_id!r} at "
+                f"{relative_path}, and nothing is there")
+    found = sha256_file(target)
+    if found != entry.get("sha256"):
+        return (f"{relative_path} hashes to {found}, but the trusted log "
+                f"recorded {entry.get('sha256')!r} for {what} {object_id!r}. "
+                "The ledger is the record that the write completed; bytes "
+                "that no longer match it were changed after sealing")
+    return None
 
 
 def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
@@ -808,10 +860,19 @@ def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
 
     receipt_id = receipt.get("receipt_id")
     entry = trusted.get(receipt_id)
-    if entry is None:
-        return {"usable": False, "disposition": ROLE_UNTRUSTED,
-                "detail": (f"receipt {receipt_id!r} is in the archive but the "
-                           "trusted log carries no record of it")}
+    relative = receipt.get("_relative_path", f"receipts/{receipt_id}.json")
+    # A sealed receipt is logged as a 'receipt'; a refused capture's receipt
+    # is logged as an 'attempt' under incomplete/. Expecting 'receipt' for
+    # both reported every honest refusal as untrusted, which is a different
+    # and less useful thing to tell an operator than 'partial'.
+    expected_kind = "attempt" if relative.startswith("incomplete/") else "receipt"
+    fault = ledger_record_fault(
+        archive, entry, object_id=receipt_id, kind=expected_kind,
+        relative_path=relative, what="receipt")
+    if fault is not None:
+        # A receipt whose own bytes no longer match the ledger is untrusted,
+        # whatever its payload still hashes to.
+        return {"usable": False, "disposition": ROLE_UNTRUSTED, "detail": fault}
 
     if receipt.get("outcome") != "complete" or not receipt.get("eligible_for_replay"):
         reasons = (receipt.get("unusable_observations")
@@ -822,19 +883,49 @@ def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
                            f"{receipt.get('outcome')!r}: "
                            + "; ".join(str(r) for r in reasons))}
 
-    relative = receipt.get("raw_relative_path")
-    payload = archive.root / relative if relative else None
+    raw_relative = receipt.get("raw_relative_path")
+    payload = archive.root / raw_relative if raw_relative else None
     if payload is None or not payload.exists():
         return {"usable": False, "disposition": ROLE_BYTES_MISSING,
-                "detail": (f"the payload {relative} that receipt {receipt_id!r} "
-                           "names is not in the archive. A receipt is not the "
-                           "bytes; a calculation needs the bytes.")}
+                "detail": (f"the payload {raw_relative} that receipt "
+                           f"{receipt_id!r} names is not in the archive. A "
+                           "receipt is not the bytes; a calculation needs "
+                           "the bytes.")}
 
     found = sha256_file(payload)
     if found != receipt.get("sha256"):
         return {"usable": False, "disposition": ROLE_BYTES_CHANGED,
-                "detail": (f"{relative} hashes to {found}, but receipt "
+                "detail": (f"{raw_relative} hashes to {found}, but receipt "
                            f"{receipt_id!r} records {receipt.get('sha256')}")}
+
+    # The payload needs its own ledger record, not merely a receipt that
+    # names it. The review removed exactly that line and `verify` exited 0
+    # while `replay` exited 2: verification counted raw objects THROUGH the
+    # receipts, so a receipt vouching for bytes was treated as the ledger
+    # vouching for them. Replay always required the direct record. Agreeing
+    # with replay is the point of there being one check.
+    raw_entry = trusted.get(receipt.get("sha256"))
+    fault = ledger_record_fault(
+        archive, raw_entry, object_id=receipt.get("sha256"), kind="raw",
+        relative_path=raw_relative, what="payload")
+    if fault is not None:
+        return {"usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": fault}
+    # And it must be the record for THIS role and period: a raw object logged
+    # against another dataset is not evidence about this one.
+    if raw_entry.get("dataset") not in (None, receipt.get("dataset")):
+        return {"usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": (f"the trusted log records payload "
+                           f"{receipt.get('sha256')!r} against dataset "
+                           f"{raw_entry.get('dataset')!r}, not "
+                           f"{receipt.get('dataset')!r}")}
+    if raw_entry.get("reference_period") not in (
+            None, receipt.get("reference_period")):
+        return {"usable": False, "disposition": ROLE_UNTRUSTED,
+                "detail": (f"the trusted log records payload "
+                           f"{receipt.get('sha256')!r} against period "
+                           f"{raw_entry.get('reference_period')!r}, not "
+                           f"{receipt.get('reference_period')!r}")}
 
     if require_live and receipt.get("source_mode") != "live_api":
         return {"usable": False, "disposition": ROLE_SYNTHETIC,

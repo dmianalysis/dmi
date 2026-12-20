@@ -185,19 +185,53 @@ def cmd_capture_prices(args) -> int:
     return EXIT_OK
 
 
-def _find_receipt(archive: Archive, period: str, dataset: str) -> dict | None:
+def _find_receipt(archive: Archive, period: str, dataset: str,
+                  log=None) -> list:
+    """Complete receipts for this cell that the ledger vouches for.
+
+    This scanned the receipt files alone. The third independent review then
+    edited a receipt's vintage after sealing, relabelled three receipts'
+    source mode, removed a receipt's ledger line and removed a raw object's
+    ledger line; in all four cases ``verify`` or ``replay`` refused and this
+    scan sealed an assembly anyway, because it asked the filesystem a
+    question only the ledger can answer.
+
+    It now applies the same check ``due`` applies, from the same function, so
+    assembly and the checklist cannot disagree about which evidence exists.
+    """
+    from dmi_capture.select import _receipt_is_usable
+
+    trusted = {}
+    if log is not None:
+        try:
+            trusted = {e.get("id"): e for e in log.entries()}
+        except Exception:
+            trusted = {}
     candidates = []
     for receipt_id in archive.receipts():
         receipt = archive.receipt(receipt_id)
-        if (receipt.get("dataset") == dataset
+        if not (receipt.get("dataset") == dataset
                 and receipt.get("reference_period") == period
                 and receipt.get("outcome") == "complete"):
-            candidates.append(receipt)
+            continue
+        receipt["_relative_path"] = f"receipts/{receipt_id}.json"
+        if log is not None:
+            # require_live is False here: whether a fixture capture may feed
+            # an assembly is a separate question from whether the archive
+            # vouches for it, and an all-fixture demonstration is a valid
+            # thing to assemble. The origin is recorded, not suppressed.
+            verdict = _receipt_is_usable(archive, trusted, receipt,
+                                         require_live=False)
+            if not verdict["usable"]:
+                receipt["_rejected"] = verdict
+                candidates.append(receipt)
+                continue
+        candidates.append(receipt)
     return sorted(candidates, key=lambda r: r["sealed_at_utc"])
 
 
 def _choose_receipt(archive, period: str, dataset: str,
-                    chosen_ids: dict) -> Optional[dict]:
+                    chosen_ids: dict, log=None) -> Optional[dict]:
     """The one receipt for this dataset, or a refusal naming the alternatives.
 
     The previous version took whichever eligible receipt was sealed last. Two
@@ -212,12 +246,33 @@ def _choose_receipt(archive, period: str, dataset: str,
     identical retry is not a disagreement and needs no decision; anything else
     stops and asks.
     """
-    candidates = _find_receipt(archive, period, dataset)
+    candidates = _find_receipt(archive, period, dataset, log)
     if not candidates:
         return None
 
+    # Evidence the ledger does not vouch for is not a candidate, and saying
+    # so by name is what tells the operator which object to go and look at.
+    untrusted = [r for r in candidates if r.get("_rejected")]
+    candidates = [r for r in candidates if not r.get("_rejected")]
+    if untrusted and not candidates:
+        raise SelectionError(
+            f"every complete {dataset} receipt for {period} fails its custody "
+            "check, so there is nothing to assemble from:\n"
+            + "\n".join(f"    {r['receipt_id']}: {r['_rejected']['detail']}"
+                         for r in untrusted)
+            + "\n  Run `verify` for the whole picture. An assembly built on "
+              "evidence the ledger does not vouch for is not a record of "
+              "anything.",
+            "CAPTURE_ASSEMBLY_EVIDENCE_UNTRUSTED")
+
     named = chosen_ids.get(dataset)
     if named:
+        for receipt in untrusted:
+            if receipt["receipt_id"] == named:
+                raise SelectionError(
+                    f"--use-{dataset} names receipt {named!r}, which fails "
+                    f"its custody check: {receipt['_rejected']['detail']}",
+                    "CAPTURE_ASSEMBLY_EVIDENCE_UNTRUSTED")
         for receipt in candidates:
             if receipt["receipt_id"] == named:
                 return receipt
@@ -230,10 +285,32 @@ def _choose_receipt(archive, period: str, dataset: str,
     if len(candidates) == 1:
         return candidates[0]
 
-    # Several. Identical bytes are a retry, not a competing vintage.
+    # Several. Identical bytes are a retry, not a competing vintage — but
+    # identical bytes from DIFFERENT origins are not a retry either. The
+    # review captured a fixture and then the mocked API: the same bytes under
+    # two source modes. `due` credited the API capture, because it discounts
+    # fixtures; this took whichever was sealed first, which was the fixture.
+    # Two answers to "which receipt is this month's evidence" is the defect,
+    # whatever either answer is.
+    #
+    # The documented rule is `due`'s rule: a live capture outranks a fixture,
+    # so the checklist and the assembly name the same receipt. --use-<role>
+    # still overrides it, and the chosen mode is recorded in the manifest.
     distinct = {r["sha256"] for r in candidates}
     if len(distinct) == 1:
-        return candidates[0]
+        modes = {r.get("source_mode") for r in candidates}
+        if len(modes) == 1:
+            return candidates[0]
+        live = [r for r in candidates if r.get("source_mode") == "live_api"]
+        if len(live) == 1:
+            return live[0]
+        if not live:
+            return candidates[0]
+        raise SelectionError(
+            f"{len(live)} live {dataset} receipts for {period} carry the same "
+            f"bytes, and so do {len(candidates) - len(live)} others of "
+            f"another origin. Name the one to use with --use-{dataset}.",
+            "CAPTURE_ORIGIN_AMBIGUOUS")
 
     raise SelectionError(
         f"{len(candidates)} complete {dataset} receipts for {period} carry "
@@ -266,9 +343,9 @@ def cmd_assemble(args) -> int:
     log = _log(args, archive)
     chosen = {"u3": args.use_u3, "u6": args.use_u6, "cpi": args.use_cpi}
     predecessor = _check_supersedes(archive, args.period, args.supersedes)
-    labor = {role: _choose_receipt(archive, args.period, role, chosen)
+    labor = {role: _choose_receipt(archive, args.period, role, chosen, log)
              for role in ("u3", "u6")}
-    cpi = _choose_receipt(archive, args.period, "cpi", chosen)
+    cpi = _choose_receipt(archive, args.period, "cpi", chosen, log)
 
     # Labor comes first by design: it is released first and its first vintage
     # is the one worth preserving. Prices without it is the wrong order, and

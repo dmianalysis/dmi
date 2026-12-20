@@ -569,8 +569,19 @@ def verify(archive: Archive, log: ReceiptLog,
         else:
             checked["receipts"] += 1
 
-    # Every raw object a sealed receipt names must itself be intact, whether or
-    # not the log happens to carry a line for it.
+    # Every raw object a sealed receipt names must itself be intact AND
+    # recorded in the trusted log.
+    #
+    # It used to be checked "whether or not the log happens to carry a line
+    # for it", and that phrase was the defect. The third independent review
+    # removed one raw object's ledger line and `verify` exited 0, because the
+    # object was treated as accounted for by the receipt that named it —
+    # while `replay` refused the same archive with
+    # CAPTURE_REPLAY_NOT_IN_TRUSTED_LOG. A receipt lives inside the archive;
+    # it cannot vouch for the archive. Only the independently held ledger
+    # records that a write completed, which is the whole reason it is held
+    # separately.
+    named_by_receipt: dict = {}
     for receipt_id in archive.receipts():
         try:
             receipt = archive.receipt(receipt_id)
@@ -595,6 +606,14 @@ def verify(archive: Archive, log: ReceiptLog,
             problems.append(
                 f"receipt {receipt_id!r} records sha256 {receipt.get('sha256')} "
                 f"for {relative}, which hashes to {found}")
+        named_by_receipt[relative] = receipt_id
+        if relative not in trusted:
+            problems.append(
+                f"receipt {receipt_id!r} names {relative}, which the trusted "
+                "log carries no record of. The receipt is inside the archive "
+                "and cannot vouch for it; only the independently held ledger "
+                "records that the write completed. `replay` refuses this "
+                "archive, and so must verification.")
         if relative not in seen_raw:
             seen_raw.add(relative)
             checked["raw"] += 1
@@ -612,8 +631,10 @@ def verify(archive: Archive, log: ReceiptLog,
             continue
         if relative in trusted:
             continue
-        if relative in seen_raw:
-            # Named by a sealed receipt the log does account for.
+        if relative in named_by_receipt and relative in trusted:
+            # Named by a sealed receipt, and recorded by the log itself. Both
+            # are required: being named by a receipt was once enough, which
+            # is how a raw object with no ledger line verified clean.
             continue
         problems.append(
             f"{relative} is in the archive but the trusted log carries no "
