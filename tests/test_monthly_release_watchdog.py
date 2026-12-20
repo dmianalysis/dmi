@@ -235,15 +235,18 @@ class FakeGitHub:
         follow = self.follow.get(job_id)
         if not follow:
             return log
-        spec, rendered_at = follow
-        if log != spec(rendered_at):
+        spec, rendered_at, handed_out = follow
+        # Against the text that was stored, not against a fresh render: the
+        # gate's own output is not byte-identical across calls, so re-rendering
+        # to detect an edit would report every untouched log as edited.
+        if log != handed_out:
             return log
         run = next((r for r in self.runs if r["id"] == spec.run_id), None)
         current = (run or {}).get("head_sha") or rendered_at
         if current != rendered_at:
             log = spec(current)
             self.logs[job_id] = log
-            self.follow[job_id] = (spec, current)
+            self.follow[job_id] = (spec, current, log)
         return log
 
     def materialise(self, job_id):
@@ -1325,7 +1328,7 @@ def held_december(fake, *, period="2026-11", run_id=511, attempt=1,
         # receipt does. See FakeGitHub._current_log for why, and for what
         # happens when a test edits the text instead.
         job = fake.jobs[run_id][0]
-        fake.follow[job["id"]] = (render, started_at)
+        fake.follow[job["id"]] = (render, started_at, fake.logs[job["id"]])
     return run_id
 
 
