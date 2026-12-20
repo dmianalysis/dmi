@@ -1215,8 +1215,14 @@ def held_december(fake, *, period="2026-11", run_id=511, attempt=1,
         if month == 13:
             year, month = year + 1, 1
         created = f"{year:04d}-{month:02d}-15T10:20:00Z"
+    # Keywords that describe the RUN and its gate job, as distinct from the
+    # receipt text the gate wrote. Everything else goes to hold_log.
+    run_keys = ("path", "head_sha", "job_head_sha", "job_status",
+                "job_conclusion", "hold_steps", "event", "branch")
+    run_kw = {k: kwargs.pop(k) for k in run_keys if k in kwargs}
     fake.run(run_id, created,
-             hold=hold_log(period, run_id, attempt, **kwargs), attempt=attempt)
+             hold=hold_log(period, run_id, attempt, **kwargs),
+             attempt=attempt, **run_kw)
     return run_id
 
 
@@ -1679,3 +1685,78 @@ class TestR2TheHoldDecisionMustBeTheRightOnesDecision(unittest.TestCase):
                     "monthly_dmi.yml@", f"monthly_dmi.yml{suffix}@")
                 _, verdict = check(fake)
                 self.assertTrue(verdict.alert, suffix)
+
+
+class TestR3AHoldNeedsAJobThatFinishedOnTheRightWorkflow(unittest.TestCase):
+    """H05, E01: the third review suppressed the alert four ways.
+
+    Each case returned PUBLICATION_HELD with alert=false. The watchdog read
+    the gate STEP and the receipt, and never the job or the run those belong
+    to. The fake client is part of the story: GitHub sends a path and head
+    revision on every run, and a status and head revision on every job, and
+    this fake sent none of them, so the contradicting fields were not there
+    to compare.
+    """
+
+    def test_the_valid_held_cycle_is_still_held_and_still_silent(self):
+        """The positive control the review kept. It must not regress."""
+        fake = FakeGitHub()
+        held_december(fake)
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.PUBLICATION_HELD,
+                         verdict.reason)
+        self.assertFalse(verdict.alert)
+
+    def test_a_cancelled_gate_job_leaves_the_cycle_undecided(self):
+        fake = FakeGitHub()
+        held_december(fake, job_conclusion="cancelled")
+        ev, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertNotEqual(verdict.classification, wd.PUBLICATION_HELD)
+        self.assertIn("concluded 'cancelled'", wd.render(ev, verdict))
+
+    def test_a_gate_job_still_running_is_not_evidence(self):
+        fake = FakeGitHub()
+        held_december(fake, job_status="in_progress")
+        ev, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertIn("not 'completed'", wd.render(ev, verdict))
+
+    def test_two_gate_steps_are_contradictory_not_stronger(self):
+        """A dict keeps only the last step of a name; the count is taken first."""
+        fake = FakeGitHub()
+        held_december(fake, hold_steps=2)
+        ev, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertNotEqual(verdict.classification, wd.PUBLICATION_HELD)
+        self.assertIn("steps named", wd.render(ev, verdict))
+
+    def test_a_job_from_another_revision_decides_nothing_about_this_run(self):
+        fake = FakeGitHub()
+        held_december(fake, head_sha="a" * 40, job_head_sha="b" * 40)
+        ev, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertIn("while the run is recorded against", wd.render(ev, verdict))
+
+    def test_a_run_of_a_backup_copy_is_a_different_workflow(self):
+        fake = FakeGitHub()
+        held_december(fake, path=wd.WORKFLOW_PATH + ".backup")
+        ev, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertIn("was started from", wd.render(ev, verdict))
+
+    def test_a_run_with_no_recorded_revision_cannot_bind_its_receipt(self):
+        fake = FakeGitHub()
+        held_december(fake, head_sha="", job_head_sha="")
+        ev, verdict = check(fake)
+        self.assertTrue(verdict.alert)
+        self.assertIn("no head revision", wd.render(ev, verdict))
+
+    def test_the_job_and_run_revisions_agreeing_is_not_itself_a_hold(self):
+        """Agreement is necessary, not sufficient: the receipt still rules."""
+        fake = FakeGitHub()
+        held_december(fake, head_sha="d" * 40, job_head_sha="d" * 40)
+        ev, verdict = check(fake)
+        self.assertEqual(verdict.classification, wd.PUBLICATION_HELD,
+                         verdict.reason)
+        self.assertFalse(verdict.alert)
