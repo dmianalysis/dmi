@@ -383,6 +383,25 @@ class GitHubClient:
         message = payload.get("message") if isinstance(payload, dict) else payload
         raise WatchdogError(f"GET {path} returned HTTP {status}: {message}")
 
+    def raw_file_at(self, path: str, ref: str) -> Optional[bytes]:
+        """Exact bytes of a file at one immutable revision, or None.
+
+        A commit SHA, not a branch. ``main`` moves: reading the policy from
+        it answers "what does the policy say now", when the question a
+        receipt raises is "what did the policy say when this decision was
+        taken". The fourth independent review noted the watchdog still read
+        from current main, so a policy edited after a hold would be compared
+        against a receipt it never governed -- in either direction.
+        """
+        api_path = self._path(f"/contents/{path}", {"ref": ref})
+        status, payload = self._send("GET", api_path, None)
+        if status == 404:
+            return None
+        if status != 200 or not isinstance(payload, dict) or payload.get("encoding") != "base64":
+            message = payload.get("message") if isinstance(payload, dict) else payload
+            raise WatchdogError(f"GET {api_path} returned HTTP {status}: {message}")
+        return base64.b64decode(payload["content"])
+
     def raw_file_on_main(self, path: str) -> Optional[bytes]:
         """Exact bytes of a file on the default branch, or None if absent."""
         api_path = self._path(f"/contents/{path}", {"ref": DEFAULT_BRANCH})
@@ -449,6 +468,10 @@ class RunEvidence:
     #: identity: any job in the run can declare a step of that name, and the
     #: independent review suppressed an alert by renaming the emitting job.
     hold_step_jobs: list = field(default_factory=list)
+    #: Every job named exactly HOLD_JOB, recorded before any step filtering.
+    #: hold_step_jobs above keeps only jobs declaring the gate step, so a
+    #: second job wearing the gate's name without it was never counted.
+    named_hold_jobs: list = field(default_factory=list)
     hold_job_name: Optional[str] = None
     hold_job_conclusion: Optional[str] = None
     hold_job_status: Optional[str] = None
@@ -524,6 +547,11 @@ class Evidence:
     #: when the file is absent there. A receipt is trusted only if the gate
     #: that wrote it was reading this same document.
     hold_policy_digest: Optional[str] = None
+    #: The immutable commit the policy and workflow were read at, never a
+    #: branch. None means no run recorded one, which is itself reportable.
+    hold_policy_ref: Optional[str] = None
+    hold_workflow_digest: Optional[str] = None
+    hold_workflow_problem: Optional[str] = None
     hold_policy_problem: Optional[str] = None
 
     @property
@@ -568,6 +596,48 @@ def _select_hold_job(run: RunEvidence) -> None:
     job" and the watchdog went on reporting ``PUBLICATION_HELD`` with no
     alert, because the step name was all it looked at.
     """
+    # Count by name first. A job named for the gate that declares no gate
+    # step is still a job claiming the gate's authority, and it has to be
+    # counted before the step filter removes it from view.
+    if len(run.named_hold_jobs) > 1:
+        run.hold_problems.append(
+            f"run {run.id}: {len(run.named_hold_jobs)} jobs are named "
+            f"{HOLD_JOB!r} (ids "
+            + ", ".join(str(j["id"]) for j in run.named_hold_jobs)
+            + ", declaring "
+            + ", ".join(str(j["hold_step_count"]) for j in run.named_hold_jobs)
+            + f" steps named {HOLD_STEP!r} respectively). One decision needs "
+            "one job: which of them took it cannot be established, and a "
+            "second job wearing the gate's name is not resolved by ignoring "
+            "the one without the step.")
+        return
+    for job in run.named_hold_jobs:
+        # Positive revision evidence. An ABSENT job SHA is not agreement with
+        # the run's: it is no evidence at all, and the review removed exactly
+        # that field and got a clean hold, because the comparison only fired
+        # when both sides were present and differed.
+        if not job.get("head_sha"):
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_JOB!r} job records no head_sha, so "
+                "there is no evidence which revision took the decision. An "
+                "absent revision is not a matching revision.")
+            return
+        if job.get("run_id") is not None and job["run_id"] != run.id:
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_JOB!r} job reports it belongs to "
+                f"run {job['run_id']}, not to this one. A job's decision "
+                "belongs to the run that produced it; evidence collected "
+                "from one run and attributed to another establishes nothing.")
+            return
+        if run.attempt is not None and job.get("run_attempt") is not None \
+                and job["run_attempt"] != run.attempt:
+            run.hold_problems.append(
+                f"run {run.id}: the {HOLD_JOB!r} job is from attempt "
+                f"{job['run_attempt']}, and this run is attempt "
+                f"{run.attempt}. A re-run is a different execution: the "
+                "earlier attempt's gate says nothing about this one.")
+            return
+
     named = [j for j in run.hold_step_jobs if j["name"] == HOLD_JOB]
     if len(named) == 1:
         run.hold_job_name = named[0]["name"]
@@ -626,6 +696,21 @@ def _run_details(gh: GitHubClient, run: RunEvidence) -> None:
         # and the watchdog reported a clean hold.
         hold_steps = [st for st in steps if st.get("name") == HOLD_STEP]
         by_name = {s.get("name"): s.get("conclusion") for s in steps}
+        if job.get("name") == HOLD_JOB:
+            # Every job bearing the gate's name, recorded BEFORE anything is
+            # filtered by step. The collection below keeps only jobs that
+            # declare the gate step, so a second job named 'Publication hold'
+            # with no steps at all was invisible: the fourth independent
+            # review added exactly that and the watchdog reported a clean
+            # hold. Two jobs claiming to be the gate is ambiguous evidence
+            # whether or not the impostor declares the step.
+            run.named_hold_jobs.append(
+                {"id": job.get("id"), "status": job.get("status"),
+                 "conclusion": job.get("conclusion"),
+                 "head_sha": job.get("head_sha"),
+                 "run_id": job.get("run_id"),
+                 "run_attempt": job.get("run_attempt"),
+                 "hold_step_count": len(hold_steps)})
         if FETCH_STEP in by_name:
             run.data_source = {"skipped": "fixture", None: None}.get(by_name[FETCH_STEP], "live")
         if by_name.get(CREATE_PR_STEP) == "success":
@@ -724,17 +809,49 @@ def gather(gh: GitHubClient, as_of: datetime) -> Evidence:
         ev.registry_problems = problems + [
             f"{period} is listed as unavailable but is published"]
 
-    try:
-        policy_bytes = gh.raw_file_on_main(HOLD_POLICY_PATH.as_posix())
-    except WatchdogError as exc:
+    # The policy and the workflow as they were AT THE REVISION THAT DECIDED,
+    # never as they are on main now. A run records the commit it ran; that is
+    # the only revision whose bytes can be compared with its receipt. With no
+    # such run there is nothing to pin to, and the absence is reported rather
+    # than papered over by falling back to the branch.
+    deciding = next((r.head_sha for r in ev.scheduled_runs
+                     if r.head_sha and r.hold_step_conclusion is not None),
+                    None) or next((r.head_sha for r in ev.scheduled_runs
+                                   if r.head_sha), None)
+    ev.hold_policy_ref = deciding
+    if deciding is None:
+        ev.hold_policy_problem = (
+            "no scheduled run records a revision, so there is no immutable "
+            f"commit at which to read {HOLD_POLICY_PATH.as_posix()}. Reading "
+            f"it from {DEFAULT_BRANCH} would answer what the policy says now, "
+            "not what it said when a decision was taken.")
         policy_bytes = None
-        ev.hold_policy_problem = str(exc)
-    if policy_bytes is None:
-        if ev.hold_policy_problem is None:
-            ev.hold_policy_problem = (
-                f"{HOLD_POLICY_PATH.as_posix()} is absent on {DEFAULT_BRANCH}")
     else:
+        try:
+            policy_bytes = gh.raw_file_at(HOLD_POLICY_PATH.as_posix(), deciding)
+        except WatchdogError as exc:
+            policy_bytes = None
+            ev.hold_policy_problem = str(exc)
+        if policy_bytes is None and ev.hold_policy_problem is None:
+            ev.hold_policy_problem = (
+                f"{HOLD_POLICY_PATH.as_posix()} is absent at {deciding[:12]}, "
+                "the revision the run recorded")
+    if policy_bytes is not None:
         ev.hold_policy_digest = hashlib.sha256(policy_bytes).hexdigest()
+        try:
+            workflow_bytes = gh.raw_file_at(WORKFLOW_PATH, deciding)
+        except WatchdogError as exc:
+            workflow_bytes = None
+            ev.hold_workflow_problem = str(exc)
+        if workflow_bytes is None:
+            if ev.hold_workflow_problem is None:
+                ev.hold_workflow_problem = (
+                    f"{WORKFLOW_PATH} is absent at {deciding[:12]}, the "
+                    "revision the run recorded, so the gate that produced "
+                    "the receipt cannot be read")
+        else:
+            ev.hold_workflow_digest = hashlib.sha256(
+                workflow_bytes).hexdigest()
 
     for run in ev.scheduled_runs:
         if run.status != "completed":
@@ -917,16 +1034,31 @@ def check_hold_receipt(run: RunEvidence, ev: Evidence) -> None:
                         f"against {run.branch!r}. A receipt that does not "
                         "match the revision the run used is not evidence "
                         "about it")
+    # Against the bytes at the revision that decided, not at the branch tip.
     if ev.hold_policy_digest is None:
-        problems.append(f"the reviewed hold policy could not be read on "
-                        f"{DEFAULT_BRANCH}"
-                        + (f" ({ev.hold_policy_problem})" if ev.hold_policy_problem
-                           else "") + ", so no receipt can be trusted")
+        problems.append("the reviewed hold policy could not be read at the "
+                        "revision the run recorded"
+                        + (f" ({ev.hold_policy_problem})"
+                           if ev.hold_policy_problem else "")
+                        + ", so no receipt can be trusted")
     elif receipt.get("policy_digest") != ev.hold_policy_digest:
         problems.append(f"run {run.id}: the receipt was written against policy "
                         f"digest {receipt.get('policy_digest')!r}, but "
-                        f"{HOLD_POLICY_PATH.as_posix()} on {DEFAULT_BRANCH} "
-                        f"hashes to {ev.hold_policy_digest!r}")
+                        f"{HOLD_POLICY_PATH.as_posix()} at "
+                        f"{(ev.hold_policy_ref or '')[:12]} hashes to "
+                        f"{ev.hold_policy_digest!r}")
+    if ev.hold_workflow_digest is None:
+        problems.append("the gate workflow could not be read at the revision "
+                        "the run recorded"
+                        + (f" ({ev.hold_workflow_problem})"
+                           if ev.hold_workflow_problem else "")
+                        + ", so it cannot be established that the receipt "
+                        "came from the reviewed gate")
+    if ev.hold_policy_ref and run.head_sha and ev.hold_policy_ref != run.head_sha:
+        problems.append(f"run {run.id}: the policy and workflow were read at "
+                        f"{ev.hold_policy_ref[:12]}, but this run ran "
+                        f"{run.head_sha[:12]}. A decision is governed by the "
+                        "bytes of its own revision, not another run's")
     if run.opened_pr:
         problems.append(f"run {run.id} reports that {CREATE_PR_STEP!r} "
                         "succeeded, which a held cycle must never do")
