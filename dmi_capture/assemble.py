@@ -227,6 +227,8 @@ def _member(receipt: dict, role: str) -> dict:
         # API-path prices and the manifest recorded nothing to tell them
         # apart.
         "source_mode": receipt.get("source_mode"),
+        # Carried from the receipt so a restored archive keeps the label.
+        "simulated": bool(receipt.get("simulated")),
     }
 
 
@@ -459,6 +461,11 @@ def assemble(
             selection=selection, reconciliation=reconciliation,
             reconciliation_identity=reconciliation_identity),
         "reconciliation_identity": reconciliation_identity,
+        # True when any member came from a simulated archive. A manifest that
+        # does not say so reads exactly like a real one once it is copied
+        # somewhere else, which is how the exercise's archive came to satisfy
+        # the operational calendar in the review's restoration.
+        "simulated": any(m.get("simulated") for m in members),
         "order": [
             "Labor was captured and sealed first, on its own release day.",
             "Prices were added through this manifest, which refers to the "
@@ -496,6 +503,17 @@ def assemble(
                 (reconciliation or {}).get("disagreement_detail", [])),
             "reference_attribution": (
                 (reconciliation or {}).get("reference_attribution")),
+            # Sealed, so a replay of this manifest can report independence
+            # without re-reading the reference document — which by then may
+            # not exist. The attribution alone said who the source claimed to
+            # be, never whether it was independent of this capture.
+            "reference_provenance": (
+                (reconciliation or {}).get("reference_provenance")),
+            "reference_establishes_independence": bool(
+                (reconciliation or {}).get(
+                    "reference_establishes_independence")),
+            "independence_basis": (
+                (reconciliation or {}).get("independence_basis")),
             "note": (
                 "No attributed reference was supplied, so no cell in this "
                 "assembly has been independently confirmed. The numbers are "

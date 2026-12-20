@@ -3776,3 +3776,261 @@ class TestR3RevisionHistorySaysWhatChanged(R2Case):
                     if json.loads(p.read_bytes())["assembly_id"]
                     == first["assembly_id"])
         self.assertEqual(same.read_bytes(), original)
+
+
+class TestR3SyntheticAgreementIsNotConfirmation(R2Case):
+    """C08: a capture compared against itself reported confirmation.
+
+    SUPERSEDED CONTRACT. ``independently_confirmed`` was
+    ``status == "reconciled"`` alone. The third independent review supplied
+    the exercise's own selection back as the reference: every cell agreed and
+    the replay reported independent confirmation of a capture against itself.
+    Exact agreement is what a true match looks like and what a copy looks
+    like alike, so the document has to declare where its figures came from.
+
+    Separately, the review restored the exercise's archive into a fresh
+    directory and ``due`` credited the operational calendar from it, because
+    every receipt records ``live_api`` -- correctly, since the exercise
+    drives the live code path with the transport replaced. Exercising the
+    real path and being indistinguishable from a real capture are different
+    things; the archive now carries its own simulation label.
+    """
+
+    def _simulated(self, *args, create=False):
+        from dmi_capture import cli
+        opts = ["--archive", str(self.base / "archive"),
+                "--receipt-log", str(self.base / "custody" / "log"),
+                "--simulated"]
+        if create:
+            opts += ["--create-archive"]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(cli, "urllib_transport",
+                          return_value=cli._fixture_transport(self.fixtures)):
+            with patch.dict(os.environ,
+                            {"BLS_API_KEY": "TEST_ONLY_NOT_A_REAL_KEY_123"},
+                            clear=False):
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = cli.main(opts + list(args))
+        return code, out.getvalue() + err.getvalue()
+
+    def _capture_simulated(self):
+        self.assertEqual(self._simulated("capture-labor", "--period",
+                                         "2026-12", create=True)[0], 0)
+        self.assertEqual(self._simulated("capture-prices", "--period",
+                                         "2026-12")[0], 0)
+
+    def _reference(self, values, provenance, name="ref.json"):
+        document = {
+            "source": "Independent test fixture",
+            "source_url_or_citation": "offline fixture",
+            "release_date": "2027-01-13",
+            "vintage": "test",
+            "retrieved_at_utc": "2027-01-13T15:00:00Z",
+            "values": values,
+        }
+        if provenance is not None:
+            document["provenance"] = provenance
+        path = self.base / name
+        if path.exists():
+            path.chmod(0o600)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return path
+
+    def _manifest(self):
+        return json.loads(next(
+            (self.base / "archive" / "assemblies").glob("*.json")).read_bytes())
+
+    def _replay(self, assembly_id):
+        code, text = self._simulated("replay", "--assembly", assembly_id)
+        self.assertEqual(code, 0, text)
+        return json.loads(text[text.index("{"):text.rindex("}") + 1])
+
+    # -- the simulation label ------------------------------------------
+
+    def test_a_simulated_archive_never_satisfies_the_real_calendar(self):
+        self._capture_simulated()
+        code, row = self.due_row()
+        self.assertEqual(code, 2)
+        self.assertFalse(row["complete"])
+        self.assertEqual(set(row["unusable"]), {"u3", "u6", "cpi"})
+        self.assertEqual(set(row["unusable"].values()), {"synthetic_only"})
+        detail = " ".join(d["detail"] for d in row["dispositions"].values())
+        self.assertIn("simulated archive", detail)
+
+    def test_the_receipts_record_live_api_and_the_label_separately(self):
+        """The mode is honest about the path; the label is honest about the run."""
+        self._capture_simulated()
+        receipts = sorted((self.base / "archive" / "receipts").glob("*.json"))
+        self.assertTrue(receipts)
+        for path in receipts:
+            receipt = json.loads(path.read_bytes())
+            self.assertEqual(receipt["source_mode"], "live_api")
+            self.assertTrue(receipt["simulated"])
+
+    def test_the_label_survives_being_copied_elsewhere(self):
+        """The review restored the archive into a fresh directory."""
+        self._capture_simulated()
+        restored = self.base / "restored"
+        shutil.copytree(self.base / "archive", restored / "archive")
+        shutil.copyfile(self.base / "custody" / "log", restored / "ledger")
+        from dmi_capture import cli
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["--archive", str(restored / "archive"),
+                             "--receipt-log", str(restored / "ledger"),
+                             "due", "--period", "2026-12",
+                             "--today", "2027-01-20", "--json"])
+        text = out.getvalue() + err.getvalue()
+        self.assertEqual(code, 2, text)
+        row = json.JSONDecoder().raw_decode(
+            text[text.index("{"):])[0]["rows"][0]
+        self.assertFalse(row["complete"])
+
+    def test_a_real_archive_cannot_be_relabelled_as_a_simulation(self):
+        self.capture_both()
+        code, text = self._simulated("due", "--period", "2026-12",
+                                     "--today", "2027-01-20")
+        self.assertIn(code, (2, 3), text)
+        self.assertIn("CAPTURE_ARCHIVE_NOT_A_SIMULATION", text)
+
+    def test_the_manifest_and_replay_carry_the_label(self):
+        self._capture_simulated()
+        self.assertEqual(self._simulated("assemble", "--period", "2026-12")[0], 0)
+        manifest = self._manifest()
+        self.assertTrue(manifest["simulated"])
+        self.assertTrue(all(m["simulated"] for m in manifest["members"]))
+        report = self._replay(manifest["assembly_id"])
+        self.assertTrue(report["simulated"])
+        self.assertFalse(report["eligible_for_publication"])
+
+    # -- agreement, independence and confirmation ----------------------
+
+    def test_a_reference_copied_from_the_capture_agrees_without_confirming(self):
+        self._capture_simulated()
+        self.assertEqual(self._simulated("assemble", "--period", "2026-12")[0], 0)
+        first = self._manifest()
+        path = self._reference(dict(first["selection"]["values"]),
+                               "derived_from_capture")
+        code, text = self._simulated("assemble", "--period", "2026-12",
+                                     "--reference", str(path),
+                                     "--supersedes", first["assembly_id"])
+        self.assertEqual(code, 0, text)
+        successor = next(
+            json.loads(p.read_bytes())
+            for p in (self.base / "archive" / "assemblies").glob("*.json")
+            if json.loads(p.read_bytes()).get("supersedes"))
+        report = self._replay(successor["assembly_id"])
+        self.assertEqual(report["reconciliation"]["status"], "reconciled")
+        self.assertTrue(report["agrees_with_reference"])
+        self.assertFalse(report["reference_independent"])
+        self.assertFalse(report["independently_confirmed"])
+        self.assertIn("agreeing with itself", report["independence_basis"])
+
+    def test_an_explicitly_synthetic_reference_never_confirms(self):
+        self._capture_simulated()
+        self.assertEqual(self._simulated("assemble", "--period", "2026-12")[0], 0)
+        first = self._manifest()
+        path = self._reference(dict(first["selection"]["values"]), "synthetic")
+        self.assertEqual(self._simulated("assemble", "--period", "2026-12",
+                                         "--reference", str(path),
+                                         "--supersedes",
+                                         first["assembly_id"])[0], 0)
+        successor = next(
+            json.loads(p.read_bytes())
+            for p in (self.base / "archive" / "assemblies").glob("*.json")
+            if json.loads(p.read_bytes()).get("supersedes"))
+        report = self._replay(successor["assembly_id"])
+        self.assertTrue(report["agrees_with_reference"])
+        self.assertFalse(report["independently_confirmed"])
+        self.assertIn("explicitly synthetic", report["independence_basis"])
+
+    def test_an_unstated_provenance_cannot_establish_independence(self):
+        self._capture_simulated()
+        self.assertEqual(self._simulated("assemble", "--period", "2026-12")[0], 0)
+        first = self._manifest()
+        path = self._reference(dict(first["selection"]["values"]), None)
+        self.assertEqual(self._simulated("assemble", "--period", "2026-12",
+                                         "--reference", str(path),
+                                         "--supersedes",
+                                         first["assembly_id"])[0], 0)
+        successor = next(
+            json.loads(p.read_bytes())
+            for p in (self.base / "archive" / "assemblies").glob("*.json")
+            if json.loads(p.read_bytes()).get("supersedes"))
+        report = self._replay(successor["assembly_id"])
+        self.assertFalse(report["independently_confirmed"])
+        self.assertEqual(report["reconciliation"]["reference_provenance"],
+                         "unstated")
+
+    def test_an_unknown_provenance_is_refused_rather_than_assumed(self):
+        from dmi_capture.select import SelectionError, load_reference
+        payload = json.dumps({
+            "source": "x", "source_url_or_citation": "x",
+            "release_date": "2027-01-13", "vintage": "x",
+            "retrieved_at_utc": "2027-01-13T15:00:00Z",
+            "provenance": "trust me", "values": {"A@2026-12": 1.0},
+        }).encode()
+        with self.assertRaises(SelectionError) as caught:
+            load_reference(payload)
+        self.assertEqual(caught.exception.diagnostic,
+                         "CAPTURE_REFERENCE_PROVENANCE_UNKNOWN")
+
+    def test_an_independently_constructed_reference_does_confirm(self):
+        """The positive control: a published-release reference, agreeing.
+
+        Still not publication-eligible -- the hold decides that -- and still
+        not confirmed while the archive is a simulation, which is why this
+        one runs against a real fixture capture rather than a simulated one.
+        """
+        self.capture_both()
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12",
+                                      fixtures=False)[0], 0)
+        first = self._manifest()
+        path = self._reference(dict(first["selection"]["values"]),
+                               "published_release")
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reference", str(path),
+                                  "--supersedes", first["assembly_id"],
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        successor = next(
+            json.loads(p.read_bytes())
+            for p in (self.base / "archive" / "assemblies").glob("*.json")
+            if json.loads(p.read_bytes()).get("supersedes"))
+        code, text = self.run_cli("replay", "--assembly",
+                                  successor["assembly_id"], fixtures=False)
+        self.assertEqual(code, 0, text)
+        report = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        self.assertTrue(report["agrees_with_reference"])
+        self.assertTrue(report["reference_independent"])
+        self.assertTrue(report["independently_confirmed"])
+        self.assertFalse(report["eligible_for_publication"])
+
+    def test_an_independently_constructed_reference_that_conflicts(self):
+        """The conflicting control: published provenance, disagreeing."""
+        self.capture_both()
+        self.assertEqual(self.run_cli("assemble", "--period", "2026-12",
+                                      fixtures=False)[0], 0)
+        first = self._manifest()
+        values = dict(first["selection"]["values"])
+        cell = sorted(values)[0]
+        values[cell] = float(values[cell]) + 5.0
+        path = self._reference(values, "published_release")
+        code, text = self.run_cli("assemble", "--period", "2026-12",
+                                  "--reference", str(path),
+                                  "--supersedes", first["assembly_id"],
+                                  fixtures=False)
+        self.assertEqual(code, 0, text)
+        successor = next(
+            json.loads(p.read_bytes())
+            for p in (self.base / "archive" / "assemblies").glob("*.json")
+            if json.loads(p.read_bytes()).get("supersedes"))
+        self.assertEqual(successor["reconciliation"]["status"], "disputed")
+        self.assertEqual(successor["reconciliation"]["disagreements"], [cell])
+        code, text = self.run_cli("replay", "--assembly",
+                                  successor["assembly_id"], fixtures=False)
+        report = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        self.assertFalse(report["agrees_with_reference"])
+        # Independence is about the reference, not about whether it agreed.
+        self.assertTrue(report["reference_independent"])
+        self.assertFalse(report["independently_confirmed"])

@@ -5,6 +5,7 @@
   "description": "One recomputation of both specifications from an archived assembly, in a fresh directory with the network denied, no API key, no staging tree and the live U-6 fallback replaced by a function that raises. The report's own digest is recorded separately from the archive, so a reader can tell whether the report was edited after the fact.",
   "type": "object",
   "required": [
+    "agrees_with_reference",
     "api_key",
     "archive_verified",
     "assembly_id",
@@ -15,12 +16,14 @@
     "environment_verified",
     "inputs",
     "network",
+    "reference_independent",
     "reference_period",
     "replayed_at_utc",
     "results",
     "schema_version",
     "selected_receipts",
     "selection_digest",
+    "simulated",
     "source_mode",
     "specifications",
     "staging_tree",
@@ -216,6 +219,21 @@
         ],
         "additionalProperties": false
       }
+    },
+    "agrees_with_reference": {
+      "type": "boolean"
+    },
+    "reference_independent": {
+      "type": "boolean"
+    },
+    "independence_basis": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "simulated": {
+      "type": "boolean"
     }
   },
   "$defs": {

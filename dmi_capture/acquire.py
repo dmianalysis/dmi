@@ -378,6 +378,11 @@ def capture(
     sentinels = _credential_sentinels(api_key, credential_sentinels)
     leaked = scan_for_credentials(body, sentinels) if body else []
 
+    # Whether the archive these bytes are being written into is a
+    # demonstration. It travels with the receipt so the label survives a
+    # restoration: source_mode says how the bytes were fetched, this says
+    # whether any of it was real.
+    simulated = bool(getattr(archive, "simulated", False))
     base = {
         "schema_version": RECEIPT_SCHEMA,
         "dataset": dataset,
@@ -399,6 +404,10 @@ def capture(
         # the replay. A fixture archive used to satisfy the real collection
         # calendar: `due` could not tell a demonstration from a capture.
         "source_mode": _checked_source_mode(source_mode),
+        # The mode says how the bytes were fetched; this says whether any of
+        # it was real. It travels with the receipt so the label survives a
+        # restoration into a fresh directory.
+        "simulated": simulated,
         "environment": environment_record(),
         # Retrieval time is not release time, and a download date is not a
         # vintage. Both are recorded as unknown unless the operator supplies

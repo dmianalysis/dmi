@@ -428,6 +428,16 @@ def select(
 REFERENCE_ATTRIBUTION = ("source", "source_url_or_citation", "release_date",
                          "vintage", "retrieved_at_utc")
 
+#: Where a reference document's figures came from. Only a transcription from
+#: an attributed published release can establish independent confirmation;
+#: the rest can establish agreement, which is a different and smaller claim.
+PROVENANCE_PUBLISHED = "published_release"
+PROVENANCE_SYNTHETIC = "synthetic"
+PROVENANCE_DERIVED = "derived_from_capture"
+PROVENANCE_UNSTATED = "unstated"
+REFERENCE_PROVENANCE = (PROVENANCE_PUBLISHED, PROVENANCE_SYNTHETIC,
+                        PROVENANCE_DERIVED, PROVENANCE_UNSTATED)
+
 #: Per-cell dispositions. ``absent`` is reported, never silently skipped.
 DISPOSITION_AGREES = "agrees"
 DISPOSITION_DIFFERS = "differs"
@@ -488,6 +498,26 @@ def load_reference(payload: bytes) -> dict:
                 f"reference value for {cell!r} is not numeric: {value!r}",
                 "CAPTURE_REFERENCE_NOT_NUMERIC") from exc
     document["values"] = parsed
+    # Independence is a property of where the figures came from, not of
+    # whether they match. The third independent review supplied the
+    # exercise's own selection back as the reference: every cell agreed, and
+    # the replay reported independently_confirmed=true on a comparison of the
+    # capture against itself. Exact agreement is what a true match looks like
+    # AND what a copy looks like, so content cannot settle it. The document
+    # must say.
+    provenance = str(document.get("provenance") or "").strip().lower()
+    if provenance and provenance not in REFERENCE_PROVENANCE:
+        raise SelectionError(
+            f"the reference document declares provenance {provenance!r}, "
+            f"which is not one of {list(REFERENCE_PROVENANCE)}.",
+            "CAPTURE_REFERENCE_PROVENANCE_UNKNOWN")
+    if not provenance:
+        # Unstated provenance is treated as unverified rather than published:
+        # a document that does not say where its numbers came from cannot
+        # confirm anything, and saying so is cheaper than guessing wrong.
+        provenance = PROVENANCE_UNSTATED
+    document["provenance"] = provenance
+    document["establishes_independence"] = provenance == PROVENANCE_PUBLISHED
     return document
 
 
@@ -506,10 +536,13 @@ def reconciliation(selection: dict,
     """
     attribution = None
     values_by_cell: dict = {}
+    provenance = PROVENANCE_UNSTATED
     if isinstance(reference, dict) and "values" in reference:
         attribution = {field: reference.get(field)
                        for field in REFERENCE_ATTRIBUTION}
         attribution["precision"] = reference.get("precision")
+        provenance = reference.get("provenance") or PROVENANCE_UNSTATED
+        attribution["provenance"] = provenance
         values_by_cell = dict(reference["values"])
     elif reference:
         values_by_cell = {str(k): float(v) for k, v in reference.items()}
@@ -569,6 +602,28 @@ def reconciliation(selection: dict,
             for r in disagreements],
         "all_eighteen_present": len(rows) == 18,
         "reference_attribution": attribution,
+        # Three separate claims, reported separately, because the review
+        # found them conflated: whether the figures agree, whether the
+        # reference is independent of the capture, and whether the two
+        # together amount to confirmation.
+        "reference_provenance": provenance,
+        "reference_establishes_independence": (
+            provenance == PROVENANCE_PUBLISHED),
+        "independence_basis": {
+            PROVENANCE_PUBLISHED:
+                "the reference is transcribed from an attributed published "
+                "release, so agreement is independent corroboration",
+            PROVENANCE_SYNTHETIC:
+                "the reference is explicitly synthetic: agreement shows the "
+                "comparison works, and confirms nothing about what was "
+                "published",
+            PROVENANCE_DERIVED:
+                "the reference was derived from this capture, so agreement "
+                "is the capture agreeing with itself",
+            PROVENANCE_UNSTATED:
+                "the reference does not declare where its figures came from, "
+                "so it cannot establish independence",
+        }[provenance],
         "status": status,
         "status_meaning": {
             RECONCILED: "every selected cell was compared with an attributed "
@@ -707,7 +762,7 @@ def role_dispositions(archive, log, period: str, roles=("u3", "u6", "cpi"),
     log_problem = None
     try:
         entries = log.entries()
-        trusted = {entry.get("id"): entry for entry in entries}
+        trusted = {(e.get("kind"), e.get("id")): e for e in entries}
         if not log.path.exists():
             # entries() answers [] for an absent ledger. An absent ledger is
             # a custody failure about the whole archive, not a fact about any
@@ -812,6 +867,20 @@ def _all_receipts(archive) -> list:
     return out
 
 
+def trusted_index(log) -> dict:
+    """The custody ledger, keyed by ``(kind, id)``.
+
+    Keying by id alone loses records: a replay report is logged under the id
+    of the assembly it describes, so a dict keyed by id keeps whichever came
+    last and an assembly lookup finds a ``replay_report``. Two different
+    kinds of object can share an id and mean different things.
+    """
+    index = {}
+    for entry in log.entries():
+        index[(entry.get("kind"), entry.get("id"))] = entry
+    return index
+
+
 def ledger_record_fault(archive, entry, *, object_id: str, kind: str,
                         relative_path: str, what: str):
     """Why this ledger record does not vouch for this object, or ``None``.
@@ -859,13 +928,13 @@ def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
     from dmi_capture.archive import sha256_file
 
     receipt_id = receipt.get("receipt_id")
-    entry = trusted.get(receipt_id)
     relative = receipt.get("_relative_path", f"receipts/{receipt_id}.json")
     # A sealed receipt is logged as a 'receipt'; a refused capture's receipt
     # is logged as an 'attempt' under incomplete/. Expecting 'receipt' for
     # both reported every honest refusal as untrusted, which is a different
     # and less useful thing to tell an operator than 'partial'.
     expected_kind = "attempt" if relative.startswith("incomplete/") else "receipt"
+    entry = trusted.get((expected_kind, receipt_id))
     fault = ledger_record_fault(
         archive, entry, object_id=receipt_id, kind=expected_kind,
         relative_path=relative, what="receipt")
@@ -904,7 +973,7 @@ def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
     # receipts, so a receipt vouching for bytes was treated as the ledger
     # vouching for them. Replay always required the direct record. Agreeing
     # with replay is the point of there being one check.
-    raw_entry = trusted.get(receipt.get("sha256"))
+    raw_entry = trusted.get(("raw", receipt.get("sha256")))
     fault = ledger_record_fault(
         archive, raw_entry, object_id=receipt.get("sha256"), kind="raw",
         relative_path=raw_relative, what="payload")
@@ -927,6 +996,20 @@ def _receipt_is_usable(archive, trusted: dict, receipt: dict, *,
                            f"{raw_entry.get('reference_period')!r}, not "
                            f"{receipt.get('reference_period')!r}")}
 
+    if require_live and receipt.get("simulated"):
+        # The archive's own label, carried in the receipt. The exercise drives
+        # the live code path with its transport replaced, so every receipt in
+        # it records live_api -- correctly, since that IS the path that ran.
+        # The third review restored that archive into a fresh directory and
+        # `due` credited the operational calendar from it. Exercising the real
+        # path and being indistinguishable from a real capture are different
+        # things, and only the second is a defect.
+        return {"usable": False, "disposition": ROLE_SYNTHETIC,
+                "detail": (f"receipt {receipt_id!r} belongs to a simulated "
+                           "archive: the operational code path was exercised "
+                           "with the transport replaced, so the bytes are "
+                           "synthetic. A demonstration does not satisfy the "
+                           "real calendar.")}
     if require_live and receipt.get("source_mode") != "live_api":
         return {"usable": False, "disposition": ROLE_SYNTHETIC,
                 "detail": (f"receipt {receipt_id!r} was captured in "

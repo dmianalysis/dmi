@@ -44,6 +44,7 @@ from dmi_capture.destination import (describe_permissions,
 from dmi_capture.errors import CaptureError, SelectionError
 from dmi_capture.acquire import SOURCE_MODE_FIXTURE, SOURCE_MODE_LIVE
 from dmi_capture.select import (LABOR_SERIES, ROLE_ABSENT, base_period,
+                                trusted_index,
                                 role_dispositions, select, weighted_categories)
 
 EXIT_OK = 0
@@ -61,7 +62,8 @@ RELEASE_CALENDAR = {
 
 
 def _archive(args, *, create: bool = False) -> Archive:
-    return Archive(args.archive, create=create or args.create_archive)
+    return Archive(args.archive, create=create or args.create_archive,
+                   simulated=getattr(args, "simulated", False))
 
 
 def _log(args, archive: Archive) -> ReceiptLog:
@@ -204,7 +206,7 @@ def _find_receipt(archive: Archive, period: str, dataset: str,
     trusted = {}
     if log is not None:
         try:
-            trusted = {e.get("id"): e for e in log.entries()}
+            trusted = trusted_index(log)
         except Exception:
             trusted = {}
     candidates = []
@@ -464,7 +466,7 @@ def _check_supersedes(archive, period: str, assembly_id: Optional[str],
         from dmi_capture.select import ledger_record_fault
 
         try:
-            trusted = {e.get("id"): e for e in log.entries()}
+            trusted = trusted_index(log)
         except Exception as exc:
             raise SelectionError(
                 f"--supersedes names {assembly_id!r}, and the custody ledger "
@@ -472,9 +474,9 @@ def _check_supersedes(archive, period: str, assembly_id: Optional[str],
                 "cannot be verified.",
                 "CAPTURE_SUPERSEDES_UNVERIFIED") from None
         fault = ledger_record_fault(
-            archive, trusted.get(assembly_id), object_id=assembly_id,
-            kind="assembly", relative_path=f"assemblies/{assembly_id}.json",
-            what="assembly")
+            archive, trusted.get(("assembly", assembly_id)),
+            object_id=assembly_id, kind="assembly",
+            relative_path=f"assemblies/{assembly_id}.json", what="assembly")
         if fault is not None:
             raise SelectionError(
                 f"--supersedes names {assembly_id!r}, which cannot be "
@@ -485,12 +487,12 @@ def _check_supersedes(archive, period: str, assembly_id: Optional[str],
         for member in predecessor.get("members") or []:
             receipt_id = member.get("receipt_id")
             fault = ledger_record_fault(
-                archive, trusted.get(receipt_id), object_id=receipt_id,
-                kind="receipt", relative_path=f"receipts/{receipt_id}.json",
-                what="receipt")
+                archive, trusted.get(("receipt", receipt_id)),
+                object_id=receipt_id, kind="receipt",
+                relative_path=f"receipts/{receipt_id}.json", what="receipt")
             if fault is None:
                 fault = ledger_record_fault(
-                    archive, trusted.get(member.get("sha256")),
+                    archive, trusted.get(("raw", member.get("sha256"))),
                     object_id=member.get("sha256"), kind="raw",
                     relative_path=member.get("raw_relative_path") or "",
                     what="payload")
@@ -858,6 +860,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "not a staging cache, not an Actions artifact.")
     parser.add_argument("--receipt-log",
                         help="append-only trusted record, OUTSIDE --archive")
+    parser.add_argument("--simulated", action="store_true",
+                        help="create this archive as a DEMONSTRATION. Its "
+                             "captures exercise the operational code path "
+                             "with the transport replaced; nothing in it "
+                             "satisfies the real capture calendar, and "
+                             "nothing derived from it is publication-"
+                             "eligible. The label is written into the "
+                             "archive marker, so it survives being copied.")
     parser.add_argument("--create-archive", action="store_true",
                         help="create the archive root if it is absent")
     parser.add_argument("--fixture-dir",

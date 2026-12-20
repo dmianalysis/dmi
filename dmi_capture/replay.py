@@ -606,6 +606,10 @@ def replay(
                             "source_mode": m.get("source_mode"),
                             "sha256": m.get("sha256")}
             for m in manifest.get("members", []) if m.get("role")},
+        # The archive's own label, carried through from the manifest.
+        "simulated": bool(manifest.get("simulated")
+                          or any(m.get("simulated")
+                                 for m in manifest.get("members", []))),
         "eligible_for_publication": False,
         "eligibility_basis": (
             "the publication hold is in force; no replay output is eligible "
@@ -637,8 +641,22 @@ def replay(
         # match what BLS published, and this is where that distinction is
         # visible to whoever reads the report.
         "reconciliation": reconciliation_status,
-        "independently_confirmed": bool(
+        # Agreement, independence and confirmation, kept apart. The third
+        # independent review supplied the exercise's own selection back as
+        # the reference: every cell agreed and this field read true, on a
+        # comparison of the capture against itself. Exact agreement is what a
+        # true match looks like and what a copy looks like alike, so the
+        # reference has to say where its figures came from.
+        "agrees_with_reference": bool(
             reconciliation_status.get("status") == "reconciled"),
+        "reference_independent": bool(
+            reconciliation_status.get("reference_establishes_independence")),
+        "independence_basis": reconciliation_status.get("independence_basis"),
+        "independently_confirmed": bool(
+            reconciliation_status.get("status") == "reconciled"
+            and reconciliation_status.get("reference_establishes_independence")
+            and not any(m.get("simulated")
+                        for m in manifest.get("members", []))),
         "weights_binding": binding,
         "network": "denied",
         "api_key": "removed from the environment for the duration",

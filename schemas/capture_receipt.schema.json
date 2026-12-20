@@ -6,25 +6,26 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schema_version",
-    "receipt_id",
-    "dataset",
-    "reference_period",
-    "series_ids",
-    "requested_years",
-    "source_endpoint",
-    "request_parameters",
-    "retrieved_at_utc",
-    "sealed_at_utc",
     "attempt",
-    "http_status",
-    "content_encoding",
     "byte_boundary",
-    "parser_version",
     "byte_count",
-    "outcome",
+    "content_encoding",
+    "dataset",
     "eligible_for_replay",
+    "http_status",
+    "outcome",
+    "parser_version",
     "problems",
+    "receipt_id",
+    "reference_period",
+    "request_parameters",
+    "requested_years",
+    "retrieved_at_utc",
+    "schema_version",
+    "sealed_at_utc",
+    "series_ids",
+    "simulated",
+    "source_endpoint",
     "source_mode"
   ],
   "properties": {
@@ -307,6 +308,10 @@
       "items": {
         "type": "string"
       }
+    },
+    "simulated": {
+      "type": "boolean",
+      "description": "True when the archive is a demonstration: the operational code path was exercised with the transport replaced. Nothing so marked satisfies the real capture calendar."
     }
   },
   "allOf": [

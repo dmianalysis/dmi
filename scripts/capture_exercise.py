@@ -50,7 +50,12 @@ class Exercise:
     def run(self, label, *args, live=False, create=False, expect=0):
         from dmi_capture import cli
 
-        opts = ["--archive", str(self.archive), "--receipt-log", str(self.ledger)]
+        # --simulated on every invocation. The label lives in the archive
+        # marker and in each receipt, so it survives the archive being copied
+        # into a fresh directory, which is exactly what the third independent
+        # review did before `due` credited the operational calendar from it.
+        opts = ["--archive", str(self.archive), "--receipt-log",
+                str(self.ledger), "--simulated"]
         if create:
             opts += ["--create-archive"]
         if not live:
@@ -100,8 +105,13 @@ class Exercise:
                  expect=3)
         self.run("10 replay", "replay", "--assembly", self.assembly,
                  "--output", str(self.reports / "replay.json"))
-        self.run("11 due with live captures", "due", "--period", "2026-12",
-                 "--today", "2027-01-20")
+        # A simulated archive must NOT satisfy the operational calendar, and
+        # this is the step that shows it. The exercise drives the live code
+        # path with the transport replaced, so every receipt records
+        # live_api; the archive's own simulation label is what keeps the
+        # checklist honest about it.
+        self.run("11 due refuses to credit a simulated archive", "due",
+                 "--period", "2026-12", "--today", "2027-01-20", expect=2)
         self._later_reference()
         self._negative_controls()
 
@@ -123,6 +133,12 @@ class Exercise:
             "release_date": "2027-01-13",
             "vintage": "synthetic",
             "retrieved_at_utc": "2027-01-13T15:00:00Z",
+            # These figures are this capture's own selection, copied. That is
+            # a fair test of the comparison and no basis at all for claiming
+            # independent corroboration, so the document says so and the
+            # replay reports agreement without confirmation. The third review
+            # found this reading independently_confirmed=true.
+            "provenance": "derived_from_capture",
             "values": manifest["selection"]["values"],
         }, indent=2) + "\n")
         self.before = (self.archive / "assemblies" / f"{self.assembly}.json").read_bytes()

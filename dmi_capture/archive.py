@@ -231,8 +231,16 @@ class Archive:
     """One private archive root."""
 
     def __init__(self, root: os.PathLike | str, *, create: bool = False,
-                 repo_root: Optional[Path] = None):
+                 repo_root: Optional[Path] = None, simulated: bool = False):
         self.root = validate_destination(root, create=create, repo_root=repo_root)
+        #: Whether this archive is a demonstration. Recorded in the marker, so
+        #: the label survives being copied somewhere else: the third
+        #: independent review restored the exercise's archive into a fresh
+        #: directory and `due` credited the operational calendar from it,
+        #: because every receipt said live_api -- the exercise drives the live
+        #: code path with its transport replaced, which is the right way to
+        #: test that path and the wrong thing to be indistinguishable from.
+        self.simulated = bool(simulated)
         marker = self.root / MARKER_NAME
         if marker.exists():
             try:
@@ -249,6 +257,17 @@ class Archive:
                     f"{document.get('schema_version')!r}; this code implements "
                     f"{ARCHIVE_SCHEMA!r}.",
                     "CAPTURE_ARCHIVE_UNSUPPORTED",
+                )
+            # The archive's own label wins: an archive created as a
+            # simulation stays one however it is opened later.
+            if document.get("simulated"):
+                self.simulated = True
+            elif simulated:
+                raise ArchiveError(
+                    f"{self.root} was not created as a simulation, so its "
+                    "captures cannot be relabelled as one now. Create a "
+                    "separate archive with --simulated.",
+                    "CAPTURE_ARCHIVE_NOT_A_SIMULATION",
                 )
         elif create:
             self._write_marker(marker)
@@ -268,12 +287,22 @@ class Archive:
 
     # -- paths -----------------------------------------------------------
     def _write_marker(self, marker: Path) -> None:
-        marker.write_text(json.dumps({
+        document = {
             "schema_version": ARCHIVE_SCHEMA,
             "created_at_utc": utcnow(),
             "purpose": "Private DMI source-data capture. Not for the "
                        "repository, a deployment tree or any published path.",
-        }, indent=2) + "\n", encoding="utf-8")
+            "simulated": self.simulated,
+        }
+        if self.simulated:
+            document["simulation_note"] = (
+                "This archive is a DEMONSTRATION. Its captures exercise the "
+                "operational code path with the transport replaced; the bytes "
+                "are synthetic fixtures. Nothing in it satisfies the real "
+                "capture calendar, and nothing derived from it is eligible "
+                "for publication.")
+        marker.write_text(json.dumps(document, indent=2) + "\n",
+                          encoding="utf-8")
         restrict(marker, SEALED_FILE_MODE)
 
     def raw_relpath(self, digest: str) -> PurePosixPath:
